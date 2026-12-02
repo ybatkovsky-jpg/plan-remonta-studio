@@ -53,7 +53,7 @@ function candidates(p,trade='',rating=0,date=''){
 function toast(message){const t=document.querySelector('#toast');t.textContent=message;t.style.display='block';clearTimeout(timer);timer=setTimeout(()=>t.style.display='none',3600)}
 function save(){try{localStorage.setItem('remont-1',JSON.stringify(state));return true;}catch{toast('Не удалось сохранить данные. Уменьшите размер файлов.');return false;}}
 function finish(message){if(!save())throw Error('Не удалось сохранить данные. Уменьшите размер файлов.');dialog.close();render();if(message)toast(message);}
-const nav=[['project','▣','Мои проекты'],['work','▤','Виды работ'],['people','♙','Специалисты'],['schedule','▦','Календарь'],['docs','▧','Документы']];
+const nav=[['project','▣','Мои проекты'],['work','▤','Виды работ'],['people','♙','Специалисты'],['schedule','▦','Календарь'],['docs','▧','Документы'],['tariff','◇','Подписка']];
 const btn=(label,attr,cls='')=>'<button type="button" class="button '+cls+'" '+attr+'>'+label+'</button>';
 const icon=x=>'<span class="icon" aria-hidden="true">'+x+'</span>';
 const initials=n=>n.split(/\s+/).slice(0,2).map(x=>x[0]).join('');
@@ -95,18 +95,26 @@ function personRow(m){
  return '<div class="specialist">'+portrait(m)+'<div class="text"><h3>'+esc(m.name)+'</h3><span class="muted">'+trades[m.skills[0]][1]+' · '+info(m)+'</span></div>'+btn('Портфолио · '+(m.portfolio||[]).length,'data-person="'+m.id+'"')+'</div>';
 }
 function dashboard(p){
- const assigned=p.jobs.filter(j=>j.provider).length;
- return '<div class="topline"><div><span class="eyebrow">Мой объект</span><h1>'+esc(p.name)+'</h1><p class="muted">'+esc(p.city)+' &nbsp;·&nbsp; '+esc(p.type)+' &nbsp;·&nbsp; '+p.area+' м²</p></div><div class="actions"><span class="tag">В работе</span><select id="projects" aria-label="Выбрать проект">'+state.projects.map(x=>'<option value="'+x.id+'" '+(x.id===p.id?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></div></div>'+
- '<section class="hero"><div class="hero-copy"><span class="eyebrow">Интерактивный план</span><h2>Планируйте ремонт<br>по помещениям</h2><p>Выберите помещение на схеме или добавьте работы для всего объекта.</p>'+btn('Выбрать виды работ','data-modal="trades"','lime')+'</div><div class="drawing">'+iso()+'</div></section>'+
- '<div class="stats">'+[['▤',p.jobs.length,'Видов работ'],['♙',assigned,'Назначено мастеров'],['▦',p.jobs.filter(j=>j.accepted).length,'Принято работ']].map(([i,n,s])=>'<div class="card stat">'+icon(i)+'<div><strong>'+n+'</strong><small>'+s+'</small></div></div>').join('')+'</div>'+
- '<div class="columns"><section class="card"><div class="section-head"><div><h2>Работы по проекту</h2><p class="muted">Этапы ремонта и исполнители</p></div>'+btn('＋ Добавить','data-modal="trades"')+'</div>'+(p.jobs.map(workRow).join('')||'<p class="empty">Выберите работы для этого объекта.</p>')+'</section>'+
- '<section class="card"><div class="section-head"><div><h2>Специалисты в городе</h2><p class="muted">'+esc(p.city)+'</p></div></div>'+(candidates(p).slice(0,3).map(personRow).join('')||'<p class="empty">В этом городе пока нет специалистов.</p>')+btn('Все специалисты','data-page="people"')+'</section></div>';
+ const taken=p.jobs.filter(j=>j.provider).length,done=p.jobs.filter(j=>j.accepted).length;
+ const options=state.projects.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===p.id?'selected':'')+'>'+esc(x.name)+'</option>').join('');
+ const switcher=state.projects.length>1?'<select id="projects" aria-label="Сменить объект">'+options+'</select>':'';
+ const details=[[p.jobs.length,'Видов работ'],[taken,'Назначений'],[done,'Работ принято']].map(([value,label])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('');
+ const teams=candidates(p).slice(0,3);
+ return '<div class="context"><span>Мои проекты / Обзор объекта</span>'+switcher+'</div>'+
+ '<section class="project-cover"><div class="cover-info"><div class="project-status"><i></i>'+(p.jobs.length&&done===p.jobs.length?'Работы приняты':'Проект ремонта')+'</div><h1>'+esc(p.name)+'</h1><p>'+esc(p.city)+' &nbsp; / &nbsp; '+esc(p.type)+' &nbsp; / &nbsp; '+p.area+' м²</p><dl>'+details+'</dl></div><div class="cover-photo" role="img" aria-label="Иллюстрация жилого интерьера"></div></section>'+
+ '<div class="project-desk"><section class="plan-sheet"><div class="sheet-heading"><div class="kicker-small">Планировка</div><h2>План объекта</h2><p>Выберите помещение, чтобы добавить работы.</p></div><div class="drawing">'+iso()+'</div></section>'+
+ '<section class="scope-list"><div class="section-head"><div><div class="kicker-small">Состав проекта</div><h2>Работы</h2></div>'+btn('＋ Добавить','data-modal="trades"')+'</div>'+(p.jobs.map(workRow).join('')||'<p class="empty">Добавьте первую работу для этого объекта.</p>')+'</section></div>'+
+ '<section class="local-team"><div class="section-head"><div><div class="kicker-small">'+esc(p.city)+'</div><h2>Специалисты рядом</h2></div>'+btn('Весь каталог','data-page="people"')+'</div><div class="team-grid">'+(teams.map(teamCard).join('')||'<p class="empty">В этом городе пока нет специалистов.</p>')+'</div></section>';
+}
+function teamCard(m){
+ const work=(m.portfolio||[])[0];
+ return '<button class="team-card" data-person="'+esc(m.id)+'">'+(work?'<img class="team-work" alt="" loading="lazy" src="'+esc(work.data)+'">':'')+'<span class="team-info">'+portrait(m)+'<span><strong>'+esc(m.name)+'</strong><small>'+esc(trades[m.skills[0]][1])+' · '+info(m)+'</small><span class="portfolio-link">Портфолио · '+(m.portfolio||[]).length+'</span></span></span></button>';
 }
 function render(){
  const p=project();
  document.querySelector('#nav').innerHTML=nav.map(([key,i,n])=>'<button class="side-link '+(key===page?'active':'')+'" data-page="'+key+'"><span>'+i+'</span>'+n+'</button>').join('');
- document.querySelector('#crumb').textContent=nav.find(x=>x[0]===page)?.[2]||'Подписка';
- document.querySelector('#header-city').textContent=p?'⌖ '+p.city:'';
+ content.dataset.page=page;
+
  document.querySelector('#initial').textContent=initials(state.user.name);
  document.querySelector('#profile-name').innerHTML=esc(state.user.name)+'<small>'+esc(state.user.role)+'</small>';
  if(page==='tariff'){
@@ -118,7 +126,7 @@ function render(){
   content.innerHTML=title('Виды работ',esc(p.name))+'<section class="card"><div class="actions">'+btn('＋ Добавить работы','data-modal="trades"','primary')+btn('Автоматический подбор','data-modal="auto"')+'</div>'+p.jobs.map(workRow).join('')+'</section>';return;
  }
  if(page==='people'){
-  content.innerHTML=title('Специалисты',esc(p.city)+' · город выбранного объекта')+'<section class="card"><div class="tabs"><label>Вид работ<select id="tradefilter"><option value="">Все специальности</option>'+trades.map((t,i)=>!allowedTrade(p.type,i)?'':'<option value="'+i+'" '+(String(i)===tradeFilter?'selected':'')+'>'+t[1]+'</option>').join('')+'</select></label><label>Рейтинг от<input id="ratingfilter" type="number" min="0" max="10" step=".1" value="'+esc(minRating)+'"></label><label>Свободен на дату<input type="date" id="dayfilter" value="'+esc(dayFilter)+'"></label></div>'+(candidates(p,tradeFilter,minRating,dayFilter).map(personRow).join('')||'<p class="empty">Подходящих исполнителей в городе пока нет.</p>')+'</section>';return;
+  content.innerHTML=title('Специалисты',esc(p.city)+' · город выбранного объекта')+'<section class="card"><div class="tabs"><label>Вид работ<select id="tradefilter"><option value="">Все специальности</option>'+trades.map((t,i)=>!allowedTrade(p.type,i)?'':'<option value="'+i+'" '+(String(i)===tradeFilter?'selected':'')+'>'+t[1]+'</option>').join('')+'</select></label><label>Рейтинг от<input id="ratingfilter" type="number" min="0" max="10" step=".1" value="'+esc(minRating)+'"></label><label>Свободен на дату<input type="date" id="dayfilter" value="'+esc(dayFilter)+'"></label></div>'+'<div class="team-grid">'+(candidates(p,tradeFilter,minRating,dayFilter).map(teamCard).join('')||'<p class="empty">Подходящих исполнителей в городе пока нет.</p>')+'</div></section>';return;
  }
  if(page==='schedule'){
   const jobs=p.jobs.filter(j=>j.date).sort((a,b)=>a.date.localeCompare(b.date));
