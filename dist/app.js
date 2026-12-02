@@ -17,7 +17,23 @@ const interiors = [
  {name:'Интерьер жилого помещения',data:'media/interior.jpg'}
 ];
 people.forEach((m,index)=>{m.photo={data:'media/'+m.id+'.jpg'};m.portfolio=[interiors[index%3],interiors[(index+1)%3]].map((f,i)=>({...f,trade:m.skills[i]}));});
+// Five independent demo profiles per specialty let visitors try every quote tier.
+const demoGroups=new Map();
+trades.forEach((trade,index)=>{if(!demoGroups.has(trade[2]))demoGroups.set(trade[2],[]);demoGroups.get(trade[2]).push(index);});
+const demoFirst=['Роман','Олег','Артём','Павел','Тимур','Антон','Вадим','Сергей','Иван','Юрий','Максим'];
+const demoLast=['Миронов','Белов','Денисов','Крылов','Титов','Фролов','Серов','Власов','Никитин','Быков','Давыдов','Лапин','Калинин'];
+cities.forEach((city,cityIndex)=>{
+ [...demoGroups.values()].forEach((skills,group)=>{
+  for(let n=0;n<5;n++){
+   const k=group*5+n+cityIndex*13;
+   people.push({id:'demo-'+cityIndex+'-'+group+'-'+n,city,skills,
+    name:demoFirst[k%demoFirst.length]+' '+demoLast[Math.floor(k/demoFirst.length)%demoLast.length],
+    rating:Math.round((8.2+(k%14)/10)*10)/10,days:1+(k%9),color:'#627767',portfolio:[]});
+  }
+ });
+});
 const plan = ['Обычный','Стандарт','Премиум'];
+const prices = [500,1490,2900];
 const limits = [1,3,5];
 const demo = {id:'demo',name:'Квартира на Светланской',city:cities[0],type:'Квартира',area:68,notes:'',files:[],jobs:[{id:'a',trade:0,rooms:[],req:[]},{id:'b',trade:4,rooms:[],req:[]},{id:'c',trade:7,rooms:[],req:[]} ]};
 const initial = {projects:[demo],active:'demo',user:{name:'Демо-профиль',role:'Заказчик',id:'local'}, providers:[],tier:0};
@@ -27,7 +43,12 @@ const content=document.querySelector('#content'), dialog=document.querySelector(
 const project=()=>state.projects.find(p=>p.id===state.active);
 const esc=(x='')=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const uid=()=>crypto.randomUUID();
-const all=()=>[...people,...state.providers].map(m=>{const ratings=state.projects.flatMap(p=>p.jobs).filter(j=>j.provider===m.id&&j.review).map(j=>j.review.rating);if(m.rating)ratings.push(m.rating);return {...m,rating:ratings.length?ratings.reduce((sum,n)=>sum+n,0)/ratings.length:0,demo:people.some(p=>p.id===m.id)};});
+const demoIds=new Set(people.map(m=>m.id));
+function all(){
+ const totals=new Map();
+ for(const p of state.projects)for(const job of p.jobs)if(job.review){const values=totals.get(job.provider)||[];values.push(job.review.rating);totals.set(job.provider,values);}
+ return [...people,...state.providers].map(m=>{const values=totals.get(m.id)||[];const count=values.length+(m.rating?1:0);return {...m,rating:count?(values.reduce((sum,r)=>sum+r,0)+(m.rating||0))/count:0,demo:demoIds.has(m.id)};});
+}
 const who=id=>all().find(p=>p.id===id);
 const day=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const fmt=date=>new Date(date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
@@ -60,20 +81,80 @@ const initials=n=>n.split(/\s+/).slice(0,2).map(x=>x[0]).join('');
 const title=(label,desc='')=>'<div class="topline"><div><h1>'+label+'</h1>'+ (desc?'<p class="muted">'+desc+'</p>':'')+'</div></div>';
 const info=m=>m.rating?'★ '+m.rating.toFixed(1)+' / 10':'Новый профиль';
 function iso(){
-  const rooms=[['Кухня',0,0,4,3,'#516e5f'],['Гостиная',4,0,9,3,'#627b69'],['Санузел',0,3,2.4,6,'#55736c'],['Прихожая',2.4,3,5.3,6,'#6c836d'],['Спальня',5.3,3,9,6,'#4e695e']];
-  const pos=(x,y,z=0)=>[247+(x-y)*23,27+(x+y)*11-z];
-  const poly=(a,fill)=>'<polygon points="'+a.map(t=>pos(...t).join(',')).join(' ')+'" fill="'+fill+'" stroke="#b3c9b0" stroke-width="1"/>';
-  let result='<svg viewBox="25 0 510 210" aria-label="Интерактивная аксонометрическая схема квартиры">';
-  result+=poly([[0,6],[9,6],[9,6,-11],[0,6,-11]],'#2b4a3e')+poly([[9,0],[9,6],[9,6,-11],[9,0,-11]],'#17392f');
-  for(const [name,x,y,u,v,color] of rooms){
-    const [tx,ty]=pos((x+u)/2,(y+v)/2);
-    result+='<g tabindex="0" role="button" aria-label="'+name+'" data-room="'+name+'" class="'+(room===name?'selected':'')+'">'+
-      poly([[x,y],[u,y],[u,v],[x,v]],color)+
-      '<text x="'+tx+'" y="'+(ty+3)+'" text-anchor="middle" fill="#f3f5e8" font-size="12" font-weight="750" pointer-events="none">'+name+'</text></g>';
-  }
-  for(const [x,y,u,v] of [[0,0,9,0],[0,0,0,6],[4,0,4,2.3],[0,3,2.4,3],[2.4,3,2.4,5],[5.3,3.8,5.3,6],[6.3,3,9,3]])result+=poly([[x,y],[u,v],[u,v,21],[x,y,21]],'#90a58b').replace('<polygon','<polygon pointer-events="none"');
-  return result+'</svg><footer>Типовая схема · выберите помещение</footer>';
+ const rooms=[
+  ['Кухня',0,0,4,3,2.1,2.1],['Гостиная',4,0,9,3,6.6,2.3],
+  ['Санузел',0,3,2.4,6,1.3,4.7],['Прихожая',2.4,3,5.3,6,3.8,4.6],
+  ['Спальня',5.3,3,9,6,7.15,5.25]
+ ];
+ const pt=(x,y,z=0)=>[247+(x-y)*31,57+(x+y)*14.6-z*32];
+ const polygon=(vertices,fill,attr='')=>'<polygon points="'+vertices.map(v=>pt(...v).join(',')).join(' ')+'" fill="'+fill+'" '+attr+'/>';
+ const plane=(x,y,w,d,h,fill)=>polygon([[x,y,h],[x+w,y,h],[x+w,y+d,h],[x,y+d,h]],fill);
+ const line=(a,b,color,width=1)=>{const [x,y]=pt(...a),[u,v]=pt(...b);return '<path d="M'+x+' '+y+' L'+u+' '+v+'" stroke="'+color+'" stroke-width="'+width+'" fill="none"/>';};
+ const block=(x,y,w,d,base,h,top,front,side)=>
+  polygon([[x,y+d,base],[x+w,y+d,base],[x+w,y+d,h],[x,y+d,h]],front)+
+  polygon([[x+w,y,base],[x+w,y+d,base],[x+w,y+d,h],[x+w,y,h]],side)+plane(x,y,w,d,h,top);
+ const oval=(x,y,z,rx,ry,color)=>{const [cx,cy]=pt(x,y,z);return '<ellipse cx="'+cx+'" cy="'+cy+'" rx="'+rx+'" ry="'+ry+'" fill="'+color+'"/>';};
+ let art=block(0,0,9,6,-.21,0,'#e1bd95','#ad8b70','#7f6d5f');
+ // Oak boards follow the floor plane. Joints alternate across successive courses.
+ for(let row=0;row<20;row++){
+  const y=row*.3;
+  art+=plane(0,y,9,.294,.005,['#e2bf98','#dfb991','#e8cba7','#dbb58c'][row%4]);
+  for(let x=(row%3)*.65;x<9;x+=2.1)art+=line([x,y,.011],[x,y+.294,.011],'#bf9b78',.6);
+ }
+ art+=plane(0,3,2.4,3,.02,'#a4b7aa');
+ for(let i=0;i<5;i++)art+=line([i*.5,3,.03],[i*.5,6,.03],'#d9e3da',.9);
+ for(let i=0;i<7;i++)art+=line([0,3+i*.5,.03],[2.4,3+i*.5,.03],'#d9e3da',.9);
+ // Window glazing, sills and mullions on the two back walls.
+ art+=block(-.13,-.13,9.13,.14,0,1.32,'#fff9e9','#d9cfba','#b9ac98');
+ art+=block(-.13,0,.14,6,0,1.32,'#fff7e7','#cfbfaa','#e6dbca');
+ for(const [x,w] of [[.45,2.15],[4.4,3.7]]){
+  art+=polygon([[x,.02,.53],[x+w,.02,.53],[x+w,.02,1.17],[x,.02,1.17]],'url(#plan-glass)','stroke="#fff9ee" stroke-width="2.5"');
+  art+=line([x+w/2,.02,.53],[x+w/2,.02,1.17],'#fdfaf0',2)+block(x-.06,.02,w+.12,.13,.48,.54,'#fffbed','#cabca8','#d4c7b1');
+ }
+ art+=polygon([[4.6,.03,.03],[8.2,.03,.03],[6.8,2.75,.03],[4.15,2.75,.03]],'#fff0d3','opacity=".32"');
+ // Walnut cabinetry, stone worktop, sink and hob.
+ art+=block(.16,.18,3.48,.78,0,.62,'#aa7854','#995e3b','#775038');
+ for(let i=1;i<=5;i++)art+=line([.16+i*.57,.965,.04],[.16+i*.57,.965,.58],'#784d35',.8);
+ art+=block(.12,.15,3.57,.85,.61,.69,'#f8f2df','#ddd1b8','#c9baa1');
+ art+=plane(.58,.31,.73,.45,.70,'#7c8b87')+plane(.66,.36,.57,.30,.71,'#b3c0bb')+plane(2.55,.30,.79,.53,.70,'#343c39');
+ for(const x of [2.77,3.11])for(const y of [.44,.68])art+=oval(x,y,.72,3,1.8,'#929894');
+ art+=block(.42,1.36,1.58,.81,0,.57,'#b98259','#9b6b49','#815639')+block(.38,1.32,1.66,.9,.57,.65,'#efddbc','#cebb9b','#b89c7c');
+ art+=oval(1.7,2.45,.31,7,3.5,'#86634b')+oval(.88,2.45,.31,7,3.5,'#86634b');
+ // Living area, woven rug, moss-green sofa and low coffee table.
+ art+=plane(4.5,.87,3.86,1.9,.04,'#c09672')+plane(4.57,.94,3.72,1.76,.05,'#eee0ca');
+ for(let i=0;i<15;i++)art+=line([4.64+i*.24,1,.06],[4.64+i*.24,2.63,.06],'#d9c6a9',.7);
+ art+=block(5,.37,2.93,1.03,.04,.32,'#8a9b79','#64795d','#536a52');
+ art+=block(5,.37,2.93,.27,.32,.78,'#acb898','#7d9273','#697c62');
+ for(let i=0;i<3;i++)art+=block(5.2+i*.85,.68,.82,.67,.32,.43,'#a2b28f','#899c7b','#7a8f70');
+ for(const x of [5,7.73])art+=block(x,.56,.19,.86,.32,.57,'#a8b695','#879877','#76896c');
+ art+=block(6.11,1.79,1.29,.52,.06,.26,'#845c43','#714a34','#60432f')+plane(6.28,1.84,.39,.29,.28,'#faf2df');
+ // Short partitions keep the rooms visible.
+ for(const [x,y,w,d] of [[3.93,0,.12,1.52],[0,2.94,1.48,.13],[2.32,3.03,.12,1.7],[5.23,4.05,.13,1.95],[6.6,2.94,2.4,.13]]){
+  art+=block(x,y,w,d,0,.72,'#f8efdc','#d0bfa6','#b6a58e');
+ }
+ art+=block(.17,3.37,.84,1.85,.02,.47,'#fff8e9','#dedfd1','#bfc9be');
+ art+=plane(.28,3.48,.61,1.57,.48,'#bbd2c8')+block(1.5,3.23,.54,.67,.02,.47,'#faf4e5','#d7c8ac','#bca98e');
+ art+=block(2.66,5.4,1.56,.42,.02,.34,'#b88964','#9d7354','#825d47');
+ // Bed with a padded headboard, linen cushions and a folded terracotta throw.
+ art+=plane(5.87,3.24,2.91,2.52,.04,'#cab298');
+ art+=block(6.09,3.38,2.41,2.17,.05,.27,'#b19b7c','#997d60','#7f6b56')+
+  block(6.06,3.3,2.46,.17,.05,.81,'#d7c4a6','#bea88d','#a99378')+
+  block(6.1,3.51,2.38,2,.27,.45,'#f8eddc','#dbcfb9','#d2c3ad');
+ for(const x of [6.25,7.37])art+=block(x,3.55,.95,.48,.45,.56,'#fff8ed','#e6d9c6','#d6c6b1');
+ art+=block(6.09,4.67,2.40,.63,.45,.49,'#b9755d','#a66450','#91533f');
+ const plant=(x,y)=>{let plantArt=oval(x,y,.03,10,5,'#a89076')+block(x-.13,y-.13,.26,.26,0,.36,'#cfb793','#ba9e7d','#9c856f');
+  for(const [dx,dy,h,tint] of [[-.19,0,.64,'#697c58'],[.11,-.14,.77,'#536c4d'],[.19,.13,.57,'#879675'],[-.06,.14,.8,'#82916d']])plantArt+=oval(x+dx,y+dy,h,5.8,8,tint);
+  return plantArt;
+ };
+ art+=plant(8.55,.55)+plant(4.72,5.47);
+ const targets=rooms.map(([name,x,y,u,v,lx,ly])=>{
+  const [cx,cy]=pt(lx,ly,.05),width=name.length*6.8+12;
+  return '<g class="plan-room" tabindex="0" role="button" aria-label="'+name+'" data-room="'+name+'">'+
+   plane(x,y,u-x,v-y,.05,'transparent')+'<g transform="translate('+cx+' '+cy+')"><rect x="'+(-width/2)+'" y="-9" width="'+width+'" height="18" rx="7"/><text y="3.8" text-anchor="middle">'+name+'</text></g></g>';
+ }).join('');
+ return '<svg viewBox="39 7 514 288" aria-label="Интерактивная типовая планировка" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="plan-glass" x2="1" y2="1"><stop stop-color="#b1cdc8"/><stop offset="1" stop-color="#f6eee0"/></linearGradient></defs><g class="plan-model">'+art+'</g>'+targets+'</svg><footer>Типовая планировка</footer>';
 }
+
 function workRow(j){
  const [i,name,group]=trades[j.trade];
  const m=who(j.provider);
@@ -108,7 +189,7 @@ function dashboard(p){
 }
 function teamCard(m){
  const work=(m.portfolio||[])[0];
- return '<button class="team-card" data-person="'+esc(m.id)+'">'+(work?'<img class="team-work" alt="" loading="lazy" src="'+esc(work.data)+'">':'')+'<span class="team-info">'+portrait(m)+'<span><strong>'+esc(m.name)+'</strong><small>'+esc(trades[m.skills[0]][1])+' · '+info(m)+'</small><span class="portfolio-link">Портфолио · '+(m.portfolio||[]).length+'</span></span></span></button>';
+ return '<button class="team-card" data-person="'+esc(m.id)+'">'+(work?'<img class="team-work" alt="" loading="lazy" src="'+esc(work.data)+'">':'')+'<span class="team-info">'+portrait(m)+'<span><strong>'+esc(m.name)+(m.demo?' <em class="demo-mark">Демо</em>':'')+'</strong><small>'+esc(trades[m.skills[0]][1])+' · '+info(m)+'</small><span class="portfolio-link">Портфолио · '+(m.portfolio||[]).length+'</span></span></span></button>';
 }
 function render(){
  const p=project();
@@ -118,7 +199,7 @@ function render(){
  document.querySelector('#initial').textContent=initials(state.user.name);
  document.querySelector('#profile-name').innerHTML=esc(state.user.name)+'<small>'+esc(state.user.role)+'</small>';
  if(page==='tariff'){
-  content.innerHTML=title('Подписка','Лимит запросов коммерческих предложений на каждый вид работ.')+'<div class="grid">'+plan.map((label,i)=>'<section class="card '+(i===state.tier?'chosen':'')+'"><h2>'+label+'</h2><div class="subs">'+limits[i]+' КП</div><p class="muted">До '+limits[i]+' специалистов на каждый вид работ</p>'+btn(i===state.tier?'Активный тариф':'Выбрать в демо','data-tier="'+i+'"',i===state.tier?'':'primary')+'</section>').join('')+'</div>';return;
+  content.innerHTML=title('Подписка','Тариф на 30 дней. В демоверсии выбор тарифа доступен без оплаты.')+'<div class="grid">'+plan.map((label,i)=>'<section class="card '+(i===state.tier?'chosen':'')+'"><h2>'+label+'</h2><div class="subs">'+prices[i].toLocaleString('ru-RU')+' ₽</div><small>за 30 дней</small><p class="muted">'+['Запрос КП одному специалисту','Запрос КП до трёх специалистов','Запрос КП до пяти специалистов'][i]+' на каждый вид работ</p>'+btn(i===state.tier?'Активный тариф':'Выбрать в демо','data-tier="'+i+'"',i===state.tier?'':'primary')+'</section>').join('')+'</div>';return;
  }
  if(!p){content.innerHTML=title('Мои проекты')+btn('Создать объект','data-modal="new"','primary');return;}
  if(page==='project'){content.innerHTML=dashboard(p);return;}
@@ -132,7 +213,7 @@ function render(){
   const jobs=p.jobs.filter(j=>j.date).sort((a,b)=>a.date.localeCompare(b.date));
   content.innerHTML=title('Календарь работ',esc(p.name))+'<section class="card"><div class="actions">'+btn('Автоматический подбор','data-modal="auto"','primary')+'</div>'+(jobs.map(workRow).join('')||'<p class="empty">В календаре пока нет назначений.</p>')+'</section>';return;
  }
- content.innerHTML=title('Документы',esc(p.name))+'<div class="columns"><section class="card"><h2>Шаблоны для подписания</h2>'+['Договор подряда','Акт приёмки','Задание на ремонт'].map((l,i)=>'<div class="work-row">'+icon('▧')+'<div class="text"><h3>'+l+'</h3><span class="muted">Заполняется данными объекта</span></div>'+btn('Скачать','data-doc="'+i+'"')+'</div>').join('')+'</section><section class="card"><div class="section-head"><h2>Файлы объекта</h2>'+btn('＋ Загрузить','data-modal="files"')+'</div>'+fileLinks(p.files)+'<p class="muted">'+esc(p.notes)+'</p></section></div>';
+ content.innerHTML=title('Документы',esc(p.name))+'<div class="columns"><section class="card"><h2>Шаблоны для подписания</h2>'+['Договор подряда','Акт приёмки','Задание на ремонт'].map((l,i)=>'<div class="work-row">'+icon('▧')+'<div class="text"><h3>'+l+'</h3><span class="muted">Заполняется данными объекта</span></div>'+btn('Скачать DOCX','data-doc="'+i+'"')+'</div>').join('')+quotePanel(p)+'</section><section class="card"><div class="section-head"><h2>Файлы объекта</h2>'+btn('＋ Загрузить','data-modal="files"')+'</div>'+fileLinks(p.files)+'<p class="muted">'+esc(p.notes)+'</p></section></div>';
 }
 const field=(label,markup)=>'<label>'+label+markup+'</label>';
 const cityField=()=>field('Город<input name="city" list="cities" maxlength="70" required placeholder="Выберите или введите город">','<datalist id="cities">'+cities.map(c=>'<option>'+c+'</option>').join('')+'</datalist>');
@@ -142,10 +223,34 @@ const options=(items)=>items.map((item,i)=>'<option value="'+i+'">'+item+'</opti
 function checkboxes(selected=[],type=null){
  const groups=new Map();
  trades.forEach((t,i)=>{if(type&&!allowedTrade(type,i))return;if(!groups.has(t[2]))groups.set(t[2],[]);groups.get(t[2]).push(i);});
- return '<div class="trade-groups">'+[...groups].map(([group,ids])=>'<details '+(ids.some(i=>selected.includes(i))?'open':'')+'><summary>'+esc(group)+'</summary><div class="checks">'+ids.map(i=>'<label class="check"><input type="checkbox" name="trade" value="'+i+'" '+(selected.includes(i)?'checked':'')+'>'+trades[i][1]+'</label>').join('')+'</div></details>').join('')+'</div>';
+ return '<div class="trade-groups">'+[...groups].map(([group,ids])=>{
+  const items=ids.map(i=>'<label class="check"><input type="checkbox" name="trade" value="'+i+'" '+(selected.includes(i)?'checked':'')+'>'+esc(trades[i][1])+'</label>').join('');
+  return '<div class="trade-section"><label class="select-section"><input type="checkbox" data-section-toggle aria-label="Выбрать весь раздел «'+esc(group)+'»"></label><details '+(ids.some(i=>selected.includes(i))?'open':'')+'><summary><span>'+esc(group)+'</span><small data-section-count></small></summary><div class="checks">'+items+'</div></details></div>';
+ }).join('')+'</div>';
+}
+function syncSection(section){
+ const choices=[...section.querySelectorAll('[name=trade]')];
+ const count=choices.filter(choice=>choice.checked).length;
+ const toggle=section.querySelector('[data-section-toggle]');
+ toggle.checked=count===choices.length;
+ toggle.indeterminate=count>0&&count<choices.length;
+ section.querySelector('[data-section-count]').textContent=count+' / '+choices.length;
+}
+function bindSections(){
+ for(const section of dialog.querySelectorAll('.trade-section')){
+  syncSection(section);
+  section.onchange=event=>{
+   if(event.target.matches('[data-section-toggle]')){
+    for(const choice of section.querySelectorAll('[name=trade]'))choice.checked=event.target.checked;
+    if(event.target.checked)section.querySelector('details').open=true;
+   }
+   syncSection(section);
+  };
+ }
 }
 function show(heading,html,submit,label='Сохранить'){
  dialog.innerHTML='<div class="section-head"><h2>'+esc(heading)+'</h2>'+btn('×','data-close aria-label="Закрыть"')+'</div>'+(submit?'<form>'+html+'<button class="button primary">'+label+'</button></form>':html);
+ bindSections();
  if(submit)dialog.querySelector('form').onsubmit=async e=>{
   e.preventDefault();const button=e.target.querySelector('button:not([type])');button.disabled=true;
   const snapshot=JSON.stringify(state);
@@ -195,12 +300,13 @@ function readPeriods(form){
 }
 function modal(key){
  const p=project();
+ if(key==='quote')return quoteForm(p);
  if(key==='new')return show('Новый объект',
-  field('Название',input('name','required maxlength="95" placeholder="Например, квартира на Пушкинской"'))+cityField()+field('Тип объекта','<select name="type"><option>Квартира</option><option>Дом</option><option>Другое помещение</option></select>')+field('Площадь, м²',input('area','type="number" min="1" max="100000" required'))+field('Описание и пожелания','<textarea name="notes" rows="3"></textarea>')+field('План и материалы',input('files','type="file" multiple accept="image/*,.pdf,.dwg,.dxf"')),
-  async f=>{const city=requiredCity(f),files=await uploads(f,'files'),id=uid();state.projects.push({id,name:f.get('name').trim(),city,type:f.get('type'),area:Number(f.get('area')),notes:f.get('notes'),files,jobs:[]});state.active=id;page='project';finish('Объект создан. Поиск исполнителей настроен на город '+city+'.');},'Создать объект');
+  field('Адрес объекта (по желанию)',input('address','maxlength="220"'))+field('Название',input('name','required maxlength="95" placeholder="Например, квартира на Пушкинской"'))+cityField()+field('Тип объекта','<select name="type"><option>Квартира</option><option>Дом</option><option>Другое помещение</option></select>')+field('Площадь, м²',input('area','type="number" min="1" max="100000" required'))+field('Описание и пожелания','<textarea name="notes" rows="3"></textarea>')+field('План и материалы',input('files','type="file" multiple accept="image/*,.pdf,.dwg,.dxf"')),
+  async f=>{const city=requiredCity(f),files=await uploads(f,'files'),id=uid();state.projects.push({id,customer:state.user.role==='Заказчик'?{id:state.user.id,name:state.user.name}:null,address:f.get('address').trim(),name:f.get('name').trim(),city,type:f.get('type'),area:Number(f.get('area')),notes:f.get('notes'),files,jobs:[]});state.active=id;page='project';finish('Объект создан. Поиск исполнителей настроен на город '+city+'.');},'Создать объект');
  if(key==='profile'){
   const roles=['Заказчик','Мастер','Дизайнер'];
-  show('Профиль участника',field('Имя',input('name','required maxlength="80" value="'+esc(state.user.name==='Демо-профиль'?'':state.user.name)+'"'))+field('Роль','<select name="role" id="role">'+roles.map(r=>'<option '+(r===state.user.role?'selected':'')+'>'+r+'</option>').join('')+'</select>')+'<div class="stack" id="provider-fields">'+cityField()+field('Доступен с (если свободные периоды не заданы)',input('available','type="date"'))+'<h3>График работы</h3><p class="muted">Укажите свободные интервалы, чтобы принимать заказы только в эти дни. Занятые периоды исключаются из подбора. Обе границы входят в период.</p><div id="periods"></div>'+btn('＋ Добавить период','id="add-period"')+'<strong>Специализации</strong>'+checkboxes(state.providers.find(x=>x.id===state.user.id)?.skills)+field('Фотография лица',input('photo','type="file" accept="image/*"'))+field('Раздел портфолио','<select name="portfolioTrade"></select>')+field('Добавить фотографии в этот раздел',input('portfolio','type="file" accept="image/*" multiple'))+'</div>',
+  show('Профиль участника',field('Имя',input('name','required maxlength="80" value="'+esc(state.user.name==='Демо-профиль'?'':state.user.name)+'"'))+field('Роль','<select name="role" id="role">'+roles.map(r=>'<option '+(r===state.user.role?'selected':'')+'>'+r+'</option>').join('')+'</select>')+passportForm()+'<div class="stack" id="provider-fields">'+cityField()+field('Доступен с (если свободные периоды не заданы)',input('available','type="date"'))+'<h3>График работы</h3><p class="muted">Укажите свободные интервалы, чтобы принимать заказы только в эти дни. Занятые периоды исключаются из подбора. Обе границы входят в период.</p><div id="periods"></div>'+btn('＋ Добавить период','id="add-period"')+'<strong>Специализации</strong>'+checkboxes(state.providers.find(x=>x.id===state.user.id)?.skills)+field('Фотография лица',input('photo','type="file" accept="image/*"'))+field('Раздел портфолио','<select name="portfolioTrade"></select>')+field('Добавить фотографии в этот раздел',input('portfolio','type="file" accept="image/*" multiple'))+'</div>',
     async f=>{const role=f.get('role'),name=f.get('name').trim(),id=state.user.id==='local'?uid():state.user.id;if(!name)throw Error('Укажите имя.');if(role!=='Заказчик'){
       const city=requiredCity(f),skills=f.getAll('trade').map(Number);if(!skills.length)throw Error('Выберите хотя бы одну специализацию.');
       const previous=state.providers.find(x=>x.id===id),files=await profileImages(f,'portfolio',1200), portraits=await profileImages(f,'photo',480);
@@ -210,6 +316,11 @@ function modal(key){
       const profile={id,name,city,skills,periods:readPeriods(f),rating:previous?.rating||0,days:0,available:f.get('available')||day(),photo:portraits[0]||previous?.photo,portfolio:[...savedPhotos,...files.map(file=>({...file,trade:portfolioTrade}))],color:'#4e7164'};
       state.providers=state.providers.filter(x=>x.id!==id).concat(profile);
     }
+    if(role==='Заказчик'){
+      state.customer={id,name};
+      for(const obj of state.projects)if(!obj.customer||obj.customer.id===id||obj.customer.id==='local')obj.customer={id,name};
+    }
+    writePassport(role,id,f);
     state.user={id,name,role};finish('Профиль сохранён');},'Сохранить профиль');
   const role=dialog.querySelector('#role'), fields=dialog.querySelector('#provider-fields'), previous=state.providers.find(x=>x.id===state.user.id);
   const periods=fields.querySelector('#periods');
@@ -222,23 +333,29 @@ function modal(key){
    category.innerHTML=[...fields.querySelectorAll('[name=trade]:checked')].map(el=>'<option value="'+el.value+'">'+trades[el.value][1]+'</option>').join('');
    if([...category.options].some(o=>o.value===value))category.value=value;
   }
-  fields.addEventListener('change',e=>{if(e.target.name==='trade')refreshCategories();});
+  fields.addEventListener('change',e=>{if(e.target.matches('[name=trade],[data-section-toggle]'))refreshCategories();});
   if(previous){
     if(previous.photo)fields.querySelector('[name=photo]').parentElement.insertAdjacentHTML('beforeend',portrait(previous));
     if(previous.portfolio?.length)fields.querySelector('[name=portfolio]').parentElement.insertAdjacentHTML('afterend','<div class="saved-gallery">'+previous.portfolio.map((f,i)=>field(esc(f.name),'<select name="category'+i+'">'+trades.map((t,n)=>'<option value="'+n+'" '+(n===(f.trade??previous.skills[0])?'selected':'')+'>'+t[1]+'</option>').join('')+'</select>')).join('')+'</div>');
     fields.querySelector('[name=city]').value=previous.city;fields.querySelector('[name=available]').value=previous.available;}
-  role.onchange=()=>{for(const el of fields.querySelectorAll('input,select'))el.disabled=role.value==='Заказчик';fields.style.display=role.value==='Заказчик'?'none':'grid';fields.querySelector('[name=city]').required=role.value!=='Заказчик';if(role.value==='Дизайнер'&&!fields.querySelector('[name=trade]:checked'))fields.querySelector('[value="11"]').checked=true;refreshCategories();};
+  role.onchange=()=>{fillPassport(role.value,state.user.id);for(const el of fields.querySelectorAll('input,select'))el.disabled=role.value==='Заказчик';fields.style.display=role.value==='Заказчик'?'none':'grid';fields.querySelector('[name=city]').required=role.value!=='Заказчик';if(role.value==='Дизайнер'&&!fields.querySelector('[name=trade]:checked'))fields.querySelector('[value="11"]').checked=true;fields.querySelectorAll('.trade-section').forEach(syncSection);refreshCategories();};
   role.onchange();return;
  }
  if(key==='trades'){
   const selected=p.jobs.filter(j=>room?j.rooms.includes(room):!j.rooms.length).map(j=>j.trade);
   return show(room||'Работы по всему объекту',checkboxes(selected,p.type),f=>{
-   for(const trade of f.getAll('trade').map(Number).filter(i=>allowedTrade(p.type,i))){
+   const chosen=new Set(f.getAll('trade').map(Number).filter(i=>allowedTrade(p.type,i)));
+   const removed=p.jobs.filter(j=>(room?j.rooms.includes(room):!j.rooms.length)&&!chosen.has(j.trade));
+   const records=removed.filter(j=>j.rooms.length<=1&&(j.provider||j.req?.length||j.report||j.review));
+   if(records.length&&!window.confirm('Удалить работы и связанные с ними запросы, назначения или материалы? '+records.map(j=>trades[j.trade][1]).join(', ')))return;
+   p.jobs=p.jobs.filter(j=>!removed.includes(j)||j.rooms.length>1);
+   for(const j of removed)if(j.rooms.length>1)j.rooms=j.rooms.filter(r=>r!==room);
+   for(const trade of chosen){
     const existing=p.jobs.find(j=>j.trade===trade&&(!room?!j.rooms.length:j.rooms.includes(room)));
     if(!existing)p.jobs.push({id:uid(),trade,rooms:room?[room]:[],req:[]});
    }
    room='';finish('Виды работ сохранены');
-  },'Добавить выбранные');
+  },'Сохранить выбор');
  }
  if(key==='files')return show('Файлы объекта',field('План и фотографии',input('files','type="file" multiple required accept="image/*,.pdf,.dwg,.dxf"')),async f=>{p.files.push(...await uploads(f,'files'));finish('Файлы добавлены');});
  if(key==='auto')return show('Автоматический подбор', '<p class="muted">Подберём исполнителей в городе '+esc(p.city)+' по рейтингу и назначим ближайшие свободные даты в порядке работ.</p>'+field('Начать не раньше',input('date','type="date" min="'+day()+'" value="'+day()+'" required'))+field('Минимальный рейтинг',input('rating','type="number" min="0" max="10" step=".1" value="0"')),
@@ -287,12 +404,6 @@ function requestOffer(value){
  if(j.req.length>=limits[state.tier])return toast('Достигнут лимит запросов вашего тарифа');
  j.req.push(mid);if(save()){job(jid);toast('Запрос КП сохранён в демо');}
 }
-function download(index){
- const p=project(),heading=['Договор подряда','Акт приёмки','Задание на ремонт'][index];
- const lines=p.jobs.map(j=>trades[j.trade][1]+(j.rooms.length?' ('+j.rooms.join(', ')+')':'')+(j.provider?' — '+who(j.provider)?.name+', '+fmt(j.date):''));
- const text=[heading,'Образец для заполнения и подписания','Объект — '+p.name,p.city+' · '+p.type+' · '+p.area+' м²','Участник — '+state.user.name, 'Исполнители — '+[...new Set(p.jobs.map(j=>who(j.provider)?.name).filter(Boolean))].join(', '),'','Перечень работ',...lines,'',p.notes,'','Адрес объекта __________________','Стоимость __________________','Дата __________________','Заказчик __________________','Исполнитель __________________'].join('\r\n');
- const link=document.createElement('a');link.download=heading+'.txt';link.href=URL.createObjectURL(new Blob(['\ufeff',text],{type:'text/plain;charset=utf-8'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-}
 document.addEventListener('click',event=>{
  const target=event.target.closest('[data-page],[data-modal],[data-job],[data-person],[data-room],[data-close],[data-doc],[data-tier],[data-request]');
  if(!target)return;
@@ -304,7 +415,7 @@ document.addEventListener('click',event=>{
  if(d.modal){if(d.modal==='trades')room='';return modal(d.modal);}
  if(d.job)return job(d.job);
  if(d.person)return person(d.person);
- if(d.doc!==undefined)return download(Number(d.doc));
+ if(d.doc!==undefined)return documentForm(Number(d.doc));
  if(d.request)return requestOffer(d.request);
  if(d.tier!==undefined){state.tier=Number(d.tier);if(save()){render();toast('Демо-тариф обновлён');}}
 });
@@ -327,3 +438,4 @@ if(entry==='profile'){
  modal('profile');
  const rolePicker=dialog.querySelector('#role');rolePicker.value='Мастер';rolePicker.onchange();
 }
+
