@@ -1,14 +1,22 @@
 const cities = ['Владивосток','Хабаровск','Москва','Санкт-Петербург','Екатеринбург','Казань','Новосибирск','Краснодар'];
-const trades = [['◫','Стяжка пола','Черновые работы'],['▤','Укладка ламината','Чистовая отделка'],['≋','Тёплый пол','Инженерные системы'],['▧','Штукатурка стен','Черновые работы'],['ϟ','Электрика','Инженерные системы'],['⌘','Инженерные системы','Инженерные системы'],['▱','Натяжные потолки','Чистовая отделка'],['▦','Плитка','Чистовая отделка'],['♧','Сантехника','Инженерные системы'],['❄','Кондиционирование','Инженерные системы'],['≋','Вентиляция','Инженерные системы'],['✎','Дизайн интерьера','Проектирование']];
+const trades = [['◫','Стяжка пола','Черновые работы'],['▤','Укладка ламината','Чистовая отделка'],['≋','Тёплый пол','Инженерные системы'],['▧','Штукатурка стен','Черновые работы'],['ϟ','Электрика','Инженерные системы'],['⌘','Инженерные системы','Инженерные системы'],['▱','Натяжные потолки','Чистовая отделка'],['▦','Плитка','Чистовая отделка'],['♧','Сантехника','Инженерные системы'],['❄','Кондиционирование','Инженерные системы'],['≋','Вентиляция','Инженерные системы'],['✎','Дизайн интерьера','Проектирование'],['▦','Корпусная мебель','Изготовление и монтаж'],['⊞','Окна','Изготовление и монтаж'],['▯','Двери','Изготовление и монтаж']];
+trades.push(...[["▧","Обмерный план","Обмеры и проектирование"],["▧","Архитектурный проект","Обмеры и проектирование"],["▧","Проект инженерных сетей","Обмеры и проектирование"],["▧","Смета и комплектация","Обмеры и проектирование"],["▧","Технический надзор","Обмеры и проектирование"],["▧","Авторский надзор","Обмеры и проектирование"],["▧","Демонтаж отделки","Подготовка"],["▧","Демонтаж перегородок","Подготовка"],["▧","Вывоз строительного мусора","Подготовка"],["▧","Защита помещений","Подготовка"],["▧","Доставка и подъём материалов","Подготовка"],["▧","Возведение перегородок","Черновые работы"],["▧","Кладочные работы","Черновые работы"],["▧","Гипсокартонные конструкции","Черновые работы"],["▧","Шпаклёвка","Черновые работы"],["▧","Наливные полы","Черновые работы"],["▧","Гидроизоляция помещений","Черновые работы"],["▧","Звукоизоляция","Черновые работы"],["▧","Утепление изнутри","Черновые работы"],["▧","Устройство проёмов","Черновые работы"],["▧","Укладка паркета","Напольные покрытия"],["▧","Укладка инженерной доски","Напольные покрытия"],["▧","Кварцвинил и ПВХ","Напольные покрытия"],["▧","Линолеум и ковролин","Напольные покрытия"],["▧","Шлифовка паркета","Напольные покрытия"],["▧","Монтаж плинтусов","Напольные покрытия"],["▧","Покраска стен","Стены и потолки"],["▧","Поклейка обоев","Стены и потолки"],["▧","Декоративная штукатурка","Стены и потолки"],["▧","Стеновые панели","Стены и потолки"],["▧","Мозаика и камень","Стены и потолки"],["▧","Покраска потолков","Стены и потолки"],["▧","Подвесные потолки","Стены и потолки"],["▧","Лепнина и карнизы","Стены и потолки"],["▧","Электрощиты и защита","Электрика и автоматика"],["▧","Проводка и розетки","Электрика и автоматика"],["▧","Монтаж освещения","Электрика и автоматика"],["▧","Слаботочные сети","Электрика и автоматика"],["▧","Умный дом","Электрика и автоматика"],["▧","Охранные системы","Электрика и автоматика"],["▧","Видеонаблюдение","Электрика и автоматика"],["▧","Разводка водоснабжения","Вода и климат"],["▧","Внутренняя канализация","Вода и климат"],["▧","Радиаторы и отопление","Вода и климат"],["▧","Водонагреватели","Вода и климат"],["▧","Фильтрация воды","Вода и климат"],["▧","Защита от протечек","Вода и климат"],["▧","Установка душевых и ванн","Вода и климат"],["▧","Кухни на заказ","Мебель и столярные работы"],["▧","Встроенные шкафы","Мебель и столярные работы"],["▧","Гардеробные","Мебель и столярные работы"],["▧","Сборка мебели","Мебель и столярные работы"],["▧","Столешницы","Мебель и столярные работы"],["▧","Монтаж бытовой техники","Мебель и столярные работы"],["▧","Входные двери","Окна, двери и балконы"],["▧","Межкомнатные двери","Окна, двери и балконы"],["▧","Откосы и подоконники","Окна, двери и балконы"],["▧","Остекление балконов","Окна, двери и балконы"],["▧","Отделка лоджий","Окна, двери и балконы"],["▧","Регулировка окон и дверей","Окна, двери и балконы"],["▧","Послестроительная уборка","Завершение ремонта"],["▧","Устранение дефектов","Завершение ремонта"],["▧","Приёмка и обследование","Завершение ремонта"],["▧","Геология и геодезия","Строительство дома","house"],["▧","Земляные работы","Строительство дома","house"],["▧","Фундамент","Строительство дома","house"],["▧","Возведение несущих стен","Строительство дома","house"],["▧","Перекрытия","Строительство дома","house"],["▧","Стропильная система","Строительство дома","house"],["▧","Кровельные работы","Строительство дома","house"],["▧","Утепление кровли","Строительство дома","house"],["▧","Водосточная система","Строительство дома","house"],["▧","Устройство мансарды","Строительство дома","house"],["▧","Фасадные работы","Строительство дома","house"],["▧","Наружное утепление","Строительство дома","house"],["▧","Цоколь и отмостка","Строительство дома","house"],["▧","Крыльцо и терраса","Строительство дома","house"],["▧","Котельная","Инженерия частного дома","house"],["▧","Автономное отопление","Инженерия частного дома","house"],["▧","Скважина и колодец","Инженерия частного дома","house"],["▧","Септик и очистные сооружения","Инженерия частного дома","house"],["▧","Наружные сети","Инженерия частного дома","house"],["▧","Дренаж и ливневая канализация","Инженерия частного дома","house"],["▧","Молниезащита","Инженерия частного дома","house"],["▧","Дымоходы и камины","Инженерия частного дома","house"],["▧","Планировка участка","Участок и благоустройство","house"],["▧","Озеленение","Участок и благоустройство","house"],["▧","Укладка брусчатки","Участок и благоустройство","house"],["▧","Заборы и ворота","Участок и благоустройство","house"],["▧","Уличное освещение","Участок и благоустройство","house"],["▧","Автополив","Участок и благоустройство","house"],["▧","Навесы и беседки","Участок и благоустройство","house"]]);
+const allowedTrade=(type,index)=>Boolean(trades[index])&&(trades[index][3]!=='house'||type==='Дом');
 const people = [
-  {id:'m1', name:'Алексей Орлов', city:cities[0], skills:[0,1,3,7], rating:9.8, days:2, review:'Ровная стяжка, аккуратно сдал объект в срок.',color:'#8c765f'},
+  {id:'m1', name:'Алексей Орлов', city:cities[0], skills:[0,1,3,7,12,14], rating:9.8, days:2, review:'Ровная стяжка, аккуратно сдал объект в срок.',color:'#8c765f'},
   {id:'m2', name:'Дмитрий Волков',city:cities[0],skills:[2,4,5,8,9,10],rating:9.6,days:4,review:'Заранее согласовал схему и показал результат.',color:'#667e7b'},
   {id:'m3', name:'Анна Белова',city:cities[0],skills:[6,11,7,1],rating:9.9,days:5,review:'Учла наши пожелания и предложила несколько вариантов.',color:'#9b8662'},
-  {id:'m4', name:'Илья Соколов',city:cities[0],skills:[0,3,4,8],rating:9.4,days:7,review:'Работа выполнена аккуратно, оставил чистый объект.',color:'#6e7c63'},
+  {id:'m4', name:'Илья Соколов',city:cities[0],skills:[0,3,4,8,13],rating:9.4,days:7,review:'Работа выполнена аккуратно, оставил чистый объект.',color:'#6e7c63'},
   {id:'m5', name:'Мария Лебедева',city:cities[1],skills:[11,0,1,3,6,7],rating:9.7,days:3,review:'Хорошо спланировала последовательность работ.',color:'#9b8662'},
   {id:'m6', name:'Михаил Романов',city:cities[1],skills:[2,4,5,8,9,10],rating:9.6,days:4,review:'Все этапы согласованы заранее.',color:'#667e7b'},
   {id:'m7', name:'Никита Котов',city:cities[2],skills:[0,1,3,4,6,7,8],rating:9.8,days:2,review:'Понятная смета и чистая работа.',color:'#6e7c63'}
 ];
+const interiors = [
+ {name:'Кухня с корпусной мебелью',data:'media/kitchen.jpg'},
+ {name:'Гостиная после отделки',data:'media/living.jpg'},
+ {name:'Интерьер жилого помещения',data:'media/interior.jpg'}
+];
+people.forEach((m,index)=>{m.photo={data:'media/'+m.id+'.jpg'};m.portfolio=[interiors[index%3],interiors[(index+1)%3]].map((f,i)=>({...f,trade:m.skills[i]}));});
 const plan = ['Обычный','Стандарт','Премиум'];
 const limits = [1,3,5];
 const demo = {id:'demo',name:'Квартира на Светланской',city:cities[0],type:'Квартира',area:68,notes:'',files:[],jobs:[{id:'a',trade:0,rooms:[],req:[]},{id:'b',trade:4,rooms:[],req:[]},{id:'c',trade:7,rooms:[],req:[]} ]};
@@ -25,8 +33,22 @@ const day=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return [d.getFullY
 const fmt=date=>new Date(date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
 const first=m=>m.available||day(m.days);
 const busy=(id,date,except)=>state.projects.some(p=>p.jobs.some(j=>j.id!==except&&j.provider===id&&j.date===date));
+function nextAvailable(master,from){
+ const periods=master.periods||[];
+ const free=periods.filter(p=>p.kind==='free').sort((a,b)=>a.start.localeCompare(b.start));
+ const blocks=periods.filter(p=>p.kind==='busy');
+ let date=[from,day(),...(free.length?[]:[first(master)])].sort().pop();
+ while(date<='9999-12-31'){
+  if(free.length){const window=free.find(p=>p.end>=date);if(!window)return '';if(date<window.start)date=window.start;}
+  const blocked=blocks.find(p=>p.start<=date&&date<=p.end);
+  if(!blocked&&!busy(master.id,date))return date;
+  const last=blocked?.end||date;if(last==='9999-12-31')return '';
+  date=nextDay(last);
+ }
+ return '';
+}
 function candidates(p,trade='',rating=0,date=''){
- return all().filter(m=>m.city===p.city&&(trade===''||m.skills.includes(Number(trade)))&&m.rating>=Number(rating||0)&&(!date||(first(m)<=date&&!busy(m.id,date)))).sort((a,b)=>b.rating-a.rating);
+ return all().filter(m=>m.city===p.city&&m.skills.some(i=>allowedTrade(p.type,i))&&(trade===''||(allowedTrade(p.type,Number(trade))&&m.skills.includes(Number(trade))))&&m.rating>=Number(rating||0)&&(!date||nextAvailable(m,date)===date)).sort((a,b)=>b.rating-a.rating);
 }
 function toast(message){const t=document.querySelector('#toast');t.textContent=message;t.style.display='block';clearTimeout(timer);timer=setTimeout(()=>t.style.display='none',3600)}
 function save(){try{localStorage.setItem('remont-1',JSON.stringify(state));return true;}catch{toast('Не удалось сохранить данные. Уменьшите размер файлов.');return false;}}
@@ -57,8 +79,20 @@ function workRow(j){
  const m=who(j.provider);
  return '<div class="work-row">'+icon(i)+'<div class="text"><h3>'+name+'</h3><span class="muted">'+esc(j.rooms.join(', ')||group)+(m?' · '+esc(m.name)+' · '+fmt(j.date):'')+'</span></div>'+btn(j.report?'Приёмка':m?'Открыть':'Подобрать','data-job="'+j.id+'"')+'</div>';
 }
+function portrait(m){
+ return m.photo?'<img class="face" src="'+esc(m.photo.data)+'" alt="Фото профиля — '+esc(m.name)+'">':'<span class="avatar" style="background:'+m.color+';color:white">'+esc(initials(m.name))+'</span>';
+}
+function gallery(m){
+ const groups=new Map();
+ for(const f of m.portfolio||[]){
+  const label=trades[f.trade]?.[1]||'Без категории';
+  if(!groups.has(label))groups.set(label,[]);
+  groups.get(label).push(f);
+ }
+ return [...groups].sort(([a],[b])=>a.localeCompare(b,'ru')).map(([label,files])=>'<section class="portfolio-group"><h3>'+esc(label)+'</h3><div>'+files.map(f=>'<figure><img class="portfolio" loading="lazy" src="'+esc(f.data)+'" alt="'+esc(f.name)+'"><figcaption>'+esc(f.name)+'</figcaption></figure>').join('')+'</div></section>').join('');
+}
 function personRow(m){
- return '<div class="specialist"><span class="avatar" style="background:'+m.color+';color:white">'+esc(initials(m.name))+'</span><div class="text"><h3>'+esc(m.name)+'</h3><span class="muted">'+trades[m.skills[0]][1]+' · '+info(m)+'</span></div>'+btn('Профиль','data-person="'+m.id+'"')+'</div>';
+ return '<div class="specialist">'+portrait(m)+'<div class="text"><h3>'+esc(m.name)+'</h3><span class="muted">'+trades[m.skills[0]][1]+' · '+info(m)+'</span></div>'+btn('Портфолио · '+(m.portfolio||[]).length,'data-person="'+m.id+'"')+'</div>';
 }
 function dashboard(p){
  const assigned=p.jobs.filter(j=>j.provider).length;
@@ -84,7 +118,7 @@ function render(){
   content.innerHTML=title('Виды работ',esc(p.name))+'<section class="card"><div class="actions">'+btn('＋ Добавить работы','data-modal="trades"','primary')+btn('Автоматический подбор','data-modal="auto"')+'</div>'+p.jobs.map(workRow).join('')+'</section>';return;
  }
  if(page==='people'){
-  content.innerHTML=title('Специалисты',esc(p.city)+' · город выбранного объекта')+'<section class="card"><div class="tabs"><label>Вид работ<select id="tradefilter"><option value="">Все специальности</option>'+trades.map((t,i)=>'<option value="'+i+'" '+(String(i)===tradeFilter?'selected':'')+'>'+t[1]+'</option>').join('')+'</select></label><label>Рейтинг от<input id="ratingfilter" type="number" min="0" max="10" step=".1" value="'+esc(minRating)+'"></label><label>Свободен на дату<input type="date" id="dayfilter" value="'+esc(dayFilter)+'"></label></div>'+(candidates(p,tradeFilter,minRating,dayFilter).map(personRow).join('')||'<p class="empty">Подходящих исполнителей в городе пока нет.</p>')+'</section>';return;
+  content.innerHTML=title('Специалисты',esc(p.city)+' · город выбранного объекта')+'<section class="card"><div class="tabs"><label>Вид работ<select id="tradefilter"><option value="">Все специальности</option>'+trades.map((t,i)=>!allowedTrade(p.type,i)?'':'<option value="'+i+'" '+(String(i)===tradeFilter?'selected':'')+'>'+t[1]+'</option>').join('')+'</select></label><label>Рейтинг от<input id="ratingfilter" type="number" min="0" max="10" step=".1" value="'+esc(minRating)+'"></label><label>Свободен на дату<input type="date" id="dayfilter" value="'+esc(dayFilter)+'"></label></div>'+(candidates(p,tradeFilter,minRating,dayFilter).map(personRow).join('')||'<p class="empty">Подходящих исполнителей в городе пока нет.</p>')+'</section>';return;
  }
  if(page==='schedule'){
   const jobs=p.jobs.filter(j=>j.date).sort((a,b)=>a.date.localeCompare(b.date));
@@ -97,7 +131,11 @@ const cityField=()=>field('Город<input name="city" list="cities" maxlength=
 const cityName=val=>cities.find(c=>c.toLowerCase()===val.trim().toLowerCase())||val.trim().toLocaleLowerCase('ru').replace(/(^|[ -])\p{L}/gu,c=>c.toLocaleUpperCase('ru'));
 const input=(name,attr='')=>'<input name="'+name+'" '+attr+'>';
 const options=(items)=>items.map((item,i)=>'<option value="'+i+'">'+item+'</option>').join('');
-const checkboxes=(selected=[])=>'<div class="checks">'+trades.map((t,i)=>'<label class="check"><input type="checkbox" name="trade" value="'+i+'" '+(selected.includes(i)?'checked':'')+'>'+t[1]+'</label>').join('')+'</div>';
+function checkboxes(selected=[],type=null){
+ const groups=new Map();
+ trades.forEach((t,i)=>{if(type&&!allowedTrade(type,i))return;if(!groups.has(t[2]))groups.set(t[2],[]);groups.get(t[2]).push(i);});
+ return '<div class="trade-groups">'+[...groups].map(([group,ids])=>'<details '+(ids.some(i=>selected.includes(i))?'open':'')+'><summary>'+esc(group)+'</summary><div class="checks">'+ids.map(i=>'<label class="check"><input type="checkbox" name="trade" value="'+i+'" '+(selected.includes(i)?'checked':'')+'>'+trades[i][1]+'</label>').join('')+'</div></details>').join('')+'</div>';
+}
 function show(heading,html,submit,label='Сохранить'){
  dialog.innerHTML='<div class="section-head"><h2>'+esc(heading)+'</h2>'+btn('×','data-close aria-label="Закрыть"')+'</div>'+(submit?'<form>'+html+'<button class="button primary">'+label+'</button></form>':html);
  if(submit)dialog.querySelector('form').onsubmit=async e=>{
@@ -107,6 +145,24 @@ function show(heading,html,submit,label='Сохранить'){
   finally{button.disabled=false;}
  };
  if(!dialog.open)dialog.showModal();
+}
+async function profileImages(form,key,edge){
+ const files=form.getAll(key).filter(file=>file.size);
+ const images=[];
+ for(const file of files){
+  let bitmap;
+  try {bitmap=await createImageBitmap(file);}catch{throw Error('Выберите фотографию в формате JPG, PNG или WebP.');}
+  try {
+   const scale=Math.min(1,edge/Math.max(bitmap.width,bitmap.height));
+   const canvas=document.createElement('canvas');
+   canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+   canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+   const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+   ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+   images.push({name:file.name,data:canvas.toDataURL('image/jpeg',0.8)});
+  }finally{bitmap.close();}
+ }
+ return images;
 }
 async function uploads(f,key){
  const files=f.getAll(key).filter(x=>x.size);
@@ -119,6 +175,16 @@ function fileLinks(files=[]){
  return files.length?'<div class="stack">'+files.map(f=>'<a class="button file" download="'+esc(f.name)+'" href="'+esc(f.data)+'">Скачать '+esc(f.name)+'</a>').join('')+'</div>':'<p class="empty">Файлов пока нет.</p>';
 }
 function requiredCity(f){const city=cityName(f.get('city'));if(!city)throw Error('Укажите город.');return city;}
+function periodRow(p={kind:'busy',start:'',end:''}){
+ return '<div class="period-row">'+field('Статус','<select name="kind"><option value="busy">Занят</option><option value="free" '+(p.kind==='free'?'selected':'')+'>Свободен</option></select>')+field('С',input('start','type="date" required value="'+esc(p.start)+'"'))+field('По',input('end','type="date" required value="'+esc(p.end)+'"'))+btn('Убрать','data-remove-period')+'</div>';
+}
+function readPeriods(form){
+ return form.getAll('kind').map((kind,i)=>{
+  const start=form.getAll('start')[i],end=form.getAll('end')[i];
+  if(!start||!end||start>end)throw Error('Проверьте начало и конец каждого периода.');
+  return {kind,start,end};
+ }).sort((a,b)=>a.start.localeCompare(b.start));
+}
 function modal(key){
  const p=project();
  if(key==='new')return show('Новый объект',
@@ -126,23 +192,40 @@ function modal(key){
   async f=>{const city=requiredCity(f),files=await uploads(f,'files'),id=uid();state.projects.push({id,name:f.get('name').trim(),city,type:f.get('type'),area:Number(f.get('area')),notes:f.get('notes'),files,jobs:[]});state.active=id;page='project';finish('Объект создан. Поиск исполнителей настроен на город '+city+'.');},'Создать объект');
  if(key==='profile'){
   const roles=['Заказчик','Мастер','Дизайнер'];
-  show('Профиль участника',field('Имя',input('name','required maxlength="80" value="'+esc(state.user.name==='Демо-профиль'?'':state.user.name)+'"'))+field('Роль','<select name="role" id="role">'+roles.map(r=>'<option '+(r===state.user.role?'selected':'')+'>'+r+'</option>').join('')+'</select>')+'<div class="stack" id="provider-fields">'+cityField()+field('Свободен с',input('available','type="date" min="'+day()+'"'))+'<strong>Специализации</strong>'+checkboxes(state.providers.find(x=>x.id===state.user.id)?.skills)+field('Портфолио',input('portfolio','type="file" accept="image/*" multiple'))+'</div>',
+  show('Профиль участника',field('Имя',input('name','required maxlength="80" value="'+esc(state.user.name==='Демо-профиль'?'':state.user.name)+'"'))+field('Роль','<select name="role" id="role">'+roles.map(r=>'<option '+(r===state.user.role?'selected':'')+'>'+r+'</option>').join('')+'</select>')+'<div class="stack" id="provider-fields">'+cityField()+field('Доступен с (если свободные периоды не заданы)',input('available','type="date"'))+'<h3>График работы</h3><p class="muted">Укажите свободные интервалы, чтобы принимать заказы только в эти дни. Занятые периоды исключаются из подбора. Обе границы входят в период.</p><div id="periods"></div>'+btn('＋ Добавить период','id="add-period"')+'<strong>Специализации</strong>'+checkboxes(state.providers.find(x=>x.id===state.user.id)?.skills)+field('Фотография лица',input('photo','type="file" accept="image/*"'))+field('Раздел портфолио','<select name="portfolioTrade"></select>')+field('Добавить фотографии в этот раздел',input('portfolio','type="file" accept="image/*" multiple'))+'</div>',
     async f=>{const role=f.get('role'),name=f.get('name').trim(),id=state.user.id==='local'?uid():state.user.id;if(!name)throw Error('Укажите имя.');if(role!=='Заказчик'){
       const city=requiredCity(f),skills=f.getAll('trade').map(Number);if(!skills.length)throw Error('Выберите хотя бы одну специализацию.');
-      const previous=state.providers.find(x=>x.id===id),files=await uploads(f,'portfolio');
-      const profile={id,name,city,skills,rating:previous?.rating||0,days:0,available:f.get('available')||day(),portfolio:files.length?files:previous?.portfolio||[],color:'#4e7164'};
+      const previous=state.providers.find(x=>x.id===id),files=await profileImages(f,'portfolio',1200), portraits=await profileImages(f,'photo',480);
+      const portfolioTrade=Number(f.get('portfolioTrade'));
+      if(files.length&&!skills.includes(portfolioTrade))throw Error('Выберите специализацию для этих фотографий.');
+      const savedPhotos=(previous?.portfolio||[]).map((photo,i)=>({...photo,trade:f.has('category'+i)?Number(f.get('category'+i)):photo.trade}));
+      const profile={id,name,city,skills,periods:readPeriods(f),rating:previous?.rating||0,days:0,available:f.get('available')||day(),photo:portraits[0]||previous?.photo,portfolio:[...savedPhotos,...files.map(file=>({...file,trade:portfolioTrade}))],color:'#4e7164'};
       state.providers=state.providers.filter(x=>x.id!==id).concat(profile);
     }
     state.user={id,name,role};finish('Профиль сохранён');},'Сохранить профиль');
   const role=dialog.querySelector('#role'), fields=dialog.querySelector('#provider-fields'), previous=state.providers.find(x=>x.id===state.user.id);
-  if(previous){fields.querySelector('[name=city]').value=previous.city;fields.querySelector('[name=available]').value=previous.available;}
-  role.onchange=()=>{fields.style.display=role.value==='Заказчик'?'none':'grid';fields.querySelector('[name=city]').required=role.value!=='Заказчик';if(role.value==='Дизайнер'&&!fields.querySelector('[name=trade]:checked'))fields.querySelector('[value="11"]').checked=true;};
+  const periods=fields.querySelector('#periods');
+  periods.innerHTML=(previous?.periods||[]).map(periodRow).join('');
+  fields.querySelector('#add-period').onclick=()=>periods.insertAdjacentHTML('beforeend',periodRow());
+  periods.onclick=e=>{if(e.target.closest('[data-remove-period]'))e.target.closest('.period-row').remove();};
+  const category=fields.querySelector('[name=portfolioTrade]');
+  function refreshCategories(){
+   const value=category.value;
+   category.innerHTML=[...fields.querySelectorAll('[name=trade]:checked')].map(el=>'<option value="'+el.value+'">'+trades[el.value][1]+'</option>').join('');
+   if([...category.options].some(o=>o.value===value))category.value=value;
+  }
+  fields.addEventListener('change',e=>{if(e.target.name==='trade')refreshCategories();});
+  if(previous){
+    if(previous.photo)fields.querySelector('[name=photo]').parentElement.insertAdjacentHTML('beforeend',portrait(previous));
+    if(previous.portfolio?.length)fields.querySelector('[name=portfolio]').parentElement.insertAdjacentHTML('afterend','<div class="saved-gallery">'+previous.portfolio.map((f,i)=>field(esc(f.name),'<select name="category'+i+'">'+trades.map((t,n)=>'<option value="'+n+'" '+(n===(f.trade??previous.skills[0])?'selected':'')+'>'+t[1]+'</option>').join('')+'</select>')).join('')+'</div>');
+    fields.querySelector('[name=city]').value=previous.city;fields.querySelector('[name=available]').value=previous.available;}
+  role.onchange=()=>{for(const el of fields.querySelectorAll('input,select'))el.disabled=role.value==='Заказчик';fields.style.display=role.value==='Заказчик'?'none':'grid';fields.querySelector('[name=city]').required=role.value!=='Заказчик';if(role.value==='Дизайнер'&&!fields.querySelector('[name=trade]:checked'))fields.querySelector('[value="11"]').checked=true;refreshCategories();};
   role.onchange();return;
  }
  if(key==='trades'){
   const selected=p.jobs.filter(j=>room?j.rooms.includes(room):!j.rooms.length).map(j=>j.trade);
-  return show(room||'Работы по всему объекту',checkboxes(selected),f=>{
-   for(const trade of f.getAll('trade').map(Number)){
+  return show(room||'Работы по всему объекту',checkboxes(selected,p.type),f=>{
+   for(const trade of f.getAll('trade').map(Number).filter(i=>allowedTrade(p.type,i))){
     const existing=p.jobs.find(j=>j.trade===trade&&(!room?!j.rooms.length:j.rooms.includes(room)));
     if(!existing)p.jobs.push({id:uid(),trade,rooms:room?[room]:[],req:[]});
    }
@@ -152,7 +235,7 @@ function modal(key){
  if(key==='files')return show('Файлы объекта',field('План и фотографии',input('files','type="file" multiple required accept="image/*,.pdf,.dwg,.dxf"')),async f=>{p.files.push(...await uploads(f,'files'));finish('Файлы добавлены');});
  if(key==='auto')return show('Автоматический подбор', '<p class="muted">Подберём исполнителей в городе '+esc(p.city)+' по рейтингу и назначим ближайшие свободные даты в порядке работ.</p>'+field('Начать не раньше',input('date','type="date" min="'+day()+'" value="'+day()+'" required'))+field('Минимальный рейтинг',input('rating','type="number" min="0" max="10" step=".1" value="0"')),
     f=>{let slots=0,cursor=f.get('date');for(const j of p.jobs.filter(j=>!j.provider)){
-      const choices=candidates(p,j.trade,f.get('rating')).map(m=>{let date=[cursor,first(m)].sort().pop();while(busy(m.id,date))date=nextDay(date);return {m,date};}).sort((a,b)=>a.date.localeCompare(b.date)||b.m.rating-a.m.rating);
+      const choices=candidates(p,j.trade,f.get('rating')).map(m=>({m,date:nextAvailable(m,cursor)})).filter(choice=>choice.date).sort((a,b)=>a.date.localeCompare(b.date)||b.m.rating-a.m.rating);
       if(choices.length){j.provider=choices[0].m.id;j.date=choices[0].date;cursor=nextDay(j.date);slots++;}
     }finish(slots?'Назначено работ: '+slots:'Свободных исполнителей для подбора нет.');},'Подобрать и назначить');
 }
@@ -161,9 +244,9 @@ function person(id){
  const m=who(id),p=project();
  if(!m||m.city!==p.city)return;
  const recent=state.projects.flatMap(x=>x.jobs).filter(j=>j.provider===id&&j.review);
- const dates=[];for(let date=[first(m),day()].sort().pop(),i=0;i<30&&dates.length<5;i++,date=nextDay(date)){if(!busy(id,date))dates.push(fmt(date));}
- const portfolio=(m.portfolio||[]).map(f=>'<img class="portfolio" src="'+esc(f.data)+'" alt="'+esc(f.name)+'">').join('');
- show(m.name,'<div class="stack"><div class="row"><span class="tag">'+info(m)+'</span><span class="muted">'+esc(m.city)+(m.demo?' · Демо-профиль':'')+'</span></div><p>'+m.skills.map(t=>trades[t][1]).join(' · ')+'</p><h3>Ближайшие свободные даты</h3><div class="row">'+(dates.map(x=>'<span class="tag">'+x+'</span>').join('')||'Нет свободных дат')+'</div><h3>Портфолио</h3>'+ (portfolio||'<p class="muted">Фотографии ещё не загружены.</p>')+'<h3>Отзывы</h3>'+ (m.review?'<p class="muted">'+esc(m.review)+'</p>':'')+recent.map(j=>'<p>★ '+j.review.rating+' / 10 · '+esc(j.review.text)+'</p>').join('')+(!recent.length&&!m.review?'<p class="muted">Отзывов пока нет.</p>':'')+'</div>');
+ const dates=[];for(let date=nextAvailable(m,day());date&&dates.length<5;date=date==='9999-12-31'?'':nextAvailable(m,nextDay(date)))dates.push(fmt(date));
+ const portfolio=gallery(m);
+ show(m.name,'<div class="stack"><div class="row">'+portrait(m)+'<span class="tag">'+info(m)+'</span><span class="muted">'+esc(m.city)+(m.demo?' · Демо-профиль':'')+'</span></div><p>'+m.skills.map(t=>trades[t][1]).join(' · ')+'</p><h3>Ближайшие свободные даты</h3><div class="row">'+(dates.map(x=>'<span class="tag">'+x+'</span>').join('')||'Нет свободных дат')+'</div>'+(m.periods||[]).map(p=>'<div class="period-summary">'+(p.kind==='free'?'Свободен':'Занят')+' · '+esc(p.start.split('-').reverse().join('.'))+' — '+esc(p.end.split('-').reverse().join('.'))+'</div>').join('')+'<h3>Портфолио</h3>'+ (m.demo?'<span class="muted">Примеры оформления демо-профиля</span>':'')+ (portfolio||'<p class="muted">Фотографии ещё не загружены.</p>')+'<h3>Отзывы</h3>'+ (m.review?'<p class="muted">'+esc(m.review)+'</p>':'')+recent.map(j=>'<p>★ '+j.review.rating+' / 10 · '+esc(j.review.text)+'</p>').join('')+(!recent.length&&!m.review?'<p class="muted">Отзывов пока нет.</p>':'')+'</div>');
 }
 function job(id){
  const p=project(),j=p.jobs.find(x=>x.id===id);if(!j)return;
@@ -179,15 +262,15 @@ function job(id){
    return show(name,'<p>'+esc(m.name)+' · '+fmt(j.date)+'</p>'+field('Акт выполненных работ',input('act','type="file" accept=".pdf,.doc,.docx,image/*" required'))+field('Фотографии результата',input('photos','type="file" accept="image/*" multiple required')),async f=>{j.report=[...await uploads(f,'act'),...await uploads(f,'photos')];finish('Материалы переданы на приёмку');},'Передать на приёмку');
  }
  const matches=candidates(p,j.trade);
- const entries=matches.map(x=>'<div class="specialist"><div class="text"><h3>'+esc(x.name)+'</h3><span class="muted">'+info(x)+' · с '+fmt(first(x))+'</span></div>'+btn('Отзывы','data-person="'+x.id+'"')+btn(j.req.includes(x.id)?'КП запрошено':'Запросить КП','data-request="'+j.id+'|'+x.id+'"')+'</div>').join('');
+ const entries=matches.map(x=>'<div class="specialist"><div class="text"><h3>'+esc(x.name)+'</h3><span class="muted">'+info(x)+(nextAvailable(x,day())?' · с '+fmt(nextAvailable(x,day())):' · нет свободных дат')+'</span></div>'+btn('Отзывы','data-person="'+x.id+'"')+btn(j.req.includes(x.id)?'КП запрошено':'Запросить КП','data-request="'+j.id+'|'+x.id+'"')+'</div>').join('');
  const details='<p class="muted">'+esc(p.city)+' · Запросы КП '+j.req.length+' / '+limits[state.tier]+'</p>'+entries;
  if(!matches.length)return show(name,details+'<p class="empty">В этом городе пока нет специалистов по этим работам.</p>');
  show(name,details+field('Исполнитель','<select name="provider">'+matches.map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('')+'</select>')+field('Свободная дата',input('date','type="date" min="'+day()+'" required')),f=>{
-  const provider=who(f.get('provider')),date=f.get('date');if(!provider||provider.city!==p.city||!provider.skills.includes(j.trade)||date<first(provider)||busy(provider.id,date))throw Error('На эту дату исполнитель недоступен. Выберите другую дату.');
+  const provider=who(f.get('provider')),date=f.get('date');if(!provider||provider.city!==p.city||!provider.skills.includes(j.trade)||nextAvailable(provider,date)!==date)throw Error('На эту дату исполнитель недоступен. Выберите другую дату.');
   j.provider=provider.id;j.date=date;finish('Исполнитель назначен');
  },'Назначить');
  const picker=dialog.querySelector('[name=provider]'),date=dialog.querySelector('[name=date]');
- picker.onchange=()=>{let value=[first(who(picker.value)),day()].sort().pop();while(busy(picker.value,value))value=nextDay(value);date.min=value;date.value=value;};picker.onchange();
+ picker.onchange=()=>{const value=nextAvailable(who(picker.value),day());date.min=value||day();date.value=value;date.disabled=!value;dialog.querySelector('button.primary').disabled=!value;};picker.onchange();
 }
 function requestOffer(value){
  const [jid,mid]=value.split('|'),p=project(),j=p.jobs.find(x=>x.id===jid);
@@ -229,3 +312,10 @@ document.addEventListener('change',e=>{
 });
 render();
 
+
+const entry=new URLSearchParams(location.search).get('open');
+if(entry==='project')modal('new');
+if(entry==='profile'){
+ modal('profile');
+ const rolePicker=dialog.querySelector('#role');rolePicker.value='Мастер';rolePicker.onchange();
+}
