@@ -1,2 +1,4 @@
 dist/server/
 dist/.openai/
+
+.local/
