@@ -600,7 +600,7 @@ function iso() {
 }
 
 function workRow(j) {
-  const [i, name, group] = trades[j.trade]
+  const [i, name] = trades[j.trade]
   const m = who(j.provider)
   return (
     '<div class="work-row">' +
@@ -608,7 +608,7 @@ function workRow(j) {
     '<div class="text"><h3>' +
     name +
     '</h3><span class="muted">' +
-    esc(j.rooms.join(', ') || group) +
+    esc(j.rooms.length ? j.rooms.join(', ') : 'весь объект') +
     (m ? ' · ' + esc(m.name) + ' · ' + fmt(j.date) : '') +
     '</span></div>' +
     btn('Состав', 'data-volumes="' + j.id + '"') +
@@ -891,7 +891,8 @@ const cityName = (val) =>
     .replace(/(^|[ -])\p{L}/gu, (c) => c.toLocaleUpperCase('ru'))
 const input = (name, attr = '') => '<input name="' + name + '" ' + attr + '>'
 const options = (items) => items.map((item, i) => '<option value="' + i + '">' + item + '</option>').join('')
-function checkboxes(selected = [], type = null) {
+// scopes: карта «индекс работы → где выполняется» — подпись у отмеченных работ, снятых с комнат.
+function checkboxes(selected = [], type = null, scopes = null) {
   const groups = new Map()
   trades.forEach((t, i) => {
     if (type && !allowedTrade(type, i)) return
@@ -911,6 +912,7 @@ function checkboxes(selected = [], type = null) {
               (selected.includes(i) ? 'checked' : '') +
               '>' +
               esc(trades[i][1]) +
+              (scopes?.[i] ? ' <small>' + esc(scopes[i]) + '</small>' : '') +
               '</label>',
           )
           .join('')
@@ -1288,10 +1290,14 @@ function modal(key) {
     return
   }
   if (key === 'trades') {
-    const selected = p.jobs.filter((j) => (room ? j.rooms.includes(room) : !j.rooms.length)).map((j) => j.trade)
+    // Работы видны целиком по объекту, с подписью, где каждая выполняется: иначе привязанные
+    // к комнатам работы нельзя снять, а повторная отметка создаёт дубль.
+    const selected = [...new Set(p.jobs.map((j) => j.trade))]
+    const scopes = {}
+    for (const j of p.jobs) scopes[j.trade] = j.rooms.length ? j.rooms.join(', ') : 'весь объект'
     return show(
       room || 'Работы по всему объекту',
-      checkboxes(selected, p.type),
+      checkboxes(selected, p.type, scopes),
       (f) => {
         const chosen = new Set(
           f
@@ -1299,10 +1305,9 @@ function modal(key) {
             .map(Number)
             .filter((i) => allowedTrade(p.type, i)),
         )
-        const removed = p.jobs.filter((j) => (room ? j.rooms.includes(room) : !j.rooms.length) && !chosen.has(j.trade))
-        const records = removed.filter(
-          (j) => j.rooms.length <= 1 && (j.provider || j.req?.length || j.report || j.review),
-        )
+        const affected = room ? p.jobs.filter((j) => j.rooms.includes(room)) : p.jobs
+        const removed = affected.filter((j) => !chosen.has(j.trade))
+        const records = removed.filter((j) => j.provider || j.req?.length || j.report || j.review)
         if (
           records.length &&
           !window.confirm(
@@ -1311,10 +1316,14 @@ function modal(key) {
           )
         )
           return
-        p.jobs = p.jobs.filter((j) => !removed.includes(j) || j.rooms.length > 1)
-        for (const j of removed) if (j.rooms.length > 1) j.rooms = j.rooms.filter((r) => r !== room)
+        // В комнате работа на несколько комнат теряет только эту комнату; снятая по всему
+        // объекту работа удаляется целиком.
+        p.jobs = p.jobs.filter((j) => !removed.includes(j) || (room && j.rooms.length > 1))
+        for (const j of removed) if (p.jobs.includes(j)) j.rooms = j.rooms.filter((r) => r !== room)
         for (const trade of chosen) {
-          const existing = p.jobs.find((j) => j.trade === trade && (!room ? !j.rooms.length : j.rooms.includes(room)))
+          const existing = p.jobs.find(
+            (j) => j.trade === trade && (room ? !j.rooms.length || j.rooms.includes(room) : true),
+          )
           if (!existing) p.jobs.push({ id: uid(), trade, rooms: room ? [room] : [], req: [] })
         }
         room = ''
