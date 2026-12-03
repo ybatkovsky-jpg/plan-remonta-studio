@@ -74,7 +74,7 @@ function candidates(p,trade='',rating=0,date=''){
 function toast(message){const t=document.querySelector('#toast');t.textContent=message;t.style.display='block';clearTimeout(timer);timer=setTimeout(()=>t.style.display='none',3600)}
 function save(){try{localStorage.setItem('remont-1',JSON.stringify(state));return true;}catch{toast('Не удалось сохранить данные. Уменьшите размер файлов.');return false;}}
 function finish(message){if(!save())throw Error('Не удалось сохранить данные. Уменьшите размер файлов.');dialog.close();render();if(message)toast(message);}
-const nav=[['project','▣','Мои проекты'],['work','▤','Виды работ'],['people','♙','Специалисты'],['board','▧','Заявки'],['schedule','▦','Таймлайн'],['docs','▧','Документы'],['tariff','◇','Подписка']];
+const nav=[['project','▣','Мои проекты'],['work','▤','Виды работ'],['people','♙','Специалисты'],['board','▧','Заявки'],['inbox','◉','Требует ответа'],['schedule','▦','Таймлайн'],['docs','▧','Документы'],['tariff','◇','Подписка']];
 const btn=(label,attr,cls='')=>'<button type="button" class="button '+cls+'" '+attr+'>'+label+'</button>';
 const icon=x=>'<span class="icon" aria-hidden="true">'+x+'</span>';
 const initials=n=>n.split(/\s+/).slice(0,2).map(x=>x[0]).join('');
@@ -158,7 +158,7 @@ function iso(){
 function workRow(j){
  const [i,name,group]=trades[j.trade];
  const m=who(j.provider);
- return '<div class="work-row">'+icon(i)+'<div class="text"><h3>'+name+'</h3><span class="muted">'+esc(j.rooms.join(', ')||group)+(m?' · '+esc(m.name)+' · '+fmt(j.date):'')+'</span></div>'+btn(j.report?'Приёмка':m?'Открыть':'Подобрать','data-job="'+j.id+'"')+'</div>';
+ return '<div class="work-row">'+icon(i)+'<div class="text"><h3>'+name+'</h3><span class="muted">'+esc(j.rooms.join(', ')||group)+(m?' · '+esc(m.name)+' · '+fmt(j.date):'')+'</span></div>'+btn('Состав','data-volumes="'+j.id+'"')+btn(j.report?'Приёмка':m?'Открыть':'Подобрать','data-job="'+j.id+'"')+'</div>';
 }
 function portrait(m){
  return m.photo?'<img class="face" src="'+esc(m.photo.data)+'" alt="Фото профиля — '+esc(m.name)+'">':'<span class="avatar" style="background:'+m.color+';color:white">'+esc(initials(m.name))+'</span>';
@@ -183,7 +183,7 @@ function dashboard(p){
  const teams=candidates(p).slice(0,3);
  return '<div class="context"><span>Мои проекты / Обзор объекта</span>'+switcher+'</div>'+
  '<section class="project-cover"><div class="cover-info"><div class="project-status"><i></i>'+(p.jobs.length&&done===p.jobs.length?'Работы приняты':'Проект ремонта')+'</div><h1>'+esc(p.name)+'</h1><p>'+esc(p.city)+' &nbsp; / &nbsp; '+esc(p.type)+' &nbsp; / &nbsp; '+p.area+' м²</p><dl>'+details+'</dl></div><div class="cover-photo" role="img" aria-label="Иллюстрация жилого интерьера"></div></section>'+
- '<div class="project-desk"><section class="plan-sheet"><div class="sheet-heading"><div class="kicker-small">Планировка</div><h2>План объекта</h2><p>Выберите помещение, чтобы добавить работы.</p></div><div class="drawing">'+iso()+'</div></section>'+
+ '<div class="project-desk"><section class="plan-sheet"><div class="sheet-heading"><div class="kicker-small">Планировка</div><h2>План объекта</h2>'+btn('Обмеры помещений','data-measure="list"')+'<p>Выберите помещение, чтобы добавить работы.</p></div><div class="drawing">'+iso()+'</div></section>'+
  '<section class="scope-list"><div class="section-head"><div><div class="kicker-small">Состав проекта</div><h2>Работы</h2></div>'+btn('＋ Добавить','data-modal="trades"')+'</div>'+(p.jobs.map(workRow).join('')||'<p class="empty">Добавьте первую работу для этого объекта.</p>')+'</section></div>'+
  '<section class="local-team"><div class="section-head"><div><div class="kicker-small">'+esc(p.city)+'</div><h2>Специалисты рядом</h2></div>'+btn('Весь каталог','data-page="people"')+'</div><div class="team-grid">'+(teams.map(teamCard).join('')||'<p class="empty">В этом городе пока нет специалистов.</p>')+'</div></section>';
 }
@@ -198,6 +198,7 @@ function render(){
 
  document.querySelector('#initial').textContent=initials(state.user.name);
  document.querySelector('#profile-name').innerHTML=esc(state.user.name)+'<small>'+esc(state.user.role)+'</small>';
+ if(page==='inbox')return loadInbox();
  if(page==='board')return loadBoard();
  if(page==='schedule')return loadTimeline();
  if(page==='tariff'){

@@ -29,21 +29,30 @@ function quotePanel(p){
 function quoteForm(p){
  const parties=projectParties(p).filter(m=>state.user.role==='Заказчик'||m.id===state.user.id);
  if(!parties.length)return show('Коммерческое предложение','<p>Для оформления КП сначала запросите предложение у специалиста или назначьте его на работу.</p>');
+ let directRows=[];
  show('Коммерческое предложение',field('Исполнитель','<select name="maker">'+parties.map(m=>'<option value="'+m.id+'">'+esc(m.name)+'</option>').join('')+'</select>')+
- field('Объём работ','<select name="scope"></select>')+field('Сумма предложения, ₽',input('amount','type="number" step="0.01" min="0.01" max="99999999999" required'))+field('Номер или обозначение КП (по желанию)',input('ref','maxlength="90"'))+field('Дата КП',input('quoteDate','type="date" required value="'+day()+'"'))+'<details><summary>Сроки, оплата и материалы по КП</summary><div class="stack">'+field('Начало работ',input('qStart','type="date"'))+field('Окончание работ',input('qEnd','type="date"'))+field('Порядок оплаты',input('payment','maxlength="500"'))+field('Кто закупает материалы и что включено',input('materials','maxlength="500"'))+'</div></details>',f=>{
+ field('Объём работ','<select name="scope"></select>')+'<label class="check"><input type="checkbox" id="by-rows">Рассчитать по операциям</label><div id="direct-estimate"></div>'+field('Сумма предложения, ₽',input('amount','type="number" step="0.01" min="0.01" max="99999999999" required'))+field('Номер или обозначение КП (по желанию)',input('ref','maxlength="90"'))+field('Дата КП',input('quoteDate','type="date" required value="'+day()+'"'))+'<details><summary>Сроки, оплата и материалы по КП</summary><div class="stack">'+field('Начало работ',input('qStart','type="date"'))+field('Окончание работ',input('qEnd','type="date"'))+field('Порядок оплаты',input('payment','maxlength="500"'))+field('Кто закупает материалы и что включено',input('materials','maxlength="500"'))+'</div></details>',f=>{
   const id=f.get('maker'),scope=f.get('scope'),eligible=offeredJobs(p,id);
   const jobs=scope==='all'?eligible:eligible.filter(j=>j.id===scope);
   if(!jobs.length||(scope==='all'&&jobs.length!==p.jobs.length))throw Error('Выберите работы этого исполнителя.');
-  const cents=Math.round(Number(f.get('amount'))*100);
+  const estimate=dialog.querySelector('#by-rows').checked?readEstimate(directRows,f):[];
+  const cents=estimate.length?estimate.reduce((a,x)=>a+x.sum,0):Math.round(Number(f.get('amount'))*100);
   if(!Number.isSafeInteger(cents)||cents<=0)throw Error('Укажите положительную сумму.');
   const start=f.get('qStart')||'',end=f.get('qEnd')||'';
   if(start&&end&&end<start)throw Error('Проверьте сроки в КП.');
-  const quote={start,end,payment:f.get('payment')?.trim(),materials:f.get('materials')?.trim(),provider:id,scope,jobs:jobs.map(j=>j.id),cents,ref:f.get('ref').trim(),date:f.get('quoteDate')||day(),title:scope==='all'?'Все работы':jobLabel(jobs[0])};
+  const quote={estimate,start,end,payment:f.get('payment')?.trim(),materials:f.get('materials')?.trim(),provider:id,scope,jobs:jobs.map(j=>j.id),cents,ref:f.get('ref').trim(),date:f.get('quoteDate')||day(),title:scope==='all'?'Все работы':jobLabel(jobs[0])};
   p.quotes=[...(p.quotes||[]).filter(q=>!(q.provider===id&&q.scope===scope)),quote];
   finish('КП сохранено');
  },'Сохранить КП');
  const maker=dialog.querySelector('[name=maker]'),scope=dialog.querySelector('[name=scope]');
- maker.onchange=()=>{const jobs=offeredJobs(p,maker.value);scope.innerHTML=(jobs.length===p.jobs.length?'<option value="all">Все работы объекта</option>':'')+jobs.map(j=>'<option value="'+esc(j.id)+'">'+esc(jobLabel(j))+'</option>').join('');};
+ const byRows=dialog.querySelector('#by-rows'),panel=dialog.querySelector('#direct-estimate'),form=dialog.querySelector('form');
+ function updateSum(){if(!byRows.checked)return;try{const sum=readEstimate(directRows,new FormData(form)).reduce((a,x)=>a+x.sum,0);form.elements.amount.value=(sum/100).toFixed(2);panel.querySelector('output').textContent='Итого: '+money(sum);}catch{form.elements.amount.value='';}}
+ function compose(){panel.innerHTML='';form.elements.amount.readOnly=byRows.checked;if(!byRows.checked)return;
+ const jobs=offeredJobs(p,maker.value).filter(j=>scope.value==='all'||j.id===scope.value);
+ directRows=jobs.flatMap(j=>jobQuantities(p,j).map((op,i)=>({...op,label:jobs.length>1?jobLabel(j)+' · '+op.label:op.label,rateKey:j.trade+':'+i})));
+ panel.innerHTML=estimateFields(directRows,null);updateSum();}
+ byRows.onchange=compose;scope.onchange=compose;panel.oninput=updateSum;
+ maker.onchange=()=>{const jobs=offeredJobs(p,maker.value);scope.innerHTML=(jobs.length===p.jobs.length?'<option value="all">Все работы объекта</option>':'')+jobs.map(j=>'<option value="'+esc(j.id)+'">'+esc(jobLabel(j))+'</option>').join('');compose();};
  maker.onchange();
 }
 function contractJobs(p,id){
@@ -108,6 +117,11 @@ async function makeWordDocument(index,p,id,jobs,address,dates={document:day()}){
   const scheduled=stage?.start||j.date;
   const withinTerm=scheduled&&(!dates.start||scheduled>=dates.start)&&(!dates.end||scheduled<=dates.end);
   fields.push(para('• '+jobLabel(j)+(withinTerm?' — '+ruDate(scheduled):'')+'.'));
+ }
+ for(const offer of total?.offers||[]){
+  if(offer.estimate?.length){fields.push(head('Смета · '+offer.title));
+  for(const item of offer.estimate)fields.push(para(item.label+' — '+(item.status==='excluded'?'не включено':item.qty+' '+item.unit+' × '+money(item.rate)+' = '+money(item.sum))+'.'));}
+  for(const addition of offer.additions||[])fields.push(para('Согласовано дополнительно: '+addition.note+' — '+money(addition.extra.delta)+'.'));
  }
  if(p.notes)fields.push(para('Сведения об объекте: '+p.notes));
  if(index===0){

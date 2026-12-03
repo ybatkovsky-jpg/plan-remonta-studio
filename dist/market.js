@@ -14,12 +14,12 @@ function applyMatches(){
  let changed=false;
  for(const r of market.mine){
   const bid=r.offers.find(o=>o.id===r.chosen),p=state.projects.find(x=>x.id===r.project),j=marketJob(r);
-  if(!j||!bid||j.boardAccepted===bid.id)continue;
+  if(!j||!bid||(j.boardAccepted===bid.id&&j.boardTotal===bid.cents&&j.endDate===bid.end))continue;
   const id='board-'+bid.public_id;
   if(!state.providers.some(m=>m.id===id))state.providers.push({id,name:bid.name,city:r.city,skills:[r.trade],rating:0,days:0,color:'#52694f',portfolio:[]});
   else{const master=state.providers.find(m=>m.id===id);if(!master.skills.includes(r.trade))master.skills.push(r.trade);}
-  j.provider=id;j.date=bid.start;j.endDate=bid.end;j.boardAccepted=bid.id;
-  p.quotes=[...(p.quotes||[]).filter(q=>!(q.scope===j.id&&q.provider===id)),{provider:id,scope:j.id,jobs:[j.id],cents:bid.cents,ref:'Отклик '+bid.id.slice(0,8),date:r.created.slice(0,10),title:jobLabel(j),start:bid.start,end:bid.end}];
+  j.provider=id;j.date=bid.start;j.endDate=bid.end;j.boardAccepted=bid.id;j.boardTotal=bid.cents;
+  p.quotes=[...(p.quotes||[]).filter(q=>!(q.scope===j.id&&q.provider===id)),{provider:id,scope:j.id,jobs:[j.id],cents:bid.cents,estimate:JSON.parse(bid.estimate||'[]'),additions:(market.events||[]).filter(e=>e.request_id===r.id&&e.kind==='change'&&e.state==='approved'),ref:'Отклик '+bid.id.slice(0,8),date:r.created.slice(0,10),title:jobLabel(j),start:bid.start,end:bid.end}];
   changed=true;
  }
  if(changed)save();
@@ -27,9 +27,9 @@ function applyMatches(){
 function requestCard(r,owner){
  const own=market.sent.find(o=>o.id===r.id);
  const offerView=o=>'<div class="bid"><strong>'+esc(o.name)+' · '+money(o.cents)+'</strong><p>'+esc(o.note)+'</p><small>'+ruDate(o.start)+' — '+ruDate(o.end)+'</small> '+(r.status==='open'?btn('Выбрать предложение','data-accept="'+o.id+'" data-rid="'+r.id+'"'):r.chosen===o.id?'<b>Выбрано</b>':'')+'</div>';
- return '<article class="card tender"><div class="section-head"><h3>'+esc(r.title)+'</h3><span class="tag">'+boardStatus(r.status)+'</span></div><p class="muted">'+esc(r.site_label)+' · '+esc(trades[r.trade]?.[1])+(r.preferred?' · желательно с '+ruDate(r.preferred):'')+'</p><p>'+esc(r.description)+'</p>'+
+ return '<article class="card tender"><div class="section-head"><h3>'+esc(r.title)+'</h3><span class="tag">'+boardStatus(r.status)+'</span></div><p class="muted">'+esc(r.site_label)+(r.district?' · '+esc(r.district):'')+(r.duration?' · '+r.duration+' дн.':'')+' · '+esc(trades[r.trade]?.[1])+(r.preferred?' · желательно с '+ruDate(r.preferred):'')+'</p><p>'+esc(r.description)+'</p>'+
  (owner?r.offers.map(offerView).join('')+(r.status==='open'?btn('Закрыть поиск','data-shut="'+r.id+'"'):''):
- (own?'<p class="muted">Ваш вариант · '+money(own.cents)+' · '+ruDate(own.start)+' — '+ruDate(own.end)+(own.selected?' · Вы выбраны':'')+'</p>':'')+(r.status==='open'?btn(own?'Изменить отклик':'Предложить свой вариант','data-bid="'+r.id+'"','primary'):''))+'</article>';
+ (own?'<p class="muted">Ваш вариант · '+money(own.cents)+' · '+ruDate(own.start)+' — '+ruDate(own.end)+(own.selected?' · Вы выбраны':'')+'</p>':'')+(r.status==='open'?btn(own?'Изменить отклик':'Предложить свой вариант','data-bid="'+r.id+'"','primary'):''))+discussionActions(r,owner)+'</article>';
 }
 async function loadBoard(){
  const revision=++marketRevision;
@@ -39,8 +39,10 @@ async function loadBoard(){
   const local=state.providers.find(m=>m.id===state.user.id);
   if(!isCustomer()&&local)await boardApi('/profile',{name:local.name,city:local.city,skills:local.skills});
   const data=await boardApi();if(revision!==marketRevision||!view.isConnected)return;market=data;applyMatches();
-  const items=isCustomer()?market.mine:[...market.available,...market.sent.filter(r=>!market.available.some(x=>x.id===r.id))];
-  view.innerHTML='<div class="actions">'+(isCustomer()?btn('Опубликовать заявку','data-board="publish"','primary'):'')+btn('Обновить','data-board="refresh"')+'</div><div class="stack">'+(items.map(r=>requestCard(r,isCustomer())).join('')||'<p class="empty">'+(isCustomer()?'У вас пока нет опубликованных заявок.':market.profile?'В вашем городе пока нет заявок по вашим специализациям.':'Заполните город и специализации в профиле исполнителя.')+'</p>')+'</div>';
+  let items=isCustomer()?market.mine:[...market.available,...market.sent.filter(r=>!market.available.some(x=>x.id===r.id))];
+  if(!isCustomer())for(const r of market.discussed||[])if(!items.some(x=>x.id===r.id))items.push(r);
+  if(!isCustomer()&&searchWindow)items=items.filter(r=>r.status==='open'&&(!r.preferred||r.preferred>=searchWindow.start)&&shiftDay(r.preferred||searchWindow.start,(r.duration||1)-1)<=searchWindow.end);
+  view.innerHTML='<div class="actions">'+(isCustomer()?btn('Опубликовать заявку','data-board="publish"','primary'):btn('Мои расценки','data-rates'))+btn('Обновить','data-board="refresh"')+'</div>'+windowNotice()+'<div class="stack">'+(items.map(r=>requestCard(r,isCustomer())).join('')||'<p class="empty">'+(isCustomer()?'У вас пока нет опубликованных заявок.':market.profile?'В вашем городе пока нет заявок по вашим специализациям.':'Заполните город и специализации в профиле исполнителя.')+'</p>')+'</div>';
  }catch(e){if(view.isConnected)view.innerHTML=boardError(e);}
 }
 function publishForm(jobId){
@@ -50,24 +52,24 @@ function publishForm(jobId){
  show('Открытый поиск',field('Работа','<select name="job">'+jobs.map(j=>'<option value="'+esc(j.id)+'" '+(j.id===jobId?'selected':'')+'>'+esc(jobLabel(j))+'</option>').join('')+'</select>')+
  '<p class="muted">Заявку увидят исполнители в городе '+esc(p.city)+'. Укажите объём работ и условия. Точный адрес и документы проекта остаются в кабинете.</p>'+
  field('Название объекта для мастеров',input('label','required maxlength="100" value="'+esc(p.type+' · '+p.city)+'"'))+field('Описание для исполнителей','<textarea name="note" required maxlength="1800" rows="3" placeholder="Например, уложить линолеум на кухне, 18 м². Нужен замер."></textarea>')+
- field('Желаемая дата начала',input('preferred','type="date" min="'+day()+'"')),async f=>{
+ field('Район (по желанию)',input('district','maxlength="100"'))+field('Примерная длительность, дней',input('duration','type="number" min="1" max="365"'))+field('Желаемая дата начала',input('preferred','type="date" min="'+day()+'"')),async f=>{
   const j=jobs.find(x=>x.id===f.get('job'));
-  try{await boardApi('/publish',{project:p.id,job:j.id,city:p.city,trade:j.trade,title:jobLabel(j).slice(0,120),description:f.get('note'),site_label:f.get('label'),preferred:f.get('preferred')});}
+  try{await boardApi('/publish',{project:p.id,job:j.id,city:p.city,trade:j.trade,quantities:jobQuantities(p,j),title:jobLabel(j).slice(0,120),duration:Number(f.get('duration'))||null,district:f.get('district'),description:f.get('note'),site_label:f.get('label'),preferred:f.get('preferred')});}
   catch(e){if(e.status===401){show('Вход для публикации',signin);return;}throw e;}
   dialog.close();page='board';render();toast('Заявка опубликована');
  },'Запустить поиск');
 }
 function bidForm(id){
  const r=market.available.find(x=>x.id===id);if(!r)return;
- const existing=market.sent.find(x=>x.id===id),start=existing?.start||[day(),r.preferred||''].sort().pop();
- show('Предложить свой вариант',field('Стоимость, ₽',input('price','type="number" step=".01" min=".01" max="99999999999" required value="'+(existing?existing.cents/100:'')+'"'))+
- '<div class="checks">'+field('Начало',input('start','type="date" required min="'+day()+'" value="'+start+'"'))+field('Окончание',input('end','type="date" required min="'+day()+'" value="'+(existing?.end||start)+'"'))+'</div>'+
+ const rows=JSON.parse(r.quantities||'[]');const existing=market.sent.find(x=>x.id===id),start=existing?.start||[day(),r.preferred||'',searchWindow?.start||''].sort().pop();
+ show('Предложить свой вариант',(rows.length?estimateFields(rows,r.trade,JSON.parse(existing?.estimate||'[]')):'')+field('Стоимость, ₽',input('price','type="number" step=".01" min=".01" max="99999999999" required value="'+(existing?existing.cents/100:'')+'"'))+
+ '<div class="checks">'+field('Начало',input('start','type="date" required min="'+day()+'" value="'+start+'"'))+field('Окончание',input('end','type="date" required min="'+day()+'" value="'+(existing?.end||shiftDay(start,(r.duration||1)-1))+'"'))+'</div>'+
  field('Что входит в предложение','<textarea required name="note" maxlength="1800" rows="3">'+esc(existing?.note||'')+'</textarea>'),async f=>{
   const s=f.get('start'),e=f.get('end');if(e<s)throw Error('Проверьте даты предложения.');
   const local=state.providers.find(m=>m.id===state.user.id);
   if(local&&!rangeAvailable(local,s,e))throw Error('Период пересекается с занятостью или выходит за ваш график.');
-  await boardApi('/offer',{request:id,start:s,end:e,cents:Math.round(Number(f.get('price'))*100),note:f.get('note')});dialog.close();render();toast('Предложение отправлено заказчику');
- },'Отправить предложение');
+  await boardApi('/offer',{request:id,start:s,end:e,estimate:readEstimate(rows,f),cents:Math.round(Number(f.get('price'))*100),note:f.get('note')});dialog.close();render();toast('Предложение отправлено заказчику');
+ },'Отправить предложение');bindEstimate(rows,'price');
 }
 document.addEventListener('click',async e=>{
  const el=e.target.closest('[data-board],[data-bid],[data-accept],[data-shut]');if(!el)return;
