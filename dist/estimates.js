@@ -98,13 +98,14 @@ async function ratesForm() {
       } catch (e) {
         if (e.status !== 401) throw e
       }
+      market.rates = { ...rates }
       state.rateCards[id] = rates
       finish('Расценки сохранены')
     },
   )
 }
-function estimateFields(rows, trade, old = []) {
-  const rates = { ...(state.rateCards?.[state.user.id] || {}), ...(market.rates || {}) }
+function estimateFields(rows, trade, old = [], makerId = state.user.id) {
+  const rates = { ...(state.rateCards?.[makerId] || {}), ...(makerId === state.user.id ? market.rates || {} : {}) }
   return (
     '<div class="estimate"><h3>Смета по операциям</h3>' +
     rows

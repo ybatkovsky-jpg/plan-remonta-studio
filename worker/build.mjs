@@ -34,7 +34,15 @@ fs.writeFileSync(
   'const FILES=' +
     JSON.stringify(files) +
     ';\n' +
+    fs.readFileSync('dist/geometry.js', 'utf8') +
+    '\n' +
+    fs.readFileSync('dist/operations.js', 'utf8') +
+    '\n' +
     workspaceSource +
     '\n' +
-    fs.readFileSync('worker/board.mjs', 'utf8').replace("import { workspace } from './workspace.mjs'", ''),
+    fs
+      .readFileSync('worker/board.mjs', 'utf8')
+      .replace("import { workspace } from './workspace.mjs'", '')
+      .replace("import '../dist/geometry.js'", '')
+      .replace("import '../dist/operations.js'", ''),
 )

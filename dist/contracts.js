@@ -73,7 +73,13 @@ function quotePanel(p) {
     '</section>'
   )
 }
-function quoteForm(p) {
+async function quoteForm(p) {
+  if (cloud.owner && !isCustomer()) {
+    try {
+      const data = await boardApi()
+      market.rates = data.rates || {}
+    } catch {}
+  }
   const parties = projectParties(p).filter((m) => state.user.role === 'Заказчик' || m.id === state.user.id)
   if (!parties.length)
     return show(
@@ -90,7 +96,9 @@ function quoteForm(p) {
         '</select>',
     ) +
       field('Объём работ', '<select name="scope"></select>') +
-      '<label class="check"><input type="checkbox" id="by-rows">Рассчитать по операциям</label><div id="direct-estimate"></div>' +
+      '<label class="check"><input type="checkbox" id="by-rows" ' +
+      (!isCustomer() ? 'checked' : '') +
+      '>Рассчитать по операциям</label><div id="direct-estimate"></div>' +
       field(
         'Сумма предложения, ₽',
         input('amount', 'type="number" step="0.01" min="0.01" max="99999999999" required'),
@@ -164,7 +172,7 @@ function quoteForm(p) {
         rateKey: j.trade + ':' + i,
       })),
     )
-    panel.innerHTML = estimateFields(directRows, null)
+    panel.innerHTML = estimateFields(directRows, null, [], maker.value)
     updateSum()
   }
   byRows.onchange = compose

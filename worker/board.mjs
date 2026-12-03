@@ -1,3 +1,5 @@
+import '../dist/geometry.js'
+import '../dist/operations.js'
 import { workspace } from './workspace.mjs'
 const reply = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
 class Problem extends Error {
@@ -25,7 +27,7 @@ function date(value) {
   return value
 }
 const publicRequest =
-  'r.id,r.city,r.trade,r.title,r.description,r.site_label,r.preferred,r.status,r.created,r.quantities,r.duration,r.district'
+  'r.id,r.city,r.trade,r.title,r.description,r.site_label,r.preferred,r.status,r.created,r.quantities,r.duration,r.district,r.measured'
 async function board(request, env) {
   const user = request.headers.get('oai-authenticated-user-id')
   if (!user) return reply({ error: 'Войдите, чтобы работать с опубликованными заявками.' }, 401)
@@ -118,7 +120,14 @@ async function board(request, env) {
     return reply({ error: 'Ожидается JSON' }, 415)
   const raw = await request.text()
   requireValue(
-    raw.length <= (path === '/event' ? 700000 : path === '/rates' ? 100000 : 16000),
+    raw.length <=
+      (path === '/event'
+        ? 700000
+        : path === '/rates'
+          ? 100000
+          : ['/publish', '/invite'].includes(path)
+            ? 350000
+            : 16000),
     'Слишком большой запрос.',
   )
   let b
@@ -186,7 +195,7 @@ async function board(request, env) {
       title = str(b.title, 120),
       description = str(b.description, 1800)
     requireValue(Number.isInteger(b.trade) && b.trade >= 0 && b.trade < 107, 'Выберите вид работ.')
-    const quantities = checkQuantities(b.quantities || [])
+    const { measured, quantities } = measureRequest(b)
     const duration = b.duration || null
     requireValue(
       duration === null || (Number.isInteger(duration) && duration >= 1 && duration <= 365),
@@ -206,7 +215,7 @@ async function board(request, env) {
       if (!sub) throw new Problem(402, 'Для прямого запроса необходим действующий тариф.')
     }
     await sql(
-      'INSERT OR IGNORE INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT OR IGNORE INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private,measured) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       crypto.randomUUID(),
       user,
       project,
@@ -221,7 +230,21 @@ async function board(request, env) {
       duration,
       str(b.district || '', 100, false),
       privateMode ? 1 : 0,
+      JSON.stringify(measured),
     ).run()
+    if (measured.length) {
+      const active = await sql(
+        "SELECT measured,quantities FROM board_requests WHERE owner=? AND project=? AND job=? AND status='open'",
+        user,
+        project,
+        job,
+      ).first()
+      if (active && (active.measured !== JSON.stringify(measured) || active.quantities !== JSON.stringify(quantities)))
+        throw new Problem(
+          409,
+          'У открытой заявки другой обмер. Чтобы отправить обновлённые объёмы, закройте поиск и создайте заявку заново.',
+        )
+    }
     if (privateMode) {
       const r = await sql(
         "SELECT * FROM board_requests WHERE owner=? AND project=? AND job=? AND status='open'",
@@ -333,6 +356,53 @@ export default {
       headers: { 'Content-Type': file[0], 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' },
     })
   },
+}
+function measureRequest(b) {
+  requireValue(
+    ['Квартира', 'Дом', 'Другое помещение'].includes(b.propertyType),
+    'Укажите тип объекта и обновите обмеры.',
+  )
+  const names = b.rooms || [],
+    input = b.measured || []
+  requireValue(
+    Array.isArray(names) && names.every((n) => typeof n === 'string') && Array.isArray(input) && input.length <= 200,
+    'Проверьте список помещений.',
+  )
+  let measured
+  try {
+    measured = input.map(globalThis.repairGeometry.measuredRoom)
+  } catch (e) {
+    throw new Problem(400, e.message)
+  }
+  const included = new Set(measured.map((r) => r.name))
+  requireValue(
+    included.size === measured.length &&
+      names.every((n) => included.has(n)) &&
+      (!names.length || measured.every((r) => names.includes(r.name))),
+    'Для каждой выбранной комнаты нужен отдельный обмер.',
+  )
+  if (b.propertyType === 'Квартира' || names.length)
+    requireValue(measured.length > 0, 'Сначала заполните обмеры помещений.')
+  if (!measured.length) return { measured, quantities: checkQuantities(b.quantities || []) }
+  requireValue(b.confirmed === true, 'Подтвердите помещения и проёмы.')
+  const overrides = b.volumeOverrides || {}
+  const ops = [
+    ...globalThis.repairOperations[b.trade],
+    { label: 'Материалы по спецификации', unit: 'компл.' },
+    { label: 'Доставка', unit: 'рейс' },
+  ]
+  const quantities = checkQuantities(
+    ops.map((op, i) => ({
+      label: op.label,
+      unit: op.unit,
+      qty:
+        overrides[i] ??
+        (op.basis
+          ? globalThis.repairGeometry.rnd(measured.reduce((sum, r) => sum + r.metrics[op.basis], 0)) || null
+          : null),
+    })),
+  )
+  return { measured, quantities }
 }
 function checkQuantities(rows) {
   requireValue(Array.isArray(rows) && rows.length <= 32, 'Проверьте состав работ.')
