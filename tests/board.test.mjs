@@ -1,0 +1,227 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../worker/board.mjs';
+import {
+  CITY, CUSTOMER, MASTER, STRANGER, SCREED, LAMINATE, api, board, call, day, expect, fakeD1, offerData, profileData,
+  publishJob, requestData
+} from './helpers.mjs';
+
+const noAccess = { error: 'Заявка закрыта или не соответствует вашему профилю.' };
+const notOpen = { error: 'Заявка уже закрыта или у мастера заняты выбранные даты.' };
+const closed = { error: 'Заявка уже закрыта.' };
+const missing = { error: 'Страница отсутствует' };
+const terms = { error: 'Проверьте сумму и сроки.' };
+
+const offersOf = async (a, user) => (await board(a, user)).sent;
+
+test('вход обязателен и для чтения, и для записи', async () => {
+  const a = api({ DB: fakeD1() });
+  await expect(await call(worker, { user: null, env: a.env }), 401, { error: 'Войдите, чтобы работать с опубликованными заявками.' });
+  await expect(await a.profile(null, profileData()), 401);
+});
+
+test('POST: тот же источник, JSON, до 16 000 символов', async () => {
+  const a = api({ DB: fakeD1() });
+  const post = options => call(worker, { method: 'POST', path: '/api/board/profile', body: profileData(), env: a.env, ...options });
+  await expect(await post({ origin: 'https://evil.example' }), 403, { error: 'Недопустимый источник запроса' });
+  await expect(await post({ origin: null }), 403, { error: 'Недопустимый источник запроса' });
+  await expect(await post({ type: 'text/plain' }), 415, { error: 'Ожидается JSON' });
+  await expect(await post({ raw: 'x'.repeat(16001) }), 400, { error: 'Слишком большой запрос.' });
+  await expect(await post({ raw: '{' }), 400, { error: 'Ошибка данных.' });
+  await expect(await call(worker, { method: 'PUT', path: '/api/board/profile', body: profileData(), env: a.env }), 404, missing);
+});
+
+test('профиль мастера: создание, обновление и проверки', async () => {
+  const a = api({ DB: fakeD1() });
+  await expect(await a.profile(MASTER, profileData()), 200, { ok: true });
+  const first = (await board(a, MASTER)).profile;
+  assert.deepEqual(first, { public_id: first.public_id, name: 'Алексей Орлов', city: CITY, skills: [LAMINATE, SCREED] });
+  await expect(await a.profile(MASTER, profileData({ name: 'Алексей' })), 200, { ok: true });
+  const second = (await board(a, MASTER)).profile;
+  assert.deepEqual([second.name, second.public_id], ['Алексей', first.public_id]);
+  for (const skills of [[], [-1], [107], [1.5], ['1'], '1']) {
+    await expect(await a.profile(STRANGER, profileData({ skills })), 400, { error: 'Укажите специализации.' });
+  }
+  await expect(await a.profile(STRANGER, profileData({ name: '' })), 400, { error: 'Проверьте заполненные поля.' });
+  await expect(await a.profile(STRANGER, profileData({ name: 'ы'.repeat(81) })), 400, { error: 'Проверьте заполненные поля.' });
+  await expect(await a.profile(STRANGER, profileData({ city: undefined })), 400, { error: 'Проверьте заполненные поля.' });
+  assert.equal((await board(a, STRANGER)).profile, null);
+});
+
+test('публикация: одна активная заявка на работу', async () => {
+  const a = api({ DB: fakeD1() });
+  await expect(await a.publish(CUSTOMER, requestData()), 200, { ok: true });
+  await expect(await a.publish(CUSTOMER, requestData()), 200, { ok: true });
+  await expect(await a.publish(CUSTOMER, requestData({ job: 'job-2' })), 200, { ok: true });
+  const mine = (await board(a)).mine;
+  assert.deepEqual(mine.map(r => r.job).sort(), ['job-1', 'job-2']);
+  const job = mine.find(r => r.job === 'job-1');
+  assert.deepEqual([job.status, job.chosen, job.offers, job.owner], ['open', null, [], undefined]);
+  for (const [overrides, error] of [
+    [{ trade: 107 }, 'Выберите вид работ.'],
+    [{ trade: '1' }, 'Выберите вид работ.'],
+    [{ description: '' }, 'Проверьте заполненные поля.'],
+    [{ title: 'ы'.repeat(121) }, 'Проверьте заполненные поля.'],
+    [{ city: undefined }, 'Проверьте заполненные поля.']
+  ]) await expect(await a.publish(CUSTOMER, requestData(overrides)), 400, { error });
+
+  // A closed request frees the job for a new publication.
+  await expect(await a.close(CUSTOMER, { request: job.id }), 200, { ok: true });
+  await expect(await a.publish(CUSTOMER, requestData()), 200, { ok: true });
+  assert.equal((await board(a)).mine.filter(r => r.job === 'job-1').length, 2);
+});
+
+test('мастер видит только открытые заявки своего города и своих специализаций', async () => {
+  const a = api({ DB: fakeD1() });
+  const local = await publishJob(a);
+  await publishJob(a, { job: 'far', city: 'Хабаровск' });
+  await a.profile(MASTER, profileData());
+  await a.profile(STRANGER, profileData({ name: 'Илья Соколов', skills: [SCREED] }));
+  await a.profile(CUSTOMER, profileData({ name: 'Заказчик' }));
+  const available = async user => (await board(a, user)).available.map(r => r.id).sort();
+  assert.deepEqual(await available(MASTER), [local]);
+  assert.deepEqual(await available(STRANGER), []);
+  assert.deepEqual(await available(CUSTOMER), []);
+  const other = await publishJob(a, { job: 'other', title: 'Ламинат в гостиной' }, STRANGER);
+  assert.deepEqual(await available(MASTER), [local, other].sort());
+  assert.deepEqual(await available(CUSTOMER), [other]);
+  assert.deepEqual(Object.keys((await board(a, MASTER)).available[0]).sort(), [
+    'city', 'created', 'description', 'id', 'preferred', 'site_label', 'status', 'title', 'trade'
+  ]);
+  await a.close(CUSTOMER, { request: local });
+  assert.deepEqual(await available(MASTER), [other]);
+});
+
+test('отклик: условия, проверки и повторный отклик', async () => {
+  const a = api({ DB: fakeD1() });
+  const id = await publishJob(a);
+  await expect(await a.offer(MASTER, offerData({ request: id })), 409, noAccess);
+  await a.profile(MASTER, profileData({ city: 'Хабаровск' }));
+  await expect(await a.offer(MASTER, offerData({ request: id })), 409, noAccess);
+  await a.profile(MASTER, profileData({ skills: [SCREED] }));
+  await expect(await a.offer(MASTER, offerData({ request: id })), 409, noAccess);
+  await a.profile(CUSTOMER, profileData({ name: 'Заказчик' }));
+  await expect(await a.offer(CUSTOMER, offerData({ request: id })), 409, noAccess);
+  await a.profile(MASTER, profileData());
+  for (const [overrides, error] of [
+    [{ end: day(9) }, terms.error],
+    [{ start: day(-2) }, terms.error],
+    [{ cents: 0 }, terms.error],
+    [{ cents: 1.5 }, terms.error],
+    [{ note: 'ы'.repeat(1801) }, 'Проверьте заполненные поля.']
+  ]) await expect(await a.offer(MASTER, offerData({ request: id, ...overrides })), 400, { error });
+  await expect(await a.offer(MASTER, offerData({ request: id, start: day(-1), end: day(-1) })), 200, { ok: true });
+  await expect(await a.offer(MASTER, offerData({ request: id })), 200, { ok: true });
+  await expect(await a.offer(MASTER, offerData({ request: id, cents: 5000000 })), 200, { ok: true });
+
+  const master = await board(a, MASTER);
+  const sent = master.sent.find(r => r.id === id);
+  assert.deepEqual([sent.cents, sent.start, sent.end, sent.selected], [5000000, day(10), day(12), 0]);
+  assert.deepEqual(Object.keys(sent).sort(), [
+    'cents', 'city', 'created', 'description', 'end', 'id', 'note', 'offer_id', 'preferred', 'selected',
+    'site_label', 'start', 'status', 'title', 'trade'
+  ]);
+  const mine = (await board(a)).mine.find(r => r.id === id);
+  assert.deepEqual(mine.offers, [{
+    id: sent.offer_id, request_id: id, name: 'Алексей Орлов', cents: 5000000,
+    start: day(10), end: day(12), note: 'Материалы заказчика', public_id: master.profile.public_id
+  }]);
+
+  await a.close(CUSTOMER, { request: id });
+  await a.profile(STRANGER, profileData({ name: 'Илья Соколов' }));
+  await expect(await a.offer(STRANGER, offerData({ request: id })), 409, noAccess);
+  assert.equal((await offersOf(a, STRANGER)).length, 0);
+});
+
+test('выбор исполнителя: только владелец, без наложения дат у мастера', async () => {
+  const a = api({ DB: fakeD1() });
+  const first = await publishJob(a);
+  const second = await publishJob(a, { job: 'job-2' });
+  await a.profile(MASTER, profileData());
+  await a.profile(STRANGER, profileData({ name: 'Илья Соколов' }));
+  for (const request of [first, second]) {
+    await a.offer(MASTER, offerData({ request }));
+    await a.offer(STRANGER, offerData({ request }));
+  }
+  const own = async user => Object.fromEntries((await offersOf(a, user)).map(r => [r.id, r.offer_id]));
+  const master = await own(MASTER);
+  const stranger = await own(STRANGER);
+
+  await expect(await a.accept(STRANGER, { request: first, offer: master[first] }), 409, notOpen);
+  await expect(await a.accept(CUSTOMER, { request: first, offer: 'missing' }), 409, notOpen);
+  await expect(await a.accept(CUSTOMER, { request: first, offer: master[first] }), 200, { ok: true });
+  await expect(await a.accept(CUSTOMER, { request: first, offer: master[first] }), 200, { ok: true });
+  await expect(await a.accept(CUSTOMER, { request: first, offer: stranger[first] }), 409, notOpen);
+  await expect(await a.close(CUSTOMER, { request: first }), 409, closed);
+  assert.equal((await board(a)).mine.find(r => r.id === first).chosen, master[first]);
+  assert.deepEqual((await offersOf(a, MASTER)).map(r => r.selected).sort(), [0, 1]);
+
+  // The same master cannot be booked for overlapping days; adjacent days are free.
+  await expect(await a.accept(CUSTOMER, { request: second, offer: master[second] }), 409, notOpen);
+  await a.offer(MASTER, offerData({ request: second, start: day(13), end: day(15) }));
+  await expect(await a.accept(CUSTOMER, { request: second, offer: master[second] }), 200, { ok: true });
+  assert.deepEqual((await offersOf(a, MASTER)).map(r => r.selected), [1, 1]);
+});
+
+test('закрытие поиска: только владелец и только открытую заявку', async () => {
+  const a = api({ DB: fakeD1() });
+  const id = await publishJob(a);
+  await expect(await a.close(MASTER, { request: id }), 409, closed);
+  await expect(await a.close(CUSTOMER, { request: 'missing' }), 409, closed);
+  await expect(await a.close(CUSTOMER, { request: id }), 200, { ok: true });
+  await expect(await a.close(CUSTOMER, { request: id }), 409, closed);
+  assert.equal((await board(a)).mine[0].status, 'closed');
+});
+
+test('неизвестные пути и методы отвечают 404', async () => {
+  const a = api({ DB: fakeD1() });
+  await expect(await call(worker, { method: 'POST', path: '/api/board/unknown', body: {}, env: a.env }), 404, missing);
+  await expect(await call(worker, { method: 'POST', path: '/api/board', body: {}, env: a.env }), 404, missing);
+  await expect(await call(worker, { method: 'DELETE', env: a.env }), 404, missing);
+  await expect(await call(worker, { path: '/api/board/anything', env: a.env }), 404, missing);
+});
+
+test('ошибка базы отвечает 503 без подробностей', async () => {
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const response = await call(worker, { env: { DB: { prepare() { throw new Error('boom'); } } } });
+    await expect(response, 503, { error: 'Сервис заявок временно недоступен.' });
+  } finally {
+    console.error = original;
+  }
+});
+
+test('ответы не кэшируются', async () => {
+  const a = api({ DB: fakeD1() });
+  assert.equal((await a.get(CUSTOMER)).headers.get('Cache-Control'), 'private, no-store');
+  assert.equal((await a.close(CUSTOMER, { request: 'x' })).headers.get('Cache-Control'), 'private, no-store');
+});
+
+test('невозможная дата даёт 400, а не ошибку сервиса', { todo: 'worker/board.mjs: date() падает с RangeError вне Problem' }, async () => {
+  const a = api({ DB: fakeD1() });
+  const id = await publishJob(a);
+  await a.profile(MASTER, profileData());
+  const original = console.error;
+  console.error = () => {};
+  try {
+    await expect(await a.offer(MASTER, offerData({ request: id, start: '2026-13-01' })), 400, { error: 'Проверьте дату.' });
+    await expect(await a.offer(MASTER, offerData({ request: id, end: '2026-02-30' })), 400, { error: 'Проверьте дату.' });
+    await expect(await a.publish(CUSTOMER, requestData({ preferred: '2026-02-30' })), 400, { error: 'Проверьте дату.' });
+  } finally {
+    console.error = original;
+  }
+});
+
+test('тело null даёт 400, а не ошибку сервиса', { todo: 'worker/board.mjs: чтение поля null падает с TypeError вне Problem' }, async () => {
+  const a = api({ DB: fakeD1() });
+  const original = console.error;
+  console.error = () => {};
+  try {
+    for (const path of ['profile', 'publish', 'offer', 'accept', 'close']) {
+      await expect(await call(worker, { method: 'POST', path: '/api/board/' + path, raw: 'null', env: a.env }), 400, { error: 'Ошибка данных.' });
+    }
+  } finally {
+    console.error = original;
+  }
+});
