@@ -380,30 +380,50 @@ async function loadInbox() {
             btn('Посмотреть предложения', 'data-compare="' + r.id + '"') +
             '</article>',
         )
-      if (!own && r.offer_id)
+      if (!own && r.offer_id) {
+        r.staleDays = staleDays(r)
         list.push(
           '<article class="card"><h3>' +
             esc(r.title) +
             '</h3><p>' +
-            esc(
-              r.selected
-                ? 'Вы выбраны'
-                : r.status === 'accepted'
-                  ? 'Выбран другой исполнитель'
-                  : r.status === 'closed'
-                    ? 'Поиск закрыт'
-                    : r.viewed
-                      ? 'КП просмотрено заказчиком'
-                      : 'КП отправлено',
-            ) +
-            '</p></article>',
+            esc(offerStateText(r)) +
+            '</p>' +
+            (r.staleDays
+              ? '<p class="muted">Заказчик не отвечает ' + r.staleDays + ' ' + pluralDays(r.staleDays) + '.</p>'
+              : '') +
+            '</article>',
         )
+      }
     }
     box.innerHTML = list.join('') || '<p class="empty">Сейчас нет новых сообщений и предложений.</p>'
   } catch (e) {
     if (box.isConnected) box.innerHTML = boardError(e)
   }
 }
+// Статус отклика для мастера: итоговое событие переписки и срок тишины заказчика.
+function offerStateText(r) {
+  if (r.selected) return 'Вы выбраны'
+  if (r.status === 'accepted') return 'Выбран другой исполнитель'
+  if (r.status === 'closed') return 'Поиск закрыт'
+  const evs = eventsFor(r.id)
+  const end = evs.at(-1)
+  if (end && end.from_owner && ['question', 'reply'].includes(end.kind))
+    return 'Нужно уточнение: вопрос заказчика ждёт ответа'
+  return r.viewed ? 'КП просмотрено заказчиком' : 'КП отправлено, заказчик ещё не смотрел'
+}
+function staleDays(r) {
+  if (r.selected || r.status !== 'open') return 0
+  const base = [r.seen_at, r.offer_updated, r.created].filter(Boolean).sort().at(-1)
+  if (!base) return 0
+  const days = Math.floor((Date.now() - Date.parse(base.replace(' ', 'T') + 'Z')) / 86400000)
+  return days >= 14 ? days : 0
+}
+const pluralDays = (n) =>
+  n % 10 === 1 && n % 100 !== 11
+    ? 'день'
+    : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)
+      ? 'дня'
+      : 'дней'
 document.addEventListener('click', async (e) => {
   const el = e.target.closest(
     '[data-thread],[data-map],[data-event],[data-resolve],[data-clarify],[data-compare],[data-window-start],[data-reset-window]',

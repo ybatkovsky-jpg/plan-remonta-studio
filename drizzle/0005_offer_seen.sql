@@ -1,0 +1,1 @@
+ALTER TABLE board_offers ADD COLUMN seen_at TEXT NOT NULL DEFAULT '';

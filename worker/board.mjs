@@ -82,7 +82,7 @@ async function board(request, env) {
     const sent = await rows(
       'SELECT ' +
         publicRequest +
-        ',o.id AS offer_id,o.cents,o.start,o.end,o.note,o.estimate,o.viewed,CASE WHEN r.chosen=o.id THEN 1 ELSE 0 END AS selected FROM board_offers o JOIN board_requests r ON r.id=o.request_id WHERE o.maker=? ORDER BY r.created DESC',
+        ',o.id AS offer_id,o.cents,o.start,o.end,o.note,o.estimate,o.viewed,o.seen_at,o.updated AS offer_updated,CASE WHEN r.chosen=o.id THEN 1 ELSE 0 END AS selected FROM board_offers o JOIN board_requests r ON r.id=o.request_id WHERE o.maker=? ORDER BY r.created DESC',
       user,
     )
     const invitations = await rows(
@@ -183,8 +183,9 @@ async function board(request, env) {
       r,
       user,
     ).run()
+    // Only the first look counts: «не отвечает» отсчитывается от него.
     await sql(
-      'UPDATE board_offers SET viewed=1 WHERE request_id=? AND EXISTS(SELECT 1 FROM board_requests WHERE id=? AND owner=?)',
+      'UPDATE board_offers SET viewed=1, seen_at=CURRENT_TIMESTAMP WHERE request_id=? AND viewed=0 AND EXISTS(SELECT 1 FROM board_requests WHERE id=? AND owner=?)',
       r,
       r,
       user,
