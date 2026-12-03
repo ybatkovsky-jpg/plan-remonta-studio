@@ -142,19 +142,20 @@ async function syncProfile(local) {
   state.profileSignature = signature
   save()
 }
-async function loadBoard() {
+async function loadBoard(quiet = false) {
   const revision = ++marketRevision
-  content.innerHTML =
-    title(
-      'Заявки на ремонт',
-      isCustomer() ? 'Открытый поиск исполнителя по городу и виду работ' : 'Подходящие заказы и ваши предложения',
-    ) + '<section id="market-view" aria-live="polite">Загрузка…</section>'
+  if (!quiet)
+    content.innerHTML =
+      title(
+        'Заявки на ремонт',
+        isCustomer() ? 'Открытый поиск исполнителя по городу и виду работ' : 'Подходящие заказы и ваши предложения',
+      ) + '<section id="market-view" aria-live="polite">Загрузка…</section>'
   const view = document.querySelector('#market-view')
   try {
     const local = state.providers.find((m) => m.id === state.user.id)
-    if (!isCustomer() && local) await syncProfile(local)
+    if (!quiet && !isCustomer() && local) await syncProfile(local)
     const data = await boardApi()
-    if (revision !== marketRevision || !view.isConnected) return
+    if (revision !== marketRevision || !view?.isConnected || (quiet && !canRefreshBoard(view))) return
     market = data
     applyMatches()
     let items = isCustomer()
@@ -168,7 +169,7 @@ async function loadBoard() {
           (!r.preferred || r.preferred >= searchWindow.start) &&
           shiftDay(r.preferred || searchWindow.start, (r.duration || 1) - 1) <= searchWindow.end,
       )
-    view.innerHTML =
+    const html =
       '<div class="actions">' +
       (isCustomer()
         ? btn('Опубликовать заявку', 'data-board="publish"', 'primary')
@@ -189,8 +190,12 @@ async function loadBoard() {
               : 'Заполните город и специализации в профиле исполнителя.') +
           '</p>') +
       '</div>'
+    if (!quiet || view.dataset.lastHtml !== html) {
+      view.innerHTML = html
+      view.dataset.lastHtml = html
+    }
   } catch (e) {
-    if (view.isConnected) view.innerHTML = boardError(e)
+    if (view?.isConnected && !quiet) view.innerHTML = boardError(e)
   }
 }
 function publishForm(jobId, draft = {}) {
@@ -365,3 +370,17 @@ document.addEventListener('click', async (e) => {
     el.disabled = false
   }
 })
+
+// Доска обновляется сама: статусы предложений и «Требует ответа» меняются, пока страница открыта.
+// Обновление не рвёт работу: ждём, пока никто не печатает в форме и диалог закрыт.
+function canRefreshBoard(view) {
+  return view && !document.hidden && !dialog.open && !view.contains(document.activeElement)
+}
+function autoBoard() {
+  if (page === 'board' && canRefreshBoard(document.getElementById('market-view'))) loadBoard(true)
+  if (page === 'inbox' && canRefreshBoard(document.getElementById('inbox'))) loadInbox(true)
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) autoBoard()
+})
+setInterval(autoBoard, 60000)

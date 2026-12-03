@@ -171,8 +171,10 @@ test('отклик: условия, проверки и повторный от�
     'measured',
     'note',
     'offer_id',
+    'offer_updated',
     'preferred',
     'quantities',
+    'seen_at',
     'selected',
     'site_label',
     'start',
@@ -327,4 +329,23 @@ test('тело null даёт 400, а не ошибку сервиса', async ()
   } finally {
     console.error = original
   }
+})
+
+test('первый просмотр заявки ставит seen_at на отклике и не сбрасывается', async () => {
+  const a = api({ DB: fakeD1() })
+  const id = await publishJob(a)
+  await a.profile(MASTER, profileData())
+  await expect(await a.offer(MASTER, offerData({ request: id })), 200, { ok: true })
+  const before = (await board(a, MASTER)).sent.find((r) => r.id === id)
+  assert.deepEqual([before.viewed, before.seen_at], [0, ''])
+
+  await expect(await a.seen(CUSTOMER, { request: id }), 200, { ok: true })
+  const seen = (await board(a, MASTER)).sent.find((r) => r.id === id)
+  assert.equal(seen.viewed, 1)
+  assert.match(seen.seen_at, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  assert.ok(seen.offer_updated, 'у отклика есть время последней правки')
+
+  await expect(await a.seen(CUSTOMER, { request: id }), 200, { ok: true })
+  const again = (await board(a, MASTER)).sent.find((r) => r.id === id)
+  assert.equal(again.seen_at, seen.seen_at)
 })

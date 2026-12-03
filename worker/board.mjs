@@ -82,7 +82,7 @@ async function board(request, env) {
     const sent = await rows(
       'SELECT ' +
         publicRequest +
-        ',o.id AS offer_id,o.cents,o.start,o.end,o.note,o.estimate,o.viewed,CASE WHEN r.chosen=o.id THEN 1 ELSE 0 END AS selected FROM board_offers o JOIN board_requests r ON r.id=o.request_id WHERE o.maker=? ORDER BY r.created DESC',
+        ',o.id AS offer_id,o.cents,o.start,o.end,o.note,o.estimate,o.viewed,o.seen_at,o.updated AS offer_updated,CASE WHEN r.chosen=o.id THEN 1 ELSE 0 END AS selected FROM board_offers o JOIN board_requests r ON r.id=o.request_id WHERE o.maker=? ORDER BY r.created DESC',
       user,
     )
     const invitations = await rows(
@@ -183,14 +183,21 @@ async function board(request, env) {
       r,
       user,
     ).run()
+    // Only the first look counts: «не отвечает» отсчитывается от него.
     await sql(
-      'UPDATE board_offers SET viewed=1 WHERE request_id=? AND EXISTS(SELECT 1 FROM board_requests WHERE id=? AND owner=?)',
+      'UPDATE board_offers SET viewed=1, seen_at=CURRENT_TIMESTAMP WHERE request_id=? AND viewed=0 AND EXISTS(SELECT 1 FROM board_requests WHERE id=? AND owner=?)',
       r,
       r,
       user,
     ).run()
   } else if (path === '/event' || path === '/resolve' || path === '/clarify') {
-    return await threadAction(path, b, user, sql)
+    try {
+      return await threadAction(path, b, user, sql)
+    } catch (error) {
+      if (error.message.includes('discussion-message-limit')) throw new Problem(429, 'До 20 сообщений в сутки.')
+      if (error.message.includes('discussion-file-limit')) throw new Problem(429, 'До 120 файлов в сутки.')
+      throw error
+    }
   } else if (path === '/profile') {
     const name = str(b.name, 80),
       city = str(b.city, 70),
@@ -337,7 +344,7 @@ async function board(request, env) {
     const source = await sql('SELECT quantities FROM board_requests WHERE id=?', rid).first()
     const lines = checkEstimate(b.estimate || [], JSON.parse(source?.quantities || '[]'), b.cents)
     const result = await sql(
-      "INSERT INTO board_offers(id,request_id,maker,name,cents,start,end,note,estimate,created,updated) SELECT ?,r.id,p.account,p.name,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM board_requests r JOIN board_profiles p ON p.account=? WHERE r.id=? AND r.status='open' AND r.owner<>p.account AND r.city=p.city AND r.trade IN (SELECT value FROM json_each(p.skills)) AND (r.private=0 OR EXISTS(SELECT 1 FROM invitations WHERE request_id=r.id AND maker=p.account)) ON CONFLICT(request_id,maker) DO UPDATE SET name=excluded.name,cents=excluded.cents,start=excluded.start,end=excluded.end,note=excluded.note,estimate=excluded.estimate,viewed=0,updated=CURRENT_TIMESTAMP",
+      "INSERT INTO board_offers(id,request_id,maker,name,cents,start,end,note,estimate,created,updated) SELECT ?,r.id,p.account,p.name,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM board_requests r JOIN board_profiles p ON p.account=? WHERE r.id=? AND r.status='open' AND r.owner<>p.account AND r.city=p.city AND r.trade IN (SELECT value FROM json_each(p.skills)) AND (r.private=0 OR EXISTS(SELECT 1 FROM invitations WHERE request_id=r.id AND maker=p.account)) ON CONFLICT(request_id,maker) DO UPDATE SET name=excluded.name,cents=excluded.cents,start=excluded.start,end=excluded.end,note=excluded.note,estimate=excluded.estimate,viewed=0,seen_at='',updated=CURRENT_TIMESTAMP",
       crypto.randomUUID(),
       b.cents,
       start,
@@ -612,7 +619,7 @@ async function threadAction(path, b, user, sql) {
   if (files.length) {
     const checked = (
       await sql(
-        'SELECT id,name FROM message_files WHERE owner=? AND peer=? AND request_id=? AND id IN (SELECT value FROM json_each(?))',
+        'SELECT id,name,mime FROM message_files WHERE owner=? AND peer=? AND request_id=? AND id IN (SELECT value FROM json_each(?))',
         user,
         profile.account,
         r.id,
@@ -623,7 +630,8 @@ async function threadAction(path, b, user, sql) {
     extra.files = checked
   }
   const photo = b.photo || null
-  if (photo)
+  if (photo) {
+    requireValue(files.length < 6, 'Можно приложить до шести файлов.')
     requireValue(
       typeof photo === 'string' &&
         photo.startsWith('/9j/') &&
@@ -631,6 +639,7 @@ async function threadAction(path, b, user, sql) {
         photo.length <= 650000,
       'Загрузите фотографию меньшего размера.',
     )
+  }
   await sql(
     'INSERT INTO board_events(id,request_id,peer,from_owner,kind,note,extra,photo) VALUES(?,?,?,?,?,?,?,?)',
     eventId,

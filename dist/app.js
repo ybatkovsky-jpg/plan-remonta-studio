@@ -686,7 +686,10 @@ function dashboard(p) {
   const teams = candidates(p).slice(0, 3)
   return (
     '<div class="context"><span>Мои проекты / Обзор объекта</span>' +
+    '<div class="actions">' +
     switcher +
+    (isCustomer() ? btn('Удалить объект', 'data-modal="delete-project"') : '') +
+    '</div>' +
     '</div>' +
     '<section class="project-cover"><div class="cover-info"><div class="project-status"><i></i>' +
     (p.jobs.length && done === p.jobs.length ? 'Работы приняты' : 'Проект ремонта') +
@@ -1068,6 +1071,26 @@ function readPeriods(form) {
 function modal(key) {
   const p = project()
   if (key === 'quote') return quoteForm(p)
+  if (key === 'delete-project' && p && isCustomer())
+    return show(
+      'Удалить объект?',
+      '<p>Объект «' + esc(p.name) + '», план и обмеры будут удалены из кабинета на всех ваших устройствах.</p>',
+      async () => {
+        if (cloud.owner) {
+          const { mine } = await boardApi()
+          if (mine.some((r) => r.project === p.id && r.status !== 'closed'))
+            throw Error(
+              'Для этого объекта есть открытая заявка или выбранный исполнитель. Сначала завершите работу с заявкой.',
+            )
+        }
+        state.projects = state.projects.filter((x) => x.id !== p.id)
+        state.active = state.projects[0]?.id
+        cloud.directory = []
+        finish('Объект удалён')
+        loadDirectory().catch(() => {})
+      },
+      'Удалить объект',
+    )
   if (key === 'new')
     return show(
       'Новый объект',
