@@ -75,8 +75,10 @@ test('профиль мастера: создание, обновление и �
 
 test('публикация: одна активная заявка на работу', async () => {
   const a = api({ DB: fakeD1() })
+  const busy = { error: 'Заявка на эту работу уже открыта.' }
   await expect(await a.publish(CUSTOMER, requestData()), 200, { ok: true })
-  await expect(await a.publish(CUSTOMER, requestData()), 200, { ok: true })
+  // The same job cannot be published twice while the first request is active.
+  await expect(await a.publish(CUSTOMER, requestData()), 409, busy)
   await expect(await a.publish(CUSTOMER, requestData({ job: 'job-2' })), 200, { ok: true })
   const mine = (await board(a)).mine
   assert.deepEqual(mine.map((r) => r.job).sort(), ['job-1', 'job-2'])
@@ -279,44 +281,50 @@ test('ответы не кэшируются', async () => {
   assert.equal((await a.close(CUSTOMER, { request: 'x' })).headers.get('Cache-Control'), 'private, no-store')
 })
 
-test(
-  'невозможная дата даёт 400, а не ошибку сервиса',
-  async () => {
-    const a = api({ DB: fakeD1() })
-    const id = await publishJob(a)
-    await a.profile(MASTER, profileData())
-    const original = console.error
-    console.error = () => {}
-    try {
-      await expect(await a.offer(MASTER, offerData({ request: id, start: '2026-13-01' })), 400, {
-        error: 'Проверьте дату.',
-      })
-      await expect(await a.offer(MASTER, offerData({ request: id, end: '2026-02-30' })), 400, {
-        error: 'Проверьте дату.',
-      })
-      await expect(await a.publish(CUSTOMER, requestData({ preferred: '2026-02-30' })), 400, {
-        error: 'Проверьте дату.',
-      })
-    } finally {
-      console.error = original
-    }
-  },
-)
+test('лимит публикаций в сутки', async () => {
+  const a = api({ DB: fakeD1() })
+  const tooMany = { error: 'Слишком много запросов за сутки. Попробуйте завтра.' }
+  // Rejected forms must not eat the quota: ten malformed attempts, then a real publication.
+  for (let i = 0; i < 10; i++) await expect(await a.publish(CUSTOMER, requestData({ trade: 107 })), 400)
+  for (let i = 0; i < 10; i++)
+    await expect(await a.publish(CUSTOMER, requestData({ job: 'job-' + i })), 200, { ok: true })
+  await expect(await a.publish(CUSTOMER, requestData({ job: 'job-over-limit' })), 429, tooMany)
+  // The limit is per account: another customer still publishes.
+  await expect(await a.publish(STRANGER, requestData()), 200, { ok: true })
+})
 
-test(
-  'тело null даёт 400, а не ошибку сервиса',
-  async () => {
-    const a = api({ DB: fakeD1() })
-    const original = console.error
-    console.error = () => {}
-    try {
-      for (const path of ['profile', 'publish', 'offer', 'accept', 'close']) {
-        await expect(await call(worker, { method: 'POST', path: '/api/board/' + path, raw: 'null', env: a.env }), 400, {
-          error: 'Ошибка данных.',
-        })
-      }
-    } finally {
-      console.error = original
+test('невозможная дата даёт 400, а не ошибку сервиса', async () => {
+  const a = api({ DB: fakeD1() })
+  const id = await publishJob(a)
+  await a.profile(MASTER, profileData())
+  const original = console.error
+  console.error = () => {}
+  try {
+    await expect(await a.offer(MASTER, offerData({ request: id, start: '2026-13-01' })), 400, {
+      error: 'Проверьте дату.',
+    })
+    await expect(await a.offer(MASTER, offerData({ request: id, end: '2026-02-30' })), 400, {
+      error: 'Проверьте дату.',
+    })
+    await expect(await a.publish(CUSTOMER, requestData({ preferred: '2026-02-30' })), 400, {
+      error: 'Проверьте дату.',
+    })
+  } finally {
+    console.error = original
+  }
+})
+
+test('тело null даёт 400, а не ошибку сервиса', async () => {
+  const a = api({ DB: fakeD1() })
+  const original = console.error
+  console.error = () => {}
+  try {
+    for (const path of ['profile', 'publish', 'offer', 'accept', 'close']) {
+      await expect(await call(worker, { method: 'POST', path: '/api/board/' + path, raw: 'null', env: a.env }), 400, {
+        error: 'Ошибка данных.',
+      })
     }
-  },
-)
+  } finally {
+    console.error = original
+  }
+})

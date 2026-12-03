@@ -949,12 +949,13 @@ function bindSections() {
 }
 function show(heading, html, submit, label = 'Сохранить') {
   dialog.innerHTML =
-    '<div class="section-head"><h2>' +
+    '<div class="section-head"><h2 id="dialog-title">' +
     esc(heading) +
     '</h2>' +
     btn('×', 'data-close aria-label="Закрыть"') +
     '</div>' +
     (submit ? '<form>' + html + '<button class="button primary">' + label + '</button></form>' : html)
+  dialog.setAttribute('aria-labelledby', 'dialog-title')
   bindSections()
   if (submit)
     dialog.querySelector('form').onsubmit = async (e) => {

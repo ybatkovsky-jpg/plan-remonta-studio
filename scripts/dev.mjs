@@ -98,8 +98,11 @@ async function api(req, res, url) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   const headers = new Headers()
+  // The platform owns the identity header: whatever the client sends is dropped and only the
+  // signed-in cookie is allowed to set it, so the local stand matches the hosted behaviour.
   for (const [name, value] of Object.entries(req.headers)) {
-    if (!['host', 'connection', 'content-length', 'cookie'].includes(name)) headers.set(name, value)
+    if (!['host', 'connection', 'content-length', 'cookie', 'oai-authenticated-user-id'].includes(name))
+      headers.set(name, value)
   }
   const account = /(?:^|;\s*)dev_account=([^;]*)/.exec(req.headers.cookie ?? '')
   if (account) headers.set('oai-authenticated-user-id', decodeURIComponent(account[1]))

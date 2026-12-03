@@ -133,6 +133,15 @@ function requestCard(r, owner) {
     '</article>'
   )
 }
+// The board is reloaded on every visit and on every refresh. The profile is posted only when it
+// differs from what was last sent, so opening the page does not spend the daily write limit.
+async function syncProfile(local) {
+  const signature = [local.name, local.city, [...local.skills].sort((a, b) => a - b).join(',')].join('|')
+  if (state.profileSignature === signature) return
+  await boardApi('/profile', { name: local.name, city: local.city, skills: local.skills })
+  state.profileSignature = signature
+  save()
+}
 async function loadBoard() {
   const revision = ++marketRevision
   content.innerHTML =
@@ -143,7 +152,7 @@ async function loadBoard() {
   const view = document.querySelector('#market-view')
   try {
     const local = state.providers.find((m) => m.id === state.user.id)
-    if (!isCustomer() && local) await boardApi('/profile', { name: local.name, city: local.city, skills: local.skills })
+    if (!isCustomer() && local) await syncProfile(local)
     const data = await boardApi()
     if (revision !== marketRevision || !view.isConnected) return
     market = data
