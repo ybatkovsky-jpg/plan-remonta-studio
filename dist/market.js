@@ -50,8 +50,12 @@ function boardError(err) {
     : '<p class="muted">' + esc(err.message || 'Ошибка соединения') + '</p>' + btn('Повторить', 'data-board="refresh"')
 }
 const marketJob = (r) => state.projects.find((p) => p.id === r.project)?.jobs.find((j) => j.id === r.job)
-const findRequest = (id) => [...market.mine, ...market.available, ...market.sent, ...market.threads].find((r) => r.id === id)
-const plural = (n, one, few, many) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? one : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? few : many)
+const findRequest = (id) =>
+  [...market.mine, ...market.available, ...market.sent, ...market.threads].find((r) => r.id === id)
+const plural = (n, one, few, many) =>
+  n +
+  ' ' +
+  (n % 10 === 1 && n % 100 !== 11 ? one : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? few : many)
 const time = (iso) =>
   new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) +
   ', ' +
@@ -111,50 +115,106 @@ function fileView(f) {
     name = esc(f.name)
   return f.type === 'application/pdf'
     ? '<a class="msg-file" href="' + url + '" target="_blank" rel="noopener">' + name + ' · PDF</a>'
-    : '<a class="msg-photo" href="' + url + '" target="_blank" rel="noopener"><img src="' + url + '" alt="' + name + '" loading="lazy"></a>'
+    : '<a class="msg-photo" href="' +
+        url +
+        '" target="_blank" rel="noopener"><img src="' +
+        url +
+        '" alt="' +
+        name +
+        '" loading="lazy"></a>'
 }
 function messageView(m, name) {
   const who = m.mine ? 'Вы' : m.author === 'owner' ? 'Заказчик' : name
   let body = ''
   if (m.kind === 'range')
     body =
-      '<div class="ask"><b>Ориентировочно ' + money(m.price_cents) + ' — ' + money(m.price_max_cents) + '</b>' + (m.text ? '<p>' + esc(m.text) + '</p>' : '') + '</div>'
+      '<div class="ask"><b>Ориентировочно ' +
+      money(m.price_cents) +
+      ' — ' +
+      money(m.price_max_cents) +
+      '</b>' +
+      (m.text ? '<p>' + esc(m.text) + '</p>' : '') +
+      '</div>'
   else if (m.kind === 'measure')
     body =
-      '<div class="ask"><b>Замер' + (m.price_cents ? ' за ' + money(m.price_cents) : ' бесплатно') + '</b>' + (m.text ? '<p>' + esc(m.text) + '</p>' : '') +
+      '<div class="ask"><b>Замер' +
+      (m.price_cents ? ' за ' + money(m.price_cents) : ' бесплатно') +
+      '</b>' +
+      (m.text ? '<p>' + esc(m.text) + '</p>' : '') +
       (m.status
-        ? '<p class="muted">' + (m.status === 'agreed' ? 'Согласовано на ' + ruDate(m.date) : 'Отклонено заказчиком') + '</p>'
+        ? '<p class="muted">' +
+          (m.status === 'agreed' ? 'Согласовано на ' + ruDate(m.date) : 'Отклонено заказчиком') +
+          '</p>'
         : '') +
       '</div>'
   else if (m.text) body = '<p>' + esc(m.text) + '</p>'
   return (
-    '<div class="msg ' + (m.mine ? 'own' : '') + '"><small>' + esc(who) + ' · ' + time(m.created) + '</small>' + body +
-    (m.files?.length ? '<div class="msg-files">' + m.files.map(fileView).join('') + '</div>' : '') + '</div>'
+    '<div class="msg ' +
+    (m.mine ? 'own' : '') +
+    '"><small>' +
+    esc(who) +
+    ' · ' +
+    time(m.created) +
+    '</small>' +
+    body +
+    (m.files?.length ? '<div class="msg-files">' + m.files.map(fileView).join('') + '</div>' : '') +
+    '</div>'
   )
 }
 const notesView = (r) =>
   r.notes?.length
-    ? '<div class="notes"><h4>Уточнения заказчика для всех участников</h4>' + r.notes.map((m) => messageView(m, '')).join('') + '</div>'
+    ? '<div class="notes"><h4>Уточнения заказчика для всех участников</h4>' +
+      r.notes.map((m) => messageView(m, '')).join('') +
+      '</div>'
     : ''
 
 function requestCard(r, owner) {
   const own = market.sent.find((o) => o.id === r.id)
-  const canWrite = market.chat && (owner ? r.status !== 'closed' : r.status === 'open' || (r.status === 'accepted' && own?.selected))
+  const canWrite =
+    market.chat && (owner ? r.status !== 'closed' : r.status === 'open' || (r.status === 'accepted' && own?.selected))
   const write = (to, label, cls = '') => (canWrite ? btn(label, 'data-write="' + r.id + '|' + to + '"', cls) : '')
-  const tags = (list) => '<span class="tags">' + list.filter(([, label]) => label).map(([cls, label]) => '<span class="' + cls + '">' + label + '</span>').join('') + '</span>'
+  const tags = (list) =>
+    '<span class="tags">' +
+    list
+      .filter(([, label]) => label)
+      .map(([cls, label]) => '<span class="' + cls + '">' + label + '</span>')
+      .join('') +
+    '</span>'
   let head, body
   if (owner) {
     const pending = []
     if (r.newOffers) pending.push(plural(r.newOffers, 'новое предложение', 'новых предложения', 'новых предложений'))
     if (r.asks.questions) pending.push(plural(r.asks.questions, 'вопрос', 'вопроса', 'вопросов'))
     if (r.asks.measures) pending.push(plural(r.asks.measures, 'замер', 'замера', 'замеров'))
-    head = tags([['tag', boardStatus(r.status)], ['tag wait', pending.join(', ')]])
+    head = tags([
+      ['tag', boardStatus(r.status)],
+      ['tag wait', pending.join(', ')],
+    ])
     const offers = r.offers
       .map(
         (o) =>
-          '<div class="bid"><strong>' + esc(o.name) + ' · ' + money(o.cents) + '</strong><p>' + esc(o.note) + '</p><small>' + ruDate(o.start) + ' — ' + ruDate(o.end) +
-          '</small> ' + (r.status === 'open' ? btn('Выбрать предложение', 'data-accept="' + o.id + '" data-rid="' + r.id + '"', r.newOffers ? 'primary' : '') : r.chosen === o.id ? '<b>Выбрано</b>' : '') +
-          write(o.public_id, 'Ответить') + '</div>',
+          '<div class="bid"><strong>' +
+          esc(o.name) +
+          ' · ' +
+          money(o.cents) +
+          '</strong><p>' +
+          esc(o.note) +
+          '</p><small>' +
+          ruDate(o.start) +
+          ' — ' +
+          ruDate(o.end) +
+          '</small> ' +
+          (r.status === 'open'
+            ? btn(
+                'Выбрать предложение',
+                'data-accept="' + o.id + '" data-rid="' + r.id + '"',
+                r.newOffers ? 'primary' : '',
+              )
+            : r.chosen === o.id
+              ? '<b>Выбрано</b>'
+              : '') +
+          write(o.public_id, 'Ответить') +
+          '</div>',
       )
       .join('')
     const dialogs = (r.dialogs || [])
@@ -162,20 +222,47 @@ function requestCard(r, owner) {
         const ask = d.waiting ? d.messages.at(-1) : null
         const measure =
           ask?.kind === 'measure'
-            ? '<div class="measure">' + input('date', 'type="date" min="' + day() + '" value="' + day(1) + '" aria-label="Дата замера"') +
-              btn('Согласовать замер', 'data-measure="agreed|' + r.id + '|' + ask.id + '"', 'primary') + btn('Отклонить', 'data-measure="declined|' + r.id + '|' + ask.id + '"') + '</div>'
+            ? '<div class="measure">' +
+              input('date', 'type="date" min="' + day() + '" value="' + day(1) + '" aria-label="Дата замера"') +
+              btn('Согласовать замер', 'data-measure="agreed|' + r.id + '|' + ask.id + '"', 'primary') +
+              btn('Отклонить', 'data-measure="declined|' + r.id + '|' + ask.id + '"') +
+              '</div>'
             : ''
         return (
-          '<details class="thread" data-thread="' + r.id + '|' + d.with + '" ' + (d.unread || ask ? 'open' : '') + '><summary>Переписка с ' + esc(d.name) +
-          (ask ? '<span class="tag wait">Ждёт ответа: ' + askLabels[ask.kind] + '</span>' : '') + '</summary><div class="msgs">' +
+          '<details class="thread" data-thread="' +
+          r.id +
+          '|' +
+          d.with +
+          '" ' +
+          (d.unread || ask ? 'open' : '') +
+          '><summary>Переписка с ' +
+          esc(d.name) +
+          (ask ? '<span class="tag wait">Ждёт ответа: ' + askLabels[ask.kind] + '</span>' : '') +
+          '</summary><div class="msgs">' +
           d.messages
-            .map((m) => messageView(m, d.name) + (m.mine ? '<div class="msg-tools">' + btn('Для всех', 'data-share="' + r.id + '|' + m.id + '"') + '</div>' : ''))
-            .join('') + '</div>' + measure + '<div class="thread-actions">' + write(d.with, 'Написать', ask ? 'primary' : '') + '</div></details>'
+            .map(
+              (m) =>
+                messageView(m, d.name) +
+                (m.mine
+                  ? '<div class="msg-tools">' + btn('Для всех', 'data-share="' + r.id + '|' + m.id + '"') + '</div>'
+                  : ''),
+            )
+            .join('') +
+          '</div>' +
+          measure +
+          '<div class="thread-actions">' +
+          write(d.with, 'Написать', ask ? 'primary' : '') +
+          '</div></details>'
         )
       })
       .join('')
     body =
-      offers + dialogs + '<div class="thread-actions">' + (r.status === 'open' ? btn('Закрыть поиск', 'data-shut="' + r.id + '"') : '') + write('all', 'Уточнение для всех') + '</div>'
+      offers +
+      dialogs +
+      '<div class="thread-actions">' +
+      (r.status === 'open' ? btn('Закрыть поиск', 'data-shut="' + r.id + '"') : '') +
+      write('all', 'Уточнение для всех') +
+      '</div>'
   } else {
     const state = own?.state || ''
     head = tags([
@@ -185,26 +272,64 @@ function requestCard(r, owner) {
     ])
     const d = r.dialog
     const thread = d
-      ? '<details class="thread" data-thread="' + r.id + '|own" ' + (d.unread || d.waiting ? 'open' : '') + '><summary>Переписка с заказчиком' +
-        (d.unread ? '<span class="tag">Новых ответов: ' + d.unread + '</span>' : '') + (d.waiting ? '<span class="tag wait">Ждёт ответа заказчика</span>' : '') +
-        '</summary><div class="msgs">' + d.messages.map((m) => messageView(m, '')).join('') + '</div><div class="thread-actions">' + write('', 'Написать') + '</div></details>'
+      ? '<details class="thread" data-thread="' +
+        r.id +
+        '|own" ' +
+        (d.unread || d.waiting ? 'open' : '') +
+        '><summary>Переписка с заказчиком' +
+        (d.unread ? '<span class="tag">Новых ответов: ' + d.unread + '</span>' : '') +
+        (d.waiting ? '<span class="tag wait">Ждёт ответа заказчика</span>' : '') +
+        '</summary><div class="msgs">' +
+        d.messages.map((m) => messageView(m, '')).join('') +
+        '</div><div class="thread-actions">' +
+        write('', 'Написать') +
+        '</div></details>'
       : ''
     const offer = own
-      ? '<div class="bid"><strong>Ваш вариант · ' + money(own.cents) + '</strong>' + (own.selected ? ' <span class="tag state-chosen">Вы выбраны</span>' : '') + '<p>' + esc(own.note) + '</p><small>' + ruDate(own.start) + ' — ' + ruDate(own.end) + '</small></div>'
+      ? '<div class="bid"><strong>Ваш вариант · ' +
+        money(own.cents) +
+        '</strong>' +
+        (own.selected ? ' <span class="tag state-chosen">Вы выбраны</span>' : '') +
+        '<p>' +
+        esc(own.note) +
+        '</p><small>' +
+        ruDate(own.start) +
+        ' — ' +
+        ruDate(own.end) +
+        '</small></div>'
       : ''
     body =
-      offer + thread +
+      offer +
+      thread +
       (canWrite
-        ? '<div class="thread-actions">' + (r.status === 'open'
-            ? btn('Уточнить', 'data-ask="question|' + r.id + '"') + btn('Предварительный диапазон', 'data-ask="range|' + r.id + '"') + btn('Предложить замер', 'data-ask="measure|' + r.id + '"') +
+        ? '<div class="thread-actions">' +
+          (r.status === 'open'
+            ? btn('Уточнить', 'data-ask="question|' + r.id + '"') +
+              btn('Предварительный диапазон', 'data-ask="range|' + r.id + '"') +
+              btn('Предложить замер', 'data-ask="measure|' + r.id + '"') +
               btn(own ? 'Изменить отклик' : 'Предложить свой вариант', 'data-bid="' + r.id + '"', 'primary')
-            : write('', 'Написать заказчику')) + '</div>'
+            : write('', 'Написать заказчику')) +
+          '</div>'
         : '')
   }
   return (
-    '<article class="card tender" id="req-' + r.id + '"><div class="section-head"><h3>' + esc(r.title) + '</h3>' + head + '</div><p class="muted">' +
-    esc(r.site_label) + ' · ' + esc(trades[r.trade]?.[1]) + (r.preferred ? ' · желательно с ' + ruDate(r.preferred) : '') + '</p><p>' + esc(r.description) + '</p>' +
-    notesView(r) + body + '</article>'
+    '<article class="card tender" id="req-' +
+    r.id +
+    '"><div class="section-head"><h3>' +
+    esc(r.title) +
+    '</h3>' +
+    head +
+    '</div><p class="muted">' +
+    esc(r.site_label) +
+    ' · ' +
+    esc(trades[r.trade]?.[1]) +
+    (r.preferred ? ' · желательно с ' + ruDate(r.preferred) : '') +
+    '</p><p>' +
+    esc(r.description) +
+    '</p>' +
+    notesView(r) +
+    body +
+    '</article>'
   )
 }
 
@@ -219,9 +344,15 @@ function inboxView() {
         if (r.newOffers) parts.push(plural(r.newOffers, 'новое предложение', 'новых предложения', 'новых предложений'))
         if (r.asks.questions) parts.push(plural(r.asks.questions, 'вопрос', 'вопроса', 'вопросов'))
         if (r.asks.measures) parts.push(plural(r.asks.measures, 'замер', 'замера', 'замеров'))
-        return '<li>' + btn(esc(r.title) + ': ' + parts.join(', '), 'data-board="open" data-target="req-' + r.id + '"', 'link') + '</li>'
+        return (
+          '<li>' +
+          btn(esc(r.title) + ': ' + parts.join(', '), 'data-board="open" data-target="req-' + r.id + '"', 'link') +
+          '</li>'
+        )
       })
-    return lines.length ? '<section class="card inbox"><h2>Требует ответа</h2><ul>' + lines.join('') + '</ul></section>' : ''
+    return lines.length
+      ? '<section class="card inbox"><h2>Требует ответа</h2><ul>' + lines.join('') + '</ul></section>'
+      : ''
   }
   const s = market.inbox.states
   const chips = [
@@ -238,7 +369,15 @@ function inboxView() {
     chips
       .map(
         ([key, label, n]) =>
-          '<button type="button" class="chip' + (marketFilter === key ? ' on' : '') + (n ? '' : ' zero') + '" data-filter="' + key + '">' + label + (n ? ' · ' + n : '') + '</button>',
+          '<button type="button" class="chip' +
+          (marketFilter === key ? ' on' : '') +
+          (n ? '' : ' zero') +
+          '" data-filter="' +
+          key +
+          '">' +
+          label +
+          (n ? ' · ' + n : '') +
+          '</button>',
       )
       .join('') +
     '</div>'
@@ -267,7 +406,9 @@ async function loadBoard(silent = false) {
     content.innerHTML =
       title(
         'Заявки на ремонт',
-        isCustomer() ? 'Открытый поиск исполнителя по городу и виду работ' : 'Подходящие заказы, ваши предложения и переписка',
+        isCustomer()
+          ? 'Открытый поиск исполнителя по городу и виду работ'
+          : 'Подходящие заказы, ваши предложения и переписка',
       ) + '<section id="market-view" aria-live="polite">Загрузка…</section>'
   const target = document.querySelector('#market-view')
   if (!target) return
@@ -280,8 +421,16 @@ async function loadBoard(silent = false) {
     applyMatches()
     const items = isCustomer()
       ? market.mine
-      : [...market.available, ...market.threads, ...market.sent.filter((r) => !market.available.some((x) => x.id === r.id) && !market.threads.some((x) => x.id === r.id))]
-    const shown = items.filter((r) => !marketFilter || (marketFilter === 'replies' ? r.dialog?.unread : stateOf(r) === marketFilter))
+      : [
+          ...market.available,
+          ...market.threads,
+          ...market.sent.filter(
+            (r) => !market.available.some((x) => x.id === r.id) && !market.threads.some((x) => x.id === r.id),
+          ),
+        ]
+    const shown = items.filter(
+      (r) => !marketFilter || (marketFilter === 'replies' ? r.dialog?.unread : stateOf(r) === marketFilter),
+    )
     target.innerHTML =
       inboxView() +
       '<div class="actions">' +
@@ -303,14 +452,16 @@ async function loadBoard(silent = false) {
     markRead()
     // The page stays current while it is open: statuses change without a manual refresh.
     marketTimer = setInterval(() => {
-      if (page === 'board' && !document.hidden && !dialog.open && !document.activeElement?.closest('#market-view')) loadBoard(true)
+      if (page === 'board' && !document.hidden && !dialog.open && !document.activeElement?.closest('#market-view'))
+        loadBoard(true)
     }, 60000)
   } catch (e) {
     if (target.isConnected) target.innerHTML = boardError(e)
   }
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && page === 'board' && !dialog.open && !document.activeElement?.closest('#market-view')) loadBoard(true)
+  if (!document.hidden && page === 'board' && !dialog.open && !document.activeElement?.closest('#market-view'))
+    loadBoard(true)
 })
 
 // The dashboard shows what waits for the customer's answer right at the entrance.
@@ -354,12 +505,14 @@ async function shrink(file, edge = 1600) {
     return file
   }
 }
-const rubles = (name, label, extra = '') => field(label, input(name, 'type="number" step=".01" min="0" max="99999999999" ' + extra))
+const rubles = (name, label, extra = '') =>
+  field(label, input(name, 'type="number" step=".01" min="0" max="99999999999" ' + extra))
 function messageForm(kind, requestId, to, text = '') {
   const r = findRequest(requestId)
   if (!r) return toast('Заявка не найдена. Обновите страницу.')
   const owner = isCustomer()
-  const dialog_ = owner && to !== 'all' ? market.mine.find((x) => x.id === r.id)?.dialogs.find((d) => d.with === to) : null
+  const dialog_ =
+    owner && to !== 'all' ? market.mine.find((x) => x.id === r.id)?.dialogs.find((d) => d.with === to) : null
   const heading = {
     question: 'Уточнить у заказчика',
     range: 'Предварительный диапазон',
@@ -375,17 +528,26 @@ function messageForm(kind, requestId, to, text = '') {
         : ''
   show(
     (heading || '') + (dialog_ ? ': ' + esc(dialog_.name) : ''),
-    '<p class="muted">' + esc(r.title) + ' · ' + esc(r.site_label) + '</p>' +
+    '<p class="muted">' +
+      esc(r.title) +
+      ' · ' +
+      esc(r.site_label) +
+      '</p>' +
       field(
         kind === 'question' ? 'Вопрос' : 'Сообщение',
-        '<textarea name="text" maxlength="1800" rows="4" ' + (kind === 'message' || kind === 'question' ? 'required' : '') + '>' + esc(text) + '</textarea>',
+        '<textarea name="text" maxlength="1800" rows="4" ' +
+          (kind === 'message' || kind === 'question' ? 'required' : '') +
+          '>' +
+          esc(text) +
+          '</textarea>',
       ) +
       prices +
       field('Фотографии или PDF', input('files', 'type="file" accept="image/*,.pdf,application/pdf" multiple')) +
       '<p class="muted">До 6 файлов, каждый до 5 МБ. Фотографии сжимаются перед отправкой.</p>',
     async (f) => {
       const files = []
-      for (const file of f.getAll('files').filter((x) => x.size)) files.push((await boardUpload(r.id, await shrink(file))).id)
+      for (const file of f.getAll('files').filter((x) => x.size))
+        files.push((await boardUpload(r.id, await shrink(file))).id)
       const body = { request: r.id, kind: kind === 'note' ? 'message' : kind, text: f.get('text') || '', files }
       if (kind === 'range') {
         body.price_cents = Math.round(Number(f.get('min')) * 100)
@@ -397,9 +559,23 @@ function messageForm(kind, requestId, to, text = '') {
       await boardApi('/message', body)
       dialog.close()
       await loadBoard()
-      toast(kind === 'question' ? 'Вопрос отправлен заказчику' : kind === 'measure' ? 'Замер предложен' : kind === 'range' ? 'Диапазон отправлен' : 'Сообщение отправлено')
+      toast(
+        kind === 'question'
+          ? 'Вопрос отправлен заказчику'
+          : kind === 'measure'
+            ? 'Замер предложен'
+            : kind === 'range'
+              ? 'Диапазон отправлен'
+              : 'Сообщение отправлено',
+      )
     },
-    kind === 'question' ? 'Спросить' : kind === 'measure' ? 'Предложить замер' : kind === 'range' ? 'Отправить диапазон' : 'Отправить',
+    kind === 'question'
+      ? 'Спросить'
+      : kind === 'measure'
+        ? 'Предложить замер'
+        : kind === 'range'
+          ? 'Отправить диапазон'
+          : 'Отправить',
   )
 }
 function publishForm(jobId) {
@@ -541,7 +717,10 @@ document.addEventListener('click', async (e) => {
     }
     if (d.share) {
       const [request, id] = pair(d.share)
-      const m = market.mine.find((x) => x.id === request)?.dialogs.flatMap((x) => x.messages).find((x) => x.id === id)
+      const m = market.mine
+        .find((x) => x.id === request)
+        ?.dialogs.flatMap((x) => x.messages)
+        .find((x) => x.id === id)
       if (m) return messageForm('note', request, 'all', m.text)
     }
     if (el.dataset.bid) return bidForm(el.dataset.bid)
