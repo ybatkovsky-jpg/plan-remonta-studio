@@ -64,6 +64,7 @@ export function api(env, handler = worker) {
     offer: (user, body, options) => post('/offer', user, body, options),
     accept: (user, body, options) => post('/accept', user, body, options),
     close: (user, body, options) => post('/close', user, body, options),
+    seen: (user, body, options) => post('/seen', user, body, options),
   }
 }
 

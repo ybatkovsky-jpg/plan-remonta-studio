@@ -365,3 +365,16 @@ document.addEventListener('click', async (e) => {
     el.disabled = false
   }
 })
+
+// Доска обновляется сама: статусы предложений и «Требует ответа» меняются, пока страница открыта.
+// Обновление не рвёт работу: ждём, пока никто не печатает в форме и диалог закрыт.
+let boardTimer = 0
+function autoBoard() {
+  if (page !== 'board' || document.hidden || dialog.open) return
+  if (document.activeElement?.closest('#market-view')) return
+  loadBoard()
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) autoBoard()
+})
+setInterval(autoBoard, 60000)
