@@ -103,11 +103,13 @@ async function api(req, res, url) {
   }
   const account = /(?:^|;\s*)dev_account=([^;]*)/.exec(req.headers.cookie ?? '')
   if (account) headers.set('oai-authenticated-user-id', decodeURIComponent(account[1]))
+  console.log('api', req.method, url.pathname + url.search, account ? 'as ' + decodeURIComponent(account[1]) : 'anonymous')
   const { default: worker } = await import(new URL('../worker/board.mjs', import.meta.url).href + '?t=' + Date.now())
   const init = { method: req.method, headers }
   if (chunks.length) init.body = Buffer.concat(chunks)
   else if (req.method !== 'GET' && req.method !== 'HEAD') init.body = ''
   const response = await worker.fetch(new Request(url, init), { DB, BUCKET })
+  console.log('api ->', response.status)
   res.writeHead(response.status, Object.fromEntries(response.headers))
   res.end(Buffer.from(await response.arrayBuffer()))
 }
