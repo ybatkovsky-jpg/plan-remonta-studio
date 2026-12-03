@@ -268,9 +268,9 @@ const initial = {
 }
 let state
 try {
-  state = JSON.parse(localStorage.getItem('remont-1')) || initial
+  state = JSON.parse(localStorage.getItem('remont-1')) || structuredClone(initial)
 } catch {
-  state = initial
+  state = structuredClone(initial)
 }
 let page = 'project',
   room = '',
@@ -294,7 +294,7 @@ function all() {
         values.push(job.review.rating)
         totals.set(job.provider, values)
       }
-  return [...people, ...state.providers].map((m) => {
+  return [...new Map([...state.providers, ...cloud.directory, ...people].map((m) => [m.id, m])).values()].map((m) => {
     const values = totals.get(m.id) || []
     const count = values.length + (m.rating ? 1 : 0)
     return {
@@ -357,7 +357,9 @@ function toast(message) {
 }
 function save() {
   try {
-    localStorage.setItem('remont-1', JSON.stringify(state))
+    if (cloud.owner) persistCloud().catch(() => syncLabel('Локальная копия недоступна · проверьте синхронизацию'))
+    else localStorage.setItem(cacheKey, JSON.stringify(state))
+    queueCloud()
     return true
   } catch {
     toast('Не удалось сохранить данные. Уменьшите размер файлов.')
@@ -764,14 +766,24 @@ function render() {
   if (page === 'board') return loadBoard()
   if (page === 'schedule') return loadTimeline()
   if (page === 'tariff') {
+    const activeTier = cloud.owner ? cloud.subscription?.tier : state.tier
     content.innerHTML =
-      title('Подписка', 'Тариф на 30 дней. В демоверсии выбор тарифа доступен без оплаты.') +
+      title(
+        'Подписка',
+        cloud.owner
+          ? cloud.subscription
+            ? 'Оплачено до ' + ruDate(cloud.subscription.until.slice(0, 10))
+            : cloud.billing
+              ? 'Разовый платёж за 30 дней'
+              : 'Приём платежей ещё не подключён. Открытый поиск доступен.'
+          : 'Демонстрация тарифов. Для оплаты войдите в аккаунт.',
+      ) +
       '<div class="grid">' +
       plan
         .map(
           (label, i) =>
             '<section class="card ' +
-            (i === state.tier ? 'chosen' : '') +
+            (i === activeTier ? 'chosen' : '') +
             '"><h2>' +
             label +
             '</h2><div class="subs">' +
@@ -780,8 +792,14 @@ function render() {
             ['Запрос КП одному специалисту', 'Запрос КП до трёх специалистов', 'Запрос КП до пяти специалистов'][i] +
             ' на каждый вид работ</p>' +
             btn(
-              i === state.tier ? 'Активный тариф' : 'Выбрать в демо',
-              'data-tier="' + i + '"',
+              cloud.owner
+                ? activeTier === i
+                  ? 'Продлить на 30 дней'
+                  : 'Оплатить тариф'
+                : i === activeTier
+                  ? 'Демо-тариф'
+                  : 'Выбрать в демо',
+              'data-tier="' + i + '"' + (cloud.owner && !cloud.billing ? ' disabled' : ''),
               i === state.tier ? '' : 'primary',
             ) +
             '</section>',
@@ -1079,6 +1097,8 @@ function modal(key) {
           jobs: [],
         })
         state.active = id
+        cloud.directory = []
+        loadDirectory().catch(() => {})
         page = 'project'
         finish('Объект создан. Поиск исполнителей настроен на город ' + city + '.')
       },
@@ -1154,6 +1174,16 @@ function modal(key) {
         }
         writePassport(role, id, f)
         state.user = { id, name, role }
+        if (cloud.owner && role !== 'Заказчик') {
+          const m = state.providers.find((x) => x.id === id)
+          await boardApi('/profile', { name, city: m.city, skills: m.skills })
+          await cloudRequest('card', {
+            periods: m.periods,
+            available: m.available,
+            photo: m.photo,
+            portfolio: m.portfolio,
+          })
+        }
         finish('Профиль сохранён')
       },
       'Сохранить профиль',
@@ -1427,7 +1457,10 @@ function job(id) {
         (nextAvailable(x, day()) ? ' · с ' + fmt(nextAvailable(x, day())) : ' · нет свободных дат') +
         '</span></div>' +
         btn('Отзывы', 'data-person="' + x.id + '"') +
-        btn(j.req.includes(x.id) ? 'КП запрошено' : 'Запросить КП', 'data-request="' + j.id + '|' + x.id + '"') +
+        btn(
+          j.req.includes(x.id) ? 'КП запрошено' : x.id.startsWith('board-') ? 'Запросить КП' : 'Демо-запрос КП',
+          'data-request="' + j.id + '|' + x.id + '"',
+        ) +
         '</div>',
     )
     .join('')
@@ -1438,7 +1471,7 @@ function job(id) {
     ' · Запросы КП ' +
     j.req.length +
     ' / ' +
-    limits[state.tier] +
+    (cloud.owner ? (cloud.subscription ? limits[cloud.subscription.tier] : 0) : limits[state.tier]) +
     '</p>' +
     entries
   if (!matches.length)
@@ -1482,11 +1515,36 @@ function job(id) {
   }
   picker.onchange()
 }
-function requestOffer(value) {
+async function requestOffer(value) {
   const [jid, mid] = value.split('|'),
     p = project(),
     j = p.jobs.find((x) => x.id === jid)
   if (!j || !candidates(p, j.trade).some((m) => m.id === mid)) return
+  if (mid.startsWith('board-')) {
+    try {
+      await boardApi('/invite', {
+        target: mid.slice(6),
+        project: p.id,
+        job: j.id,
+        city: p.city,
+        trade: j.trade,
+        title: jobLabel(j).slice(0, 120),
+        description: 'Просим направить предложение по указанным работам.',
+        site_label: p.type + ' · ' + p.city,
+        quantities: jobQuantities(p, j),
+      })
+      if (!j.req.includes(mid)) j.req.push(mid)
+      save()
+      market = await boardApi()
+      job(jid)
+      toast('Прямой запрос доставлен исполнителю')
+    } catch (e) {
+      if (e.status === 402)
+        return show('Требуется подписка', '<p>' + esc(e.message) + '</p>' + btn('Тарифы', 'data-open-tariffs'))
+      toast(e.message)
+    }
+    return
+  }
   if (j.req.includes(mid)) return toast('Запрос уже добавлен')
   if (j.req.length >= limits[state.tier]) return toast('Достигнут лимит запросов вашего тарифа')
   j.req.push(mid)
@@ -1505,6 +1563,7 @@ document.addEventListener('click', (event) => {
   if (d.close !== undefined) return dialog.close()
   if (d.page) {
     page = d.page
+    if (page === 'people') loadDirectory().catch(() => {})
     room = ''
     return render()
   }
@@ -1516,11 +1575,18 @@ document.addEventListener('click', (event) => {
     if (d.modal === 'trades') room = ''
     return modal(d.modal)
   }
-  if (d.job) return job(d.job)
+  if (d.job) {
+    if (cloud.owner)
+      return loadDirectory()
+        .catch(() => {})
+        .then(() => job(d.job))
+    return job(d.job)
+  }
   if (d.person) return person(d.person)
   if (d.doc !== undefined) return documentForm(Number(d.doc))
   if (d.request) return requestOffer(d.request)
   if (d.tier !== undefined) {
+    if (cloud.owner) return buyPlan(Number(d.tier))
     state.tier = Number(d.tier)
     if (save()) {
       render()
@@ -1539,6 +1605,8 @@ document.addEventListener('change', (e) => {
   const { id, value } = e.target
   if (id === 'projects') {
     state.active = value
+    cloud.directory = []
+    loadDirectory().catch(() => {})
     room = ''
     tradeFilter = ''
     minRating = ''
@@ -1551,17 +1619,20 @@ document.addEventListener('change', (e) => {
   render()
   document.getElementById(id)?.focus()
 })
-render()
-
-const entry = new URLSearchParams(location.search).get('open')
-if (entry === 'board') {
-  page = 'board'
+function startInterface() {
   render()
+
+  const entry = new URLSearchParams(location.search).get('open')
+  if (entry === 'board') {
+    page = 'board'
+    render()
+  }
+  if (entry === 'project') modal('new')
+  if (entry === 'profile') {
+    modal('profile')
+    const rolePicker = dialog.querySelector('#role')
+    rolePicker.value = 'Мастер'
+    rolePicker.onchange()
+  }
 }
-if (entry === 'project') modal('new')
-if (entry === 'profile') {
-  modal('profile')
-  const rolePicker = dialog.querySelector('#role')
-  rolePicker.value = 'Мастер'
-  rolePicker.onchange()
-}
+startWorkspace()

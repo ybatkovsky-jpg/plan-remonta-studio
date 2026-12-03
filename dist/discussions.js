@@ -1,102 +1,435 @@
-let searchWindow=null;
-const windowNotice=()=>!isCustomer()&&searchWindow?'<p class="muted">Свободное окно: '+ruDate(searchWindow.start)+' — '+ruDate(searchWindow.end)+'. Включены заявки с гибкими датами. '+btn('Сбросить','data-reset-window')+'</p>':'';
-const eventNames={question:'Вопрос',visit:'Предложение замера',range:'Предварительная цена',reply:'Сообщение',pin:'Метка на плане',fix:'Ответ по замечанию',change:'Дополнительные работы'};
-const requestRecord=id=>[...market.mine,...market.available,...market.sent,...(market.discussed||[])].find(r=>r.id===id);
-function requestOwner(r){return market.mine.some(x=>x.id===r.id);}
-const eventsFor=id=>(market.events||[]).filter(e=>e.request_id===id);
-function discussionActions(r,owner){
- const selected=owner?r.status==='accepted':market.sent.some(x=>x.id===r.id&&x.selected);
- return '<div class="actions thread-actions">'+btn('Обсуждение','data-thread="'+r.id+'"')+(owner&&r.offers?.length?btn('Сравнить КП','data-compare="'+r.id+'"'):'')+(!owner&&r.status==='open'?btn('Предложить замер','data-event="visit" data-r="'+r.id+'"'):'')+(selected?btn('Фото и замечания','data-map="'+r.id+'"'):'')+(!owner&&selected?btn('Согласовать допработы','data-event="change" data-r="'+r.id+'"'):'')+'</div>';
+let searchWindow = null
+const windowNotice = () =>
+  !isCustomer() && searchWindow
+    ? '<p class="muted">Свободное окно: ' +
+      ruDate(searchWindow.start) +
+      ' — ' +
+      ruDate(searchWindow.end) +
+      '. Включены заявки с гибкими датами. ' +
+      btn('Сбросить', 'data-reset-window') +
+      '</p>'
+    : ''
+const eventNames = {
+  question: 'Вопрос',
+  visit: 'Предложение замера',
+  range: 'Предварительная цена',
+  reply: 'Сообщение',
+  pin: 'Метка на плане',
+  fix: 'Ответ по замечанию',
+  change: 'Дополнительные работы',
 }
-async function refreshMarket(){market=await boardApi();applyMatches();}
-function compareBids(r){
- const bids=r.offers;if(!bids?.length)return;
- const items=JSON.parse(r.quantities||'[]');
- const header=bids.map(b=>'<th>'+esc(b.name)+'</th>').join('');
- const rows=items.map((op,i)=>'<tr><th>'+esc(op.label)+'<small>'+esc(op.unit)+'</small></th>'+bids.map(b=>{
-  const l=JSON.parse(b.estimate||'[]')[i];
-  return '<td>'+(!l?'Без разбивки':l.status==='excluded'?'Не включено':money(l.sum)+'<small>'+l.qty+' × '+money(l.rate)+'</small>')+'</td>';
- }).join('')+'</tr>').join('');
- show('Сравнение предложений','<div class="matrix"><table><thead><tr><th>Операция</th>'+header+'</tr></thead><tbody>'+rows+'<tr><th>Итого</th>'+bids.map(b=>'<td>'+money(b.cents)+'</td>').join('')+'</tr><tr><th>Сроки</th>'+bids.map(b=>'<td>'+ruDate(b.start)+' — '+ruDate(b.end)+'</td>').join('')+'</tr><tr><th>Условия</th>'+bids.map(b=>'<td>'+esc(b.note)+'</td>').join('')+'</tr></tbody></table></div>');
- boardApi('/seen',{request:r.id}).catch(()=>{});
+const requestRecord = (id) =>
+  [...market.mine, ...market.available, ...market.sent, ...(market.discussed || [])].find((r) => r.id === id)
+function requestOwner(r) {
+  return market.mine.some((x) => x.id === r.id)
 }
-function detailText(e){
- const x=e.extra;
- if(e.kind==='visit')return ruDate(x.date)+' · '+money(x.fee);
- if(e.kind==='range')return money(x.low)+' — '+money(x.high);
- if(e.kind==='change')return money(x.base)+' + '+money(x.delta)+' = '+money(x.base+x.delta)+' · завершение '+ruDate(x.end)+' · '+({open:'ожидает решения',approved:'согласовано',declined:'отклонено'}[e.state]);
- if(e.kind==='pin')return x.room;
- return '';
+const eventsFor = (id) => (market.events || []).filter((e) => e.request_id === id)
+function discussionActions(r, owner) {
+  const selected = owner ? r.status === 'accepted' : market.sent.some((x) => x.id === r.id && x.selected)
+  return (
+    '<div class="actions thread-actions">' +
+    btn('Обсуждение', 'data-thread="' + r.id + '"') +
+    (owner && r.offers?.length ? btn('Сравнить КП', 'data-compare="' + r.id + '"') : '') +
+    (!owner && r.status === 'open' ? btn('Предложить замер', 'data-event="visit" data-r="' + r.id + '"') : '') +
+    (selected ? btn('Фото и замечания', 'data-map="' + r.id + '"') : '') +
+    (!owner && selected ? btn('Согласовать допработы', 'data-event="change" data-r="' + r.id + '"') : '') +
+    '</div>'
+  )
 }
-function eventHtml(e,r,owner){
- const attr=' data-r="'+r.id+'" data-peer="'+esc(e.public_id)+'"';
- return '<article class="bid"><strong>'+eventNames[e.kind]+' · '+esc(e.from_owner?'Заказчик':e.name)+'</strong><p>'+esc(e.note)+'</p><small>'+esc(detailText(e))+'</small>'+(e.has_photo?'<img loading="lazy" class="discussion-photo" alt="Фото к записи" src="/api/board/photo?id='+encodeURIComponent(e.id)+'">':'')+'<div class="actions">'+
- (owner&&e.from_owner&&e.kind==='reply'&&r.status==='open'?btn('Добавить текст в заявку','data-clarify="'+e.id+'"'+attr):'')+
- (owner&&e.kind==='change'&&e.state==='open'?btn('Согласовать','data-resolve="'+e.id+'" data-choice="yes"'+attr,'primary')+btn('Отклонить','data-resolve="'+e.id+'"'+attr):'')+
- (e.kind==='pin'?btn('Ответить по замечанию','data-event="fix" data-pin="'+e.id+'"'+attr):'')+'</div></article>';
+async function refreshMarket() {
+  market = await boardApi()
+  applyMatches()
 }
-function peersFor(r){const map=new Map();for(const x of [...(r.offers||[]),...eventsFor(r.id)])map.set(x.public_id,x.name);return [...map];}
-function thread(r){
- const owner=requestOwner(r),events=eventsFor(r.id);
- const options=owner?peersFor(r).map(([id,name])=>'<section><h3>'+esc(name)+'</h3>'+events.filter(e=>e.public_id===id).map(e=>eventHtml(e,r,true)).join('')+btn('Ответить','data-event="reply" data-r="'+r.id+'" data-peer="'+esc(id)+'"')+'</section>').join(''):
- events.map(e=>eventHtml(e,r,false)).join('');
- show('Обсуждение · '+r.title,'<div class="stack">'+(options||'<p class="muted">Сообщений пока нет.</p>')+(!owner&&r.status==='open'?'<div class="actions">'+['question','visit','range'].map(kind=>btn(eventNames[kind],'data-event="'+kind+'" data-r="'+r.id+'"')).join('')+'</div>':'')+(!owner&&(events.length||r.selected||r.offer_id)?btn('Ответить','data-event="reply" data-r="'+r.id+'"'):'')+'</div>');
- boardApi('/seen',{request:r.id}).catch(()=>{});
+function compareBids(r) {
+  const bids = r.offers
+  if (!bids?.length) return
+  const items = JSON.parse(r.quantities || '[]')
+  const header = bids.map((b) => '<th>' + esc(b.name) + '</th>').join('')
+  const rows = items
+    .map(
+      (op, i) =>
+        '<tr><th>' +
+        esc(op.label) +
+        '<small>' +
+        esc(op.unit) +
+        '</small></th>' +
+        bids
+          .map((b) => {
+            const l = JSON.parse(b.estimate || '[]')[i]
+            return (
+              '<td>' +
+              (!l
+                ? 'Без разбивки'
+                : l.status === 'measure'
+                  ? 'После замера'
+                  : l.status === 'excluded'
+                    ? 'Не включено'
+                    : money(l.sum) + '<small>' + l.qty + ' × ' + money(l.rate) + '</small>') +
+              '</td>'
+            )
+          })
+          .join('') +
+        '</tr>',
+    )
+    .join('')
+  show(
+    'Сравнение предложений',
+    '<div class="matrix"><table><thead><tr><th>Операция</th>' +
+      header +
+      '</tr></thead><tbody>' +
+      rows +
+      '<tr><th>Стоимость известных позиций</th>' +
+      bids.map((b) => '<td>' + money(b.cents) + '</td>').join('') +
+      '</tr><tr><th>Сроки</th>' +
+      bids.map((b) => '<td>' + ruDate(b.start) + ' — ' + ruDate(b.end) + '</td>').join('') +
+      '</tr><tr><th>Условия</th>' +
+      bids.map((b) => '<td>' + esc(b.note) + '</td>').join('') +
+      '</tr></tbody></table></div>',
+  )
+  boardApi('/seen', { request: r.id }).catch(() => {})
 }
-async function photoData(f){
- if(!f.get('photo')?.size)return null;
- const images=await profileImages(f,'photo',850);const data=images[0].data.split(',')[1];
- if(data.length>650000)throw Error('Выберите фото меньшего размера.');return data;
+function detailText(e) {
+  const x = e.extra
+  if (e.kind === 'visit')
+    return (
+      ruDate(x.date) +
+      ' · ' +
+      money(x.fee) +
+      ' · ' +
+      { open: 'предложено', approved: 'дата подтверждена', declined: 'отклонено' }[e.state]
+    )
+  if (e.kind === 'range') return money(x.low) + ' — ' + money(x.high)
+  if (e.kind === 'change')
+    return (
+      money(x.base) +
+      ' + ' +
+      money(x.delta) +
+      ' = ' +
+      money(x.base + x.delta) +
+      ' · завершение ' +
+      ruDate(x.end) +
+      ' · ' +
+      { open: 'ожидает решения', approved: 'согласовано', declined: 'отклонено' }[e.state]
+    )
+  if (e.kind === 'pin') return x.room + ' · ' + (e.state === 'approved' ? 'устранение подтверждено' : 'открыто')
+  return ''
 }
-function eventForm(kind,r,peer,pin,location){
- const owner=requestOwner(r),chosen=r.offers?.find(x=>x.id===r.chosen),my=market.sent.find(x=>x.id===r.id);
- peer=peer||chosen?.public_id||'';
- const fee=(name,label,min)=>field(label,input(name,'type="number" step=".01" min="'+min+'" required'));
- let extras='';
- if(kind==='visit')extras=field('Предлагаемая дата',input('date','type="date" min="'+day()+'" value="'+day()+'" required'))+fee('fee','Цена замера, ₽ (0 — бесплатно)',0);
- if(kind==='range')extras=fee('low','Ориентировочная цена от, ₽','.01')+fee('high','До, ₽','.01');
- if(kind==='change')extras='<p class="muted">Текущая стоимость: '+money(my.cents)+'</p>'+fee('delta','Доплата, ₽','.01')+field('Новая дата завершения',input('end','type="date" required value="'+my.end+'"'));
- if(kind==='pin')extras=field('Помещение',input('room','maxlength="70" required value="'+esc(location.room)+'"'));
- show(eventNames[kind],extras+field(kind==='change'?'Что изменилось и почему':'Текст','<textarea name="note" required maxlength="1400" rows="3"></textarea>')+field('Приложить фотографию',input('photo','type="file" accept="image/*"')),async f=>{
-  const b={kind,request:r.id,peer,pin,note:f.get('note'),photo:await photoData(f)};
-  for(const key of ['date','end','room'])if(f.has(key))b[key]=f.get(key);
-  for(const key of ['delta','low','high','fee'])if(f.has(key))b[key]=Math.round(Number(f.get(key))*100);
-  if(location)Object.assign(b,{x:location.x,y:location.y});
-  await boardApi('/event',b);await refreshMarket();thread(requestRecord(r.id));toast(owner?'Ответ передан мастеру':'Запись передана заказчику');
- },'Отправить');
+function eventHtml(e, r, owner) {
+  const attr = ' data-r="' + r.id + '" data-peer="' + esc(e.public_id) + '"'
+  return (
+    '<article class="bid"><strong>' +
+    eventNames[e.kind] +
+    ' · ' +
+    esc(e.from_owner ? 'Заказчик' : e.name) +
+    '</strong><p>' +
+    esc(e.note) +
+    '</p><small>' +
+    esc(detailText(e)) +
+    '</small>' +
+    (e.has_photo
+      ? '<img loading="lazy" class="discussion-photo" alt="Фото к записи" src="/api/board/photo?id=' +
+        encodeURIComponent(e.id) +
+        '">'
+      : '') +
+    (e.extra.files || [])
+      .map(
+        (f) =>
+          '<p><a download href="/api/work/attachment?id=' + encodeURIComponent(f.id) + '">' + esc(f.name) + '</a></p>',
+      )
+      .join('') +
+    '<div class="actions">' +
+    (owner && e.from_owner && e.kind === 'reply' && r.status === 'open'
+      ? btn('Добавить текст в заявку', 'data-clarify="' + e.id + '"' + attr)
+      : '') +
+    (owner && ['visit', 'pin'].includes(e.kind) && e.state === 'open'
+      ? btn(
+          e.kind === 'visit' ? 'Подтвердить дату' : 'Подтвердить устранение',
+          'data-resolve="' + e.id + '" data-choice="yes"' + attr,
+        ) + (e.kind === 'visit' ? btn('Отклонить дату', 'data-resolve="' + e.id + '"' + attr) : '')
+      : '') +
+    (owner && e.kind === 'change' && e.state === 'open'
+      ? btn('Согласовать', 'data-resolve="' + e.id + '" data-choice="yes"' + attr, 'primary') +
+        btn('Отклонить', 'data-resolve="' + e.id + '"' + attr)
+      : '') +
+    (e.kind === 'pin' ? btn('Ответить по замечанию', 'data-event="fix" data-pin="' + e.id + '"' + attr) : '') +
+    '</div></article>'
+  )
 }
-function pinMap(r){
- const markers=eventsFor(r.id).filter(e=>e.kind==='pin');
- show('Фото и замечания · '+r.title,'<p class="muted">Нажмите на комнату типовой схемы, чтобы прикрепить фото или замечание. Название комнаты можно уточнить.</p><div class="pin-surface">'+iso().replaceAll('data-room=','data-pin-room=').replace('<footer>Типовая планировка</footer>','')+markers.map((e,i)=>'<button class="map-pin" style="left:'+100*e.extra.x+'%;top:'+100*e.extra.y+'%" data-jump="'+e.id+'">'+(i+1)+'</button>').join('')+'</div>'+markers.map(e=>'<section id="pin-'+e.id+'">'+eventHtml(e,r,requestOwner(r))+eventsFor(r.id).filter(x=>x.extra.pin===e.id).map(x=>eventHtml(x,r,requestOwner(r))).join('')+'</section>').join(''));
- const surface=dialog.querySelector('.pin-surface');
- surface.onclick=e=>{const jump=e.target.closest('[data-jump]');if(jump)return dialog.querySelector('#pin-'+jump.dataset.jump)?.scrollIntoView();const target=e.target.closest('[data-pin-room]');if(!target)return;const rect=surface.getBoundingClientRect();eventForm('pin',r,null,null,{room:target.dataset.pinRoom,x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height});};
- surface.onkeydown=e=>{if(['Enter',' '].includes(e.key)&&e.target.dataset.pinRoom){e.preventDefault();const node=e.target.getBoundingClientRect(),box=surface.getBoundingClientRect();eventForm('pin',r,null,null,{room:e.target.dataset.pinRoom,x:(node.left+node.width/2-box.left)/box.width,y:(node.top+node.height/2-box.top)/box.height});}};
+function peersFor(r) {
+  const map = new Map()
+  for (const x of [...(r.offers || []), ...eventsFor(r.id)]) map.set(x.public_id, x.name)
+  return [...map]
 }
-async function loadInbox(){
- content.innerHTML=title('Требует ответа')+'<section class="stack" id="inbox">Загрузка…</section>';
- const box=content.querySelector('#inbox');
- try{await refreshMarket();if(!box.isConnected)return;
- const list=[];
- const records=isCustomer()?market.mine:[...new Map([...(market.discussed||[]),...market.available,...market.sent].map(r=>[r.id,r])).values()];
- for(const r of records){
-  const own=requestOwner(r),notes=eventsFor(r.id).filter(e=>!e.seen&&Boolean(e.from_owner)!==own),changes=eventsFor(r.id).filter(e=>own&&e.kind==='change'&&e.state==='open');
-  if(notes.length||changes.length)list.push('<article class="card"><h3>'+esc(r.title)+'</h3><p>Новых сообщений: '+notes.length+' · допработ на согласовании: '+changes.length+'</p>'+btn('Открыть обсуждение','data-thread="'+r.id+'"')+'</article>');
-  if(own&&r.status==='open'&&r.offers.some(b=>!b.viewed))list.push('<article class="card"><h3>'+esc(r.title)+'</h3><p>Есть новое КП</p>'+btn('Посмотреть предложения','data-compare="'+r.id+'"')+'</article>');
-  if(!own&&r.offer_id)list.push('<article class="card"><h3>'+esc(r.title)+'</h3><p>'+esc(r.selected?'Вы выбраны':r.status==='accepted'?'Выбран другой исполнитель':r.status==='closed'?'Поиск закрыт':r.viewed?'КП просмотрено заказчиком':'КП отправлено')+'</p></article>');
- }
- box.innerHTML=list.join('')||'<p class="empty">Сейчас нет новых сообщений и предложений.</p>';
- }catch(e){if(box.isConnected)box.innerHTML=boardError(e);}
+function thread(r) {
+  const owner = requestOwner(r),
+    events = eventsFor(r.id)
+  const options = owner
+    ? peersFor(r)
+        .map(
+          ([id, name]) =>
+            '<section><h3>' +
+            esc(name) +
+            '</h3>' +
+            events
+              .filter((e) => e.public_id === id)
+              .map((e) => eventHtml(e, r, true))
+              .join('') +
+            btn('Ответить', 'data-event="reply" data-r="' + r.id + '" data-peer="' + esc(id) + '"') +
+            '</section>',
+        )
+        .join('')
+    : events.map((e) => eventHtml(e, r, false)).join('')
+  show(
+    'Обсуждение · ' + r.title,
+    '<div class="stack">' +
+      (options || '<p class="muted">Сообщений пока нет.</p>') +
+      (!owner && r.status === 'open'
+        ? '<div class="actions">' +
+          ['question', 'visit', 'range']
+            .map((kind) => btn(eventNames[kind], 'data-event="' + kind + '" data-r="' + r.id + '"'))
+            .join('') +
+          '</div>'
+        : '') +
+      (!owner && (events.length || r.selected || r.offer_id)
+        ? btn('Ответить', 'data-event="reply" data-r="' + r.id + '"')
+        : '') +
+      '</div>',
+  )
+  boardApi('/seen', { request: r.id }).catch(() => {})
 }
-document.addEventListener('click',async e=>{
- const el=e.target.closest('[data-thread],[data-map],[data-event],[data-resolve],[data-clarify],[data-compare],[data-window-start],[data-reset-window]');if(!el)return;
- const d=el.dataset,r=requestRecord(d.r||d.thread||d.map||d.compare);
- try{
-  if(d.windowStart||el.hasAttribute('data-reset-window')){searchWindow=d.windowStart?{start:d.windowStart,end:d.windowEnd}:null;page='board';return render();}
-  if(d.compare)return compareBids(r);if(d.thread)return thread(r);if(d.map)return pinMap(r);if(d.event)return eventForm(d.event,r,d.peer,d.pin);
-  el.disabled=true;
-  if(d.resolve)await boardApi('/resolve',{request:r.id,event:d.resolve,approve:d.choice==='yes'});
-  if(d.clarify)await boardApi('/clarify',{request:r.id,event:d.clarify});
-  await refreshMarket();if(dialog.open)thread(requestRecord(r.id));toast('Сохранено');
- }catch(err){toast(err.message);}finally{el.disabled=false;}
-});
-
+async function photoData(f) {
+  if (!f.get('photo')?.size) return null
+  const images = await profileImages(f, 'photo', 850)
+  const data = images[0].data.split(',')[1]
+  if (data.length > 650000) throw Error('Выберите фото меньшего размера.')
+  return data
+}
+function eventForm(kind, r, peer, pin, location) {
+  const owner = requestOwner(r),
+    chosen = r.offers?.find((x) => x.id === r.chosen),
+    my = market.sent.find((x) => x.id === r.id)
+  peer = peer || chosen?.public_id || ''
+  const fee = (name, label, min) => field(label, input(name, 'type="number" step=".01" min="' + min + '" required'))
+  let extras = ''
+  if (kind === 'visit')
+    extras =
+      field('Предлагаемая дата', input('date', 'type="date" min="' + day() + '" value="' + day() + '" required')) +
+      fee('fee', 'Цена замера, ₽ (0 — бесплатно)', 0)
+  if (kind === 'range') extras = fee('low', 'Ориентировочная цена от, ₽', '.01') + fee('high', 'До, ₽', '.01')
+  if (kind === 'change')
+    extras =
+      '<p class="muted">Текущая стоимость: ' +
+      money(my.cents) +
+      '</p>' +
+      fee('delta', 'Доплата, ₽', '.01') +
+      field('Новая дата завершения', input('end', 'type="date" required value="' + my.end + '"'))
+  if (kind === 'pin')
+    extras = field('Помещение', input('room', 'maxlength="70" required value="' + esc(location.room) + '"'))
+  show(
+    eventNames[kind],
+    extras +
+      field(
+        kind === 'change' ? 'Что изменилось и почему' : 'Текст',
+        '<textarea name="note" required maxlength="1400" rows="3"></textarea>',
+      ) +
+      field('Фото для просмотра', input('photo', 'type="file" accept="image/*"')) +
+      field(
+        'Вложения · PDF, PNG, JPEG, до 6 файлов по 5 МБ',
+        input('attachments', 'type="file" multiple accept="application/pdf,image/jpeg,image/png"'),
+      ),
+    async (f) => {
+      const b = { kind, request: r.id, peer, pin, note: f.get('note'), photo: await photoData(f) }
+      for (const key of ['date', 'end', 'room']) if (f.has(key)) b[key] = f.get(key)
+      for (const key of ['delta', 'low', 'high', 'fee']) if (f.has(key)) b[key] = Math.round(Number(f.get(key)) * 100)
+      if (location) Object.assign(b, { x: location.x, y: location.y })
+      if (location) b.map = location.map || 'typical'
+      const attachments = f.getAll('attachments').filter((file) => file.size)
+      if (attachments.length + (b.photo ? 1 : 0) > 6 || attachments.some((file) => file.size > 5242880))
+        throw Error('До шести файлов по 5 МБ.')
+      b.files = []
+      for (const file of attachments) {
+        const uploaded = await cloudRequest(
+          'upload?' + new URLSearchParams({ request: r.id, peer: peer || '', name: file.name }),
+          null,
+          { method: 'POST', body: file },
+        )
+        b.files.push(uploaded.id)
+      }
+      await boardApi('/event', b)
+      await refreshMarket()
+      thread(requestRecord(r.id))
+      toast(owner ? 'Ответ передан мастеру' : 'Запись передана заказчику')
+    },
+    'Отправить',
+  )
+}
+async function pinMap(r, typical = false) {
+  const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id))
+  if (shared.available && !typical) return actualMap(r, shared.data)
+  const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map !== 'actual')
+  show(
+    'Фото и замечания · ' + r.title,
+    (shared.available
+      ? btn('План объекта', 'data-map="' + r.id + '"')
+      : requestOwner(r)
+        ? btn('Передать план назначенному мастеру', 'data-share-plan="' + r.id + '"')
+        : '') +
+      '<p class="muted">Нажмите на комнату типовой схемы, чтобы прикрепить фото или замечание. Название комнаты можно уточнить.</p><div class="pin-surface">' +
+      iso().replaceAll('data-room=', 'data-pin-room=').replace('<footer>Типовая планировка</footer>', '') +
+      markers
+        .map(
+          (e, i) =>
+            '<button class="map-pin" style="left:' +
+            100 * e.extra.x +
+            '%;top:' +
+            100 * e.extra.y +
+            '%" data-jump="' +
+            e.id +
+            '">' +
+            (i + 1) +
+            '</button>',
+        )
+        .join('') +
+      '</div>' +
+      markers
+        .map(
+          (e) =>
+            '<section id="pin-' +
+            e.id +
+            '">' +
+            eventHtml(e, r, requestOwner(r)) +
+            eventsFor(r.id)
+              .filter((x) => x.extra.pin === e.id)
+              .map((x) => eventHtml(x, r, requestOwner(r)))
+              .join('') +
+            '</section>',
+        )
+        .join(''),
+  )
+  const surface = dialog.querySelector('.pin-surface')
+  surface.onclick = (e) => {
+    const jump = e.target.closest('[data-jump]')
+    if (jump) return dialog.querySelector('#pin-' + jump.dataset.jump)?.scrollIntoView()
+    const target = e.target.closest('[data-pin-room]')
+    if (!target) return
+    const rect = surface.getBoundingClientRect()
+    eventForm('pin', r, null, null, {
+      room: target.dataset.pinRoom,
+      x: (e.clientX - rect.left) / rect.width,
+      y: (e.clientY - rect.top) / rect.height,
+    })
+  }
+  surface.onkeydown = (e) => {
+    if (['Enter', ' '].includes(e.key) && e.target.dataset.pinRoom) {
+      e.preventDefault()
+      const node = e.target.getBoundingClientRect(),
+        box = surface.getBoundingClientRect()
+      eventForm('pin', r, null, null, {
+        room: e.target.dataset.pinRoom,
+        x: (node.left + node.width / 2 - box.left) / box.width,
+        y: (node.top + node.height / 2 - box.top) / box.height,
+      })
+    }
+  }
+}
+async function loadInbox() {
+  content.innerHTML = title('Требует ответа') + '<section class="stack" id="inbox">Загрузка…</section>'
+  const box = content.querySelector('#inbox')
+  try {
+    await refreshMarket()
+    if (!box.isConnected) return
+    const list = []
+    const records = isCustomer()
+      ? market.mine
+      : [...new Map([...(market.discussed || []), ...market.available, ...market.sent].map((r) => [r.id, r])).values()]
+    for (const r of records) {
+      const own = requestOwner(r),
+        notes = eventsFor(r.id).filter((e) => !e.seen && Boolean(e.from_owner) !== own),
+        changes = eventsFor(r.id).filter((e) => own && e.kind === 'change' && e.state === 'open')
+      if (
+        !own &&
+        r.status === 'open' &&
+        (market.invitations || []).some((i) => i.request_id === r.id && !i.outgoing) &&
+        !market.sent.some((s) => s.id === r.id)
+      ) {
+        list.push(
+          '<article class="card"><h3>' +
+            esc(r.title) +
+            '</h3><p>Заказчик пригласил вас направить КП.</p>' +
+            btn('Ответить на прямой запрос', 'data-bid="' + r.id + '"', 'primary') +
+            '</article>',
+        )
+      }
+      if (notes.length || changes.length)
+        list.push(
+          '<article class="card"><h3>' +
+            esc(r.title) +
+            '</h3><p>Новых сообщений: ' +
+            notes.length +
+            ' · допработ на согласовании: ' +
+            changes.length +
+            '</p>' +
+            btn('Открыть обсуждение', 'data-thread="' + r.id + '"') +
+            '</article>',
+        )
+      if (own && r.status === 'open' && r.offers.some((b) => !b.viewed))
+        list.push(
+          '<article class="card"><h3>' +
+            esc(r.title) +
+            '</h3><p>Есть новое КП</p>' +
+            btn('Посмотреть предложения', 'data-compare="' + r.id + '"') +
+            '</article>',
+        )
+      if (!own && r.offer_id)
+        list.push(
+          '<article class="card"><h3>' +
+            esc(r.title) +
+            '</h3><p>' +
+            esc(
+              r.selected
+                ? 'Вы выбраны'
+                : r.status === 'accepted'
+                  ? 'Выбран другой исполнитель'
+                  : r.status === 'closed'
+                    ? 'Поиск закрыт'
+                    : r.viewed
+                      ? 'КП просмотрено заказчиком'
+                      : 'КП отправлено',
+            ) +
+            '</p></article>',
+        )
+    }
+    box.innerHTML = list.join('') || '<p class="empty">Сейчас нет новых сообщений и предложений.</p>'
+  } catch (e) {
+    if (box.isConnected) box.innerHTML = boardError(e)
+  }
+}
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest(
+    '[data-thread],[data-map],[data-event],[data-resolve],[data-clarify],[data-compare],[data-window-start],[data-reset-window]',
+  )
+  if (!el) return
+  const d = el.dataset,
+    r = requestRecord(d.r || d.thread || d.map || d.compare)
+  try {
+    if (d.windowStart || el.hasAttribute('data-reset-window')) {
+      searchWindow = d.windowStart ? { start: d.windowStart, end: d.windowEnd } : null
+      page = 'board'
+      return render()
+    }
+    if (d.compare) return compareBids(r)
+    if (d.thread) return thread(r)
+    if (d.map) return await pinMap(r)
+    if (d.event) return eventForm(d.event, r, d.peer, d.pin)
+    el.disabled = true
+    if (d.resolve) await boardApi('/resolve', { request: r.id, event: d.resolve, approve: d.choice === 'yes' })
+    if (d.clarify) await boardApi('/clarify', { request: r.id, event: d.clarify })
+    await refreshMarket()
+    if (dialog.open) thread(requestRecord(r.id))
+    toast('Сохранено')
+  } catch (err) {
+    toast(err.message)
+  } finally {
+    el.disabled = false
+  }
+})

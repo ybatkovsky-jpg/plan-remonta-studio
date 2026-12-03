@@ -1,3 +1,4 @@
+import { workspace } from './workspace.mjs'
 const reply = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
 class Problem extends Error {
   constructor(status, message) {
@@ -14,9 +15,11 @@ function str(value, limit, required = true) {
   return s
 }
 function date(value) {
-  const parsed = new Date(value + "T12:00Z")
+  const parsed = new Date(value + 'T12:00Z')
   requireValue(
-    /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value,
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      Number.isFinite(parsed.getTime()) &&
+      parsed.toISOString().slice(0, 10) === value,
     'Проверьте дату.',
   )
   return value
@@ -46,17 +49,24 @@ async function board(request, env) {
       ? await rows(
           'SELECT ' +
             publicRequest +
-            ' FROM board_requests r WHERE r.owner<>? AND r.status=? AND r.city=? AND r.trade IN (SELECT value FROM json_each(?)) ORDER BY r.created DESC',
+            ' FROM board_requests r WHERE r.owner<>? AND r.status=? AND r.city=? AND r.trade IN (SELECT value FROM json_each(?)) AND (r.private=0 OR EXISTS(SELECT 1 FROM invitations WHERE request_id=r.id AND maker=?)) ORDER BY r.created DESC',
           user,
           'open',
           profile.city,
           profile.skills,
+          user,
         )
       : []
     const sent = await rows(
       'SELECT ' +
         publicRequest +
         ',o.id AS offer_id,o.cents,o.start,o.end,o.note,o.estimate,o.viewed,CASE WHEN r.chosen=o.id THEN 1 ELSE 0 END AS selected FROM board_offers o JOIN board_requests r ON r.id=o.request_id WHERE o.maker=? ORDER BY r.created DESC',
+      user,
+    )
+    const invitations = await rows(
+      'SELECT i.request_id,p.public_id,r.owner=? AS outgoing FROM invitations i JOIN board_requests r ON r.id=i.request_id JOIN board_profiles p ON p.account=i.maker WHERE r.owner=? OR i.maker=?',
+      user,
+      user,
       user,
     )
     const events = await rows(
@@ -72,6 +82,7 @@ async function board(request, env) {
       user,
     )
     return reply({
+      invitations,
       discussed,
       events: events.map((e) => ({ ...e, extra: JSON.parse(e.extra) })),
       rates: rates ? JSON.parse(rates.rates) : {},
@@ -168,7 +179,7 @@ async function board(request, env) {
       city,
       JSON.stringify(skills),
     ).run()
-  } else if (path === '/publish') {
+  } else if (path === '/publish' || path === '/invite') {
     const project = str(b.project, 80),
       job = str(b.job, 80),
       city = str(b.city, 70),
@@ -181,8 +192,21 @@ async function board(request, env) {
       duration === null || (Number.isInteger(duration) && duration >= 1 && duration <= 365),
       'Проверьте длительность.',
     )
+    const privateMode = path === '/invite'
+    if (privateMode) {
+      const master = await sql(
+        'SELECT account FROM board_profiles WHERE public_id=? AND account<>? AND city=? AND ? IN (SELECT value FROM json_each(skills))',
+        str(b.target, 80),
+        user,
+        city,
+        b.trade,
+      ).first()
+      requireValue(master, 'Исполнитель недоступен для этой работы.')
+      const sub = await sql('SELECT tier FROM subscriptions WHERE owner=? AND until>CURRENT_TIMESTAMP', user).first()
+      if (!sub) throw new Problem(402, 'Для прямого запроса необходим действующий тариф.')
+    }
     await sql(
-      'INSERT OR IGNORE INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT OR IGNORE INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       crypto.randomUUID(),
       user,
       project,
@@ -196,7 +220,47 @@ async function board(request, env) {
       JSON.stringify(quantities),
       duration,
       str(b.district || '', 100, false),
+      privateMode ? 1 : 0,
     ).run()
+    if (privateMode) {
+      const r = await sql(
+        "SELECT * FROM board_requests WHERE owner=? AND project=? AND job=? AND status='open'",
+        user,
+        project,
+        job,
+      ).first()
+      if (!r || r.trade !== b.trade || r.city !== city) throw new Problem(409, 'Текущая заявка недоступна.')
+      const result = await sql(
+        `INSERT OR IGNORE INTO invitations(request_id,maker) SELECT ?,p.account FROM board_profiles p JOIN subscriptions s ON s.owner=? AND s.until>CURRENT_TIMESTAMP WHERE p.public_id=? AND p.city=? AND ? IN (SELECT value FROM json_each(p.skills)) AND (EXISTS(SELECT 1 FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=? AND i.maker=p.account) OR (SELECT count(DISTINCT i.maker) FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=?) < CASE s.tier WHEN 0 THEN 1 WHEN 1 THEN 3 WHEN 2 THEN 5 ELSE 0 END)`,
+        r.id,
+        user,
+        b.target,
+        city,
+        b.trade,
+        user,
+        project,
+        job,
+        user,
+        project,
+        job,
+      ).run()
+      if (
+        !result.meta.changes &&
+        !(await sql(
+          'SELECT 1 FROM invitations i JOIN board_profiles p ON p.account=i.maker WHERE request_id=? AND p.public_id=?',
+          r.id,
+          b.target,
+        ).first())
+      )
+        throw new Problem(409, 'Достигнут лимит прямых запросов для этой работы.')
+    } else {
+      await sql(
+        "UPDATE board_requests SET private=0 WHERE owner=? AND project=? AND job=? AND status='open' AND private=1",
+        user,
+        project,
+        job,
+      ).run()
+    }
   } else if (path === '/offer') {
     const rid = str(b.request, 80),
       start = date(b.start),
@@ -206,14 +270,15 @@ async function board(request, env) {
       end >= start &&
         start >= new Date(Date.now() - 86400000).toISOString().slice(0, 10) &&
         Number.isSafeInteger(b.cents) &&
-        b.cents > 0 &&
+        (b.cents > 0 ||
+          (b.cents === 0 && Array.isArray(b.estimate) && b.estimate.some((x) => x.status === 'measure'))) &&
         b.cents <= 9999999999900,
       'Проверьте сумму и сроки.',
     )
     const source = await sql('SELECT quantities FROM board_requests WHERE id=?', rid).first()
     const lines = checkEstimate(b.estimate || [], JSON.parse(source?.quantities || '[]'), b.cents)
     const result = await sql(
-      "INSERT INTO board_offers(id,request_id,maker,name,cents,start,end,note,estimate) SELECT ?,r.id,p.account,p.name,?,?,?,?,? FROM board_requests r JOIN board_profiles p ON p.account=? WHERE r.id=? AND r.status='open' AND r.owner<>p.account AND r.city=p.city AND r.trade IN (SELECT value FROM json_each(p.skills)) ON CONFLICT(request_id,maker) DO UPDATE SET name=excluded.name,cents=excluded.cents,start=excluded.start,end=excluded.end,note=excluded.note,estimate=excluded.estimate,viewed=0",
+      "INSERT INTO board_offers(id,request_id,maker,name,cents,start,end,note,estimate) SELECT ?,r.id,p.account,p.name,?,?,?,?,? FROM board_requests r JOIN board_profiles p ON p.account=? WHERE r.id=? AND r.status='open' AND r.owner<>p.account AND r.city=p.city AND r.trade IN (SELECT value FROM json_each(p.skills)) AND (r.private=0 OR EXISTS(SELECT 1 FROM invitations WHERE request_id=r.id AND maker=p.account)) ON CONFLICT(request_id,maker) DO UPDATE SET name=excluded.name,cents=excluded.cents,start=excluded.start,end=excluded.end,note=excluded.note,estimate=excluded.estimate,viewed=0",
       crypto.randomUUID(),
       b.cents,
       start,
@@ -228,7 +293,7 @@ async function board(request, env) {
     const rid = str(b.request, 80),
       oid = str(b.offer, 80)
     const result = await sql(
-      "UPDATE board_requests SET status='accepted',chosen=? WHERE id=? AND owner=? AND status='open' AND EXISTS (SELECT 1 FROM board_offers o WHERE o.id=? AND o.request_id=board_requests.id AND NOT EXISTS (SELECT 1 FROM board_requests active JOIN board_offers booked ON active.chosen=booked.id WHERE active.status='accepted' AND booked.maker=o.maker AND booked.start<=o.end AND booked.end>=o.start))",
+      "UPDATE board_requests SET status='accepted',chosen=? WHERE id=? AND owner=? AND status='open' AND EXISTS (SELECT 1 FROM board_offers o WHERE o.id=? AND o.request_id=board_requests.id AND NOT EXISTS (SELECT 1 FROM json_each(o.estimate) WHERE json_extract(value,'$.status')='measure') AND NOT EXISTS (SELECT 1 FROM board_requests active JOIN board_offers booked ON active.chosen=booked.id WHERE active.status='accepted' AND booked.maker=o.maker AND booked.start<=o.end AND booked.end>=o.start))",
       oid,
       rid,
       user,
@@ -252,6 +317,7 @@ async function board(request, env) {
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname
+    if (path.startsWith('/api/work/')) return workspace(request, env)
     if (path === '/api/board' || path.startsWith('/api/board/')) {
       try {
         return await board(request, env)
@@ -281,8 +347,8 @@ function checkEstimate(lines, scope, price) {
   let total = 0
   const clean = lines.map((x, i) => {
     const item = scope[i]
-    requireValue(['included', 'excluded'].includes(x.status), 'Проверьте статус позиции.')
-    if (x.status === 'excluded') return { ...item, status: x.status, rate: 0, sum: 0 }
+    requireValue(['included', 'excluded', 'measure'].includes(x.status), 'Проверьте статус позиции.')
+    if (x.status !== 'included') return { ...item, status: x.status, rate: 0, sum: 0 }
     requireValue(
       Number.isFinite(x.qty) &&
         x.qty > 0 &&
@@ -297,7 +363,10 @@ function checkEstimate(lines, scope, price) {
     total += sum
     return { ...item, qty: x.qty, status: x.status, rate: x.rate, sum }
   })
-  requireValue(total === price && total > 0 && Number.isSafeInteger(total), 'Итог сметы изменился.')
+  requireValue(
+    total === price && (total > 0 || clean.some((x) => x.status === 'measure')) && Number.isSafeInteger(total),
+    'Итог сметы изменился.',
+  )
   return clean
 }
 async function threadAction(path, b, user, sql) {
@@ -324,6 +393,15 @@ async function threadAction(path, b, user, sql) {
   }
   if (path === '/resolve') {
     const ev = await sql('SELECT * FROM board_events WHERE id=? AND request_id=?', str(b.event, 80), r.id).first()
+    if (owner && ev && ['visit', 'pin'].includes(ev.kind)) {
+      const updated = await sql(
+        "UPDATE board_events SET state=?,seen=0 WHERE id=? AND state='open'",
+        b.approve ? 'approved' : 'declined',
+        ev.id,
+      ).run()
+      if (!updated.meta.changes) throw new Problem(409, 'Статус уже изменился.')
+      return reply({ ok: true })
+    }
     if (!owner || !ev || ev.kind !== 'change') throw new Problem(403, 'Недоступно.')
     const change = JSON.parse(ev.extra)
     if (b.approve) {
@@ -347,7 +425,10 @@ async function threadAction(path, b, user, sql) {
   if (!profile) throw new Problem(403, 'Нужен профиль исполнителя.')
   const linked = await sql('SELECT * FROM board_offers WHERE maker=? AND request_id=?', profile.account, r.id).first()
   const selected = linked && linked.id === r.chosen
-  const eligible = r.status === 'open' && profile.city === r.city && JSON.parse(profile.skills).includes(r.trade)
+  const invited =
+    !r.private || (await sql('SELECT 1 FROM invitations WHERE request_id=? AND maker=?', r.id, profile.account).first())
+  const eligible =
+    invited && r.status === 'open' && profile.city === r.city && JSON.parse(profile.skills).includes(r.trade)
   if (!eligible && !selected) throw new Problem(403, 'Заявка недоступна.')
   const kind = str(b.kind, 20),
     note = str(b.note, 1400),
@@ -402,6 +483,26 @@ async function threadAction(path, b, user, sql) {
       'Метка не найдена.',
     )
   }
+  if (kind === 'pin') extra.map = b.map === 'actual' ? 'actual' : 'typical'
+  const files = b.files || []
+  requireValue(
+    Array.isArray(files) && files.length <= 6 && new Set(files).size === files.length,
+    'Можно приложить до шести файлов.',
+  )
+  const eventId = crypto.randomUUID()
+  if (files.length) {
+    const checked = (
+      await sql(
+        'SELECT id,name FROM message_files WHERE owner=? AND peer=? AND request_id=? AND id IN (SELECT value FROM json_each(?))',
+        user,
+        profile.account,
+        r.id,
+        JSON.stringify(files),
+      ).all()
+    ).results
+    requireValue(checked.length === files.length, 'Файлы недоступны.')
+    extra.files = checked
+  }
   const photo = b.photo || null
   if (photo)
     requireValue(
@@ -413,7 +514,7 @@ async function threadAction(path, b, user, sql) {
     )
   await sql(
     'INSERT INTO board_events(id,request_id,peer,from_owner,kind,note,extra,photo) VALUES(?,?,?,?,?,?,?,?)',
-    crypto.randomUUID(),
+    eventId,
     r.id,
     profile.account,
     owner ? 1 : 0,

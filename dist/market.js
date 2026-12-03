@@ -89,16 +89,19 @@ function requestCard(r, owner) {
     ' — ' +
     ruDate(o.end) +
     '</small> ' +
-    (r.status === 'open'
-      ? btn('Выбрать предложение', 'data-accept="' + o.id + '" data-rid="' + r.id + '"')
-      : r.chosen === o.id
-        ? '<b>Выбрано</b>'
-        : '') +
+    (r.status === 'open' && JSON.parse(o.estimate || '[]').some((line) => line.status === 'measure')
+      ? '<b>Предварительное КП · ожидает замера</b>'
+      : r.status === 'open'
+        ? btn('Выбрать предложение', 'data-accept="' + o.id + '" data-rid="' + r.id + '"')
+        : r.chosen === o.id
+          ? '<b>Выбрано</b>'
+          : '') +
     '</div>'
   return (
     '<article class="card tender"><div class="section-head"><h3>' +
     esc(r.title) +
     '</h3><span class="tag">' +
+    ((market.invitations || []).some((i) => i.request_id === r.id) ? 'Прямой запрос · ' : '') +
     boardStatus(r.status) +
     '</span></div><p class="muted">' +
     esc(r.site_label) +
@@ -164,7 +167,10 @@ async function loadBoard() {
       '</div>' +
       windowNotice() +
       '<div class="stack">' +
-      (items.map((r) => requestCard(r, isCustomer())).join('') ||
+      (items
+        .sort((a, b) => (searchWindow ? Number(!a.preferred) - Number(!b.preferred) : 0))
+        .map((r) => requestCard(r, isCustomer()))
+        .join('') ||
         '<p class="empty">' +
           (isCustomer()
             ? 'У вас пока нет опубликованных заявок.'
@@ -265,7 +271,7 @@ function bidForm(id) {
         'Стоимость, ₽',
         input(
           'price',
-          'type="number" step=".01" min=".01" max="99999999999" required value="' +
+          'type="number" step=".01" min="0" max="99999999999" required value="' +
             (existing ? existing.cents / 100 : '') +
             '"',
         ),

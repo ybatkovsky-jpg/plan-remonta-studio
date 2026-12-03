@@ -1,0 +1,142 @@
+function actualMap(r, data) {
+  const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual')
+  show(
+    'Фото и замечания · ' + r.title,
+    '<p>Нажмите на место на плане, чтобы оставить замечание.</p><div class="actual-plan" tabindex="0" role="button" aria-label="Добавить отметку в центре плана"><img alt="План объекта" src="' +
+      esc(data) +
+      '">' +
+      markers
+        .map(
+          (e, i) =>
+            '<button data-jump="' +
+            e.id +
+            '" style="left:' +
+            100 * e.extra.x +
+            '%;top:' +
+            100 * e.extra.y +
+            '%">' +
+            (i + 1) +
+            '</button>',
+        )
+        .join('') +
+      '</div>' +
+      markers
+        .map(
+          (e) =>
+            '<section id="pin-' +
+            e.id +
+            '">' +
+            eventHtml(e, r, requestOwner(r)) +
+            eventsFor(r.id)
+              .filter((x) => x.extra.pin === e.id)
+              .map((x) => eventHtml(x, r, requestOwner(r)))
+              .join('') +
+            '</section>',
+        )
+        .join('') +
+      btn('Типовая схема и её отметки', 'data-typical="' + r.id + '"'),
+  )
+  const surface = dialog.querySelector('.actual-plan')
+  const pin = (x, y) => eventForm('pin', r, null, null, { room: '', x, y, map: 'actual' })
+  surface.onclick = (e) => {
+    if (e.target.dataset.jump) return dialog.querySelector('#pin-' + e.target.dataset.jump)?.scrollIntoView()
+    const bounds = surface.getBoundingClientRect()
+    pin((e.clientX - bounds.left) / bounds.width, (e.clientY - bounds.top) / bounds.height)
+  }
+  surface.onkeydown = (e) => {
+    if (e.target === surface && ['Enter', ' '].includes(e.key)) {
+      e.preventDefault()
+      pin(0.5, 0.5)
+    }
+  }
+}
+function selectSharedPlan(r) {
+  const p = state.projects.find((x) => x.id === r.project)
+  const options = [
+    ...(p?.files || []).filter((f) => /^data:(image\/(?:png|jpeg|webp)|application\/pdf);/.test(f.data)),
+    ...Object.entries(p?.planImages || {}).map(([id, data]) => ({
+      data,
+      name: 'Обмер · ' + ((p.measures || []).find((m) => m.planId === id)?.name || 'План'),
+    })),
+  ]
+  show(
+    'План для исполнителя',
+    '<p>Выбранная страница будет доступна назначенному мастеру. На ней обе стороны смогут оставлять отметки.</p>' +
+      field(
+        'Из проекта',
+        '<select name="existing"><option value="">Выберите файл</option>' +
+          options.map((f, i) => '<option value="' + i + '">' + esc(f.name) + '</option>').join('') +
+          '</select>',
+      ) +
+      field(
+        'Или загрузите план',
+        input('attachment', 'type="file" accept="image/jpeg,image/png,image/webp,application/pdf"'),
+      ) +
+      field('Страница для PDF', input('sheet', 'type="number" min="1" value="1"')),
+    async (f) => {
+      let data = options[Number(f.get('existing'))]?.data
+      if (f.get('existing') === '') data = null
+      const file = f.get('attachment')
+      if (file.size) {
+        if (file.size > 15e6) throw Error('Загрузите файл до 15 МБ.')
+        data = await new Promise((ok, no) => {
+          const reader = new FileReader()
+          reader.onload = () => ok(reader.result)
+          reader.onerror = no
+          reader.readAsDataURL(file)
+        })
+      }
+      if (!data) throw Error('Выберите план.')
+      const canvas = document.createElement('canvas'),
+        ctx = canvas.getContext('2d')
+      if (data.startsWith('data:application/pdf')) {
+        const lib = await import('./vendor/pdf.js')
+        lib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf-worker.js', location.href).href
+        const task = lib.getDocument({
+          data: Uint8Array.from(atob(data.split(',')[1]), (c) => c.charCodeAt(0)),
+          isEvalSupported: false,
+        })
+        const doc = await task.promise
+        try {
+          const n = Number(f.get('sheet'))
+          if (n > doc.numPages) throw Error('В файле страниц: ' + doc.numPages)
+          const sheet = await doc.getPage(n)
+          const size = sheet.getViewport({ scale: 1 }),
+            view = sheet.getViewport({ scale: 2000 / Math.max(size.width, size.height) })
+          canvas.width = view.width
+          canvas.height = view.height
+          await sheet.render({ canvasContext: ctx, viewport: view }).promise
+        } finally {
+          await task.destroy()
+        }
+      } else {
+        const im = new Image()
+        im.src = data
+        await im.decode()
+        const k = Math.min(1, 2000 / Math.max(im.width, im.height))
+        canvas.width = Math.max(1, im.width * k)
+        canvas.height = Math.max(1, im.height * k)
+        ctx.fillStyle = 'white'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.drawImage(im, 0, 0, canvas.width, canvas.height)
+      }
+      await cloudRequest('plan', { request: r.id, data: canvas.toDataURL('image/jpeg', 0.84) })
+      await pinMap(r)
+    },
+    'Передать эту страницу',
+  )
+}
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-share-plan],[data-typical],[data-open-tariffs]')
+  if (!el) return
+  try {
+    if (el.hasAttribute('data-open-tariffs')) {
+      dialog.close()
+      page = 'tariff'
+      render()
+    } else if (el.dataset.sharePlan) selectSharedPlan(requestRecord(el.dataset.sharePlan))
+    else await pinMap(requestRecord(el.dataset.typical), true)
+  } catch (err) {
+    toast(err.message)
+  }
+})

@@ -26,7 +26,15 @@ pack('dist')
 fs.mkdirSync('dist/server', { recursive: true })
 fs.mkdirSync('dist/.openai', { recursive: true })
 fs.copyFileSync('.openai/hosting.json', 'dist/.openai/hosting.json')
+const workspaceSource = fs
+  .readFileSync('worker/workspace.mjs', 'utf8')
+  .replace('export async function workspace', 'async function workspace')
 fs.writeFileSync(
   'dist/server/index.js',
-  'const FILES=' + JSON.stringify(files) + ';\n' + fs.readFileSync('worker/board.mjs', 'utf8'),
+  'const FILES=' +
+    JSON.stringify(files) +
+    ';\n' +
+    workspaceSource +
+    '\n' +
+    fs.readFileSync('worker/board.mjs', 'utf8').replace("import { workspace } from './workspace.mjs'", ''),
 )
