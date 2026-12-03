@@ -5,7 +5,7 @@ const windowNotice = () =>
       ruDate(searchWindow.start) +
       ' — ' +
       ruDate(searchWindow.end) +
-      '. Включены заявки с гибкими датами. ' +
+      '. Сначала точные совпадения, затем соседние даты и заявки без даты. ' +
       btn('Сбросить', 'data-reset-window') +
       '</p>'
     : ''
@@ -81,7 +81,17 @@ function compareBids(r) {
       '<tr><th>Стоимость известных позиций</th>' +
       bids.map((b) => '<td>' + money(b.cents) + '</td>').join('') +
       '</tr><tr><th>Сроки</th>' +
-      bids.map((b) => '<td>' + ruDate(b.start) + ' — ' + ruDate(b.end) + '</td>').join('') +
+      bids
+        .map(
+          (b) =>
+            '<td>' +
+            ruDate(b.start) +
+            ' — ' +
+            ruDate(b.end) +
+            (offerDateLabel(r, b) ? '<small>' + offerDateLabel(r, b) + '</small>' : '') +
+            '</td>',
+        )
+        .join('') +
       '</tr><tr><th>Условия</th>' +
       bids.map((b) => '<td>' + esc(b.note) + '</td>').join('') +
       '</tr></tbody></table></div>',

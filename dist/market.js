@@ -75,7 +75,7 @@ function applyMatches() {
   }
   if (changed) save()
 }
-function requestCard(r, owner) {
+function requestCard(r, owner, match) {
   const own = market.sent.find((o) => o.id === r.id)
   const offerView = (o) =>
     '<div class="bid"><strong>' +
@@ -89,6 +89,7 @@ function requestCard(r, owner) {
     ' — ' +
     ruDate(o.end) +
     '</small> ' +
+    (offerDateLabel(r, o) ? '<p class="muted">' + offerDateLabel(r, o) + '</p>' : '') +
     (r.status === 'open' && JSON.parse(o.estimate || '[]').some((line) => line.status === 'measure')
       ? '<b>Предварительное КП · ожидает замера</b>'
       : r.status === 'open'
@@ -114,6 +115,15 @@ function requestCard(r, owner) {
     esc(r.description) +
     '</p>' +
     roomSchedule(JSON.parse(r.measured || '[]')) +
+    (match
+      ? '<p class="muted">' +
+        ['Подходит по датам', 'Соседние даты', 'Дата гибкая'][match.rank] +
+        ' · можно предложить ' +
+        ruDate(match.start) +
+        ' — ' +
+        ruDate(match.end) +
+        '</p>'
+      : '') +
     (owner
       ? r.offers.map(offerView).join('') + (r.status === 'open' ? btn('Закрыть поиск', 'data-shut="' + r.id + '"') : '')
       : (own
@@ -162,13 +172,10 @@ async function loadBoard(quiet = false) {
       ? market.mine
       : [...market.available, ...market.sent.filter((r) => !market.available.some((x) => x.id === r.id))]
     if (!isCustomer()) for (const r of market.discussed || []) if (!items.some((x) => x.id === r.id)) items.push(r)
-    if (!isCustomer() && searchWindow)
-      items = items.filter(
-        (r) =>
-          r.status === 'open' &&
-          (!r.preferred || r.preferred >= searchWindow.start) &&
-          shiftDay(r.preferred || searchWindow.start, (r.duration || 1) - 1) <= searchWindow.end,
-      )
+    const visible =
+      !isCustomer() && searchWindow
+        ? openRequestsForWindow(items, searchWindow, day())
+        : items.map((request) => ({ request }))
     const html =
       '<div class="actions">' +
       (isCustomer()
@@ -178,16 +185,15 @@ async function loadBoard(quiet = false) {
       '</div>' +
       windowNotice() +
       '<div class="stack">' +
-      (items
-        .sort((a, b) => (searchWindow ? Number(!a.preferred) - Number(!b.preferred) : 0))
-        .map((r) => requestCard(r, isCustomer()))
-        .join('') ||
+      (visible.map(({ request, match }) => requestCard(request, isCustomer(), match)).join('') ||
         '<p class="empty">' +
           (isCustomer()
             ? 'У вас пока нет опубликованных заявок.'
-            : market.profile
-              ? 'В вашем городе пока нет заявок по вашим специализациям.'
-              : 'Заполните город и специализации в профиле исполнителя.') +
+            : searchWindow && market.profile
+              ? 'В это окно подходящих заявок пока нет. Сбросьте фильтр, чтобы посмотреть остальные.'
+              : market.profile
+                ? 'В вашем городе пока нет заявок по вашим специализациям.'
+                : 'Заполните город и специализации в профиле исполнителя.') +
           '</p>') +
       '</div>'
     if (!quiet || view.dataset.lastHtml !== html) {
@@ -293,8 +299,8 @@ function bidForm(id) {
   const r = market.available.find((x) => x.id === id)
   if (!r) return
   const rows = JSON.parse(r.quantities || '[]')
-  const existing = market.sent.find((x) => x.id === id),
-    start = existing?.start || [day(), r.preferred || '', searchWindow?.start || ''].sort().pop()
+  const existing = market.sent.find((x) => x.id === id)
+  const { start, end } = bidDateSuggestion(r, existing, searchWindow, day())
   show(
     'Предложить свой вариант',
     (rows.length ? estimateFields(rows, r.trade, JSON.parse(existing?.estimate || '[]')) : '') +
@@ -309,17 +315,7 @@ function bidForm(id) {
       ) +
       '<div class="checks">' +
       field('Начало', input('start', 'type="date" required min="' + day() + '" value="' + start + '"')) +
-      field(
-        'Окончание',
-        input(
-          'end',
-          'type="date" required min="' +
-            day() +
-            '" value="' +
-            (existing?.end || shiftDay(start, (r.duration || 1) - 1)) +
-            '"',
-        ),
-      ) +
+      field('Окончание', input('end', 'type="date" required min="' + day() + '" value="' + end + '"')) +
       '</div>' +
       field(
         'Что входит в предложение',
