@@ -1295,9 +1295,11 @@ function modal(key) {
     const selected = [...new Set(p.jobs.map((j) => j.trade))]
     const scopes = {}
     for (const j of p.jobs) scopes[j.trade] = j.rooms.length ? j.rooms.join(', ') : 'весь объект'
+    const hint =
+      '<p class="muted">Работы отмечаются для всего объекта. Чтобы закрепить работу за комнатой, выберите комнату на плане объекта.</p>'
     return show(
       room || 'Работы по всему объекту',
-      checkboxes(selected, p.type, scopes),
+      hint + checkboxes(selected, p.type, scopes),
       (f) => {
         const chosen = new Set(
           f
@@ -1308,26 +1310,35 @@ function modal(key) {
         const affected = room ? p.jobs.filter((j) => j.rooms.includes(room)) : p.jobs
         const removed = affected.filter((j) => !chosen.has(j.trade))
         const records = removed.filter((j) => j.provider || j.req?.length || j.report || j.review)
-        if (
-          records.length &&
-          !window.confirm(
-            'Удалить работы и связанные с ними запросы, назначения или материалы? ' +
-              records.map((j) => trades[j.trade][1]).join(', '),
-          )
-        )
-          return
-        // В комнате работа на несколько комнат теряет только эту комнату; снятая по всему
-        // объекту работа удаляется целиком.
-        p.jobs = p.jobs.filter((j) => !removed.includes(j) || (room && j.rooms.length > 1))
-        for (const j of removed) if (p.jobs.includes(j)) j.rooms = j.rooms.filter((r) => r !== room)
-        for (const trade of chosen) {
-          const existing = p.jobs.find(
-            (j) => j.trade === trade && (room ? !j.rooms.length || j.rooms.includes(room) : true),
-          )
-          if (!existing) p.jobs.push({ id: uid(), trade, rooms: room ? [room] : [], req: [] })
+        // Подтверждение — в стиле кабинета: системный confirm выбивается из интерфейса.
+        const apply = () => {
+          // В комнате работа на несколько комнат теряет только эту комнату; снятая по всему
+          // объекту работа удаляется целиком.
+          p.jobs = p.jobs.filter((j) => !removed.includes(j) || (room && j.rooms.length > 1))
+          for (const j of removed) if (p.jobs.includes(j)) j.rooms = j.rooms.filter((r) => r !== room)
+          for (const trade of chosen) {
+            const existing = p.jobs.find(
+              (j) => j.trade === trade && (room ? !j.rooms.length || j.rooms.includes(room) : true),
+            )
+            if (!existing) p.jobs.push({ id: uid(), trade, rooms: room ? [room] : [], req: [] })
+          }
+          room = ''
+          finish('Виды работ сохранены')
         }
-        room = ''
-        finish('Виды работ сохранены')
+        if (!records.length) return apply()
+        show(
+          'Удалить работы?',
+          '<p>Вместе с работами удалятся связанные запросы, назначения и материалы:</p><p><b>' +
+            esc(records.map((j) => trades[j.trade][1]).join(', ')) +
+            '</b></p>' +
+            btn('Оставить работы', 'data-cancel'),
+          apply,
+          'Удалить',
+        )
+        dialog.querySelector('[data-cancel]').onclick = () => {
+          dialog.close()
+          modal('trades')
+        }
       },
       'Сохранить выбор',
     )
@@ -1673,7 +1684,12 @@ document.addEventListener('change', (e) => {
 function startInterface() {
   render()
 
+  // Ссылки вида workspace.html?open=schedule открывают раздел напрямую.
   const entry = new URLSearchParams(location.search).get('open')
+  if (entry && nav.some(([key]) => key === entry) && entry !== 'project') {
+    page = entry
+    render()
+  }
   if (entry === 'board') {
     page = 'board'
     render()
