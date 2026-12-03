@@ -1078,6 +1078,10 @@ function modal(key) {
           '<select name="type"><option>Квартира</option><option>Дом</option><option>Другое помещение</option></select>',
         ) +
         field('Площадь, м²', input('area', 'type="number" min="1" max="100000" required')) +
+        field(
+          'Высота потолков по умолчанию, м',
+          input('defaultHeight', 'type="number" step=".01" min=".01" required value="2.7"'),
+        ) +
         field('Описание и пожелания', '<textarea name="notes" rows="3"></textarea>') +
         field('План и материалы', input('files', 'type="file" multiple accept="image/*,.pdf,.dwg,.dxf"')),
       async (f) => {
@@ -1092,6 +1096,7 @@ function modal(key) {
           city,
           type: f.get('type'),
           area: Number(f.get('area')),
+          defaultHeight: Number(f.get('defaultHeight')),
           notes: f.get('notes'),
           files,
           jobs: [],
@@ -1515,15 +1520,28 @@ function job(id) {
   }
   picker.onchange()
 }
-async function requestOffer(value) {
+async function requestOffer(value, confirmed = false) {
   const [jid, mid] = value.split('|'),
     p = project(),
     j = p.jobs.find((x) => x.id === jid)
   if (!j || !candidates(p, j.trade).some((m) => m.id === mid)) return
   if (mid.startsWith('board-')) {
+    if (!confirmed) {
+      show(
+        'Прямой запрос КП',
+        '<p>' + esc(who(mid).name) + ' · ' + esc(jobLabel(j)) + '</p>' + scopeReview(p, j),
+        () => requestOffer(value, true),
+        'Отправить запрос',
+      )
+      dialog.returnToRequest = () => requestOffer(value)
+      if (dialog.querySelector('[data-request-edit]')) dialog.querySelector('form > button:last-child').disabled = true
+      return
+    }
     try {
       await boardApi('/invite', {
         target: mid.slice(6),
+        ...scopePayload(p, j),
+        confirmed,
         project: p.id,
         job: j.id,
         city: p.city,

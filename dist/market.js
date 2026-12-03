@@ -113,6 +113,7 @@ function requestCard(r, owner) {
     '</p><p>' +
     esc(r.description) +
     '</p>' +
+    roomSchedule(JSON.parse(r.measured || '[]')) +
     (owner
       ? r.offers.map(offerView).join('') + (r.status === 'open' ? btn('Закрыть поиск', 'data-shut="' + r.id + '"') : '')
       : (own
@@ -183,7 +184,7 @@ async function loadBoard() {
     if (view.isConnected) view.innerHTML = boardError(e)
   }
 }
-function publishForm(jobId) {
+function publishForm(jobId, draft = {}) {
   const p = project()
   const jobs = (p?.jobs || []).filter(
     (j) => !j.provider && !market.mine.some((r) => r.project === p.id && r.job === j.id && r.status === 'open'),
@@ -213,6 +214,7 @@ function publishForm(jobId) {
           .join('') +
         '</select>',
     ) +
+      '<div id="request-geometry"></div>' +
       '<p class="muted">Заявку увидят исполнители в городе ' +
       esc(p.city) +
       '. Укажите объём работ и условия. Точный адрес и документы проекта остаются в кабинете.</p>' +
@@ -235,6 +237,8 @@ function publishForm(jobId) {
           job: j.id,
           city: p.city,
           trade: j.trade,
+          ...scopePayload(p, j),
+          confirmed: f.has('confirmRooms'),
           quantities: jobQuantities(p, j),
           title: jobLabel(j).slice(0, 120),
           duration: Number(f.get('duration')) || null,
@@ -257,6 +261,19 @@ function publishForm(jobId) {
     },
     'Запустить поиск',
   )
+  const form = dialog.querySelector('form'),
+    select = form.elements.job
+  for (const name of ['label', 'note', 'district', 'duration', 'preferred'])
+    if (draft[name] != null) form.elements[name].value = draft[name]
+  function update() {
+    const j = jobs.find((x) => x.id === select.value),
+      box = form.querySelector('#request-geometry')
+    box.innerHTML = scopeReview(p, j)
+    form.querySelector('form > button:last-child').disabled = !!box.querySelector('[data-request-edit]')
+    dialog.returnToRequest = () => publishForm(select.value, Object.fromEntries(new FormData(form)))
+  }
+  select.onchange = update
+  update()
 }
 function bidForm(id) {
   const r = market.available.find((x) => x.id === id)

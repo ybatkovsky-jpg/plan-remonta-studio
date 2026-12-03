@@ -19,7 +19,8 @@ export const requestData = (overrides = {}) => ({
   trade: LAMINATE,
   title: 'Ламинат в спальне',
   description: 'Уложить ламинат, 18 м²',
-  site_label: 'Квартира · Владивосток',
+  propertyType: 'Дом',
+  site_label: 'Дом · Владивосток',
   preferred: '',
   ...overrides,
 })

@@ -1,31 +1,7 @@
-const rnd=n=>Math.round((n+Number.EPSILON)*1000)/1000;
-const length2d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
-function polygonStats(points,scale){
- if(points.length<3||!(scale>0))throw Error('Задайте масштаб и минимум три угла комнаты.');
- let area=0,perimeter=0;
- const side=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
- for(let i=0;i<points.length;i++){
-  const a=points[i],b=points[(i+1)%points.length];
-  if(length2d(a,b)<.00001)throw Error('Две вершины совпадают.');
-  for(let k=i+2;k<points.length;k++){
-   if(i===0&&k===points.length-1)continue;
-   const c=points[k],d=points[(k+1)%points.length];
-   if(Math.min(a.x,b.x)<=Math.max(c.x,d.x)&&Math.min(c.x,d.x)<=Math.max(a.x,b.x)&&Math.min(a.y,b.y)<=Math.max(c.y,d.y)&&Math.min(c.y,d.y)<=Math.max(a.y,b.y)&&side(a,b,c)*side(a,b,d)<=0&&side(c,d,a)*side(c,d,b)<=0)throw Error('Контур пересекает сам себя.');
-  }
-  area+=a.x*b.y-b.x*a.y;perimeter+=length2d(a,b);
- }
- area=Math.abs(area)/2*scale**2;if(area<.01)throw Error('Проверьте контур комнаты.');
- return {floor:area,perimeter:perimeter*scale};
-}
-function roomMetrics(floor,perimeter,height,openings){
- const deduction=openings.reduce((n,o)=>n+o.w*o.h*o.count,0),doors=openings.reduce((n,o)=>n+(o.kind==='door'?o.w*o.count:0),0);
- if(deduction>perimeter*height||doors>perimeter||openings.some(o=>o.h>height))throw Error('Проверьте размеры проёмов и высоту помещения.');
- return {floor:rnd(floor),ceiling:rnd(floor),perimeter:rnd(perimeter),walls:rnd(perimeter*height-deduction),baseboard:rnd(perimeter-doors)};
-}
 const numberField=(name,value='',min='.001')=>input(name,'type="number" step="any" min="'+min+'" value="'+esc(value)+'"');
 function measureList(){
  const p=project(),rooms=p.measures||[];
- show('Обмеры помещений','<p>Для прямоугольной комнаты достаточно длины и ширины. Для сложной формы обведите внутренний контур на плане с известным размером.</p>'+btn('Добавить комнату','data-measure="add"','primary')+rooms.map(r=>'<div class="work-row"><div class="text"><h3>'+esc(r.name)+'</h3><small>Пол '+r.metrics.floor+' м² · Стены '+r.metrics.walls+' м²</small></div>'+btn('Обмер','data-measure="'+r.id+'"')+btn('Работы','data-room="'+esc(r.name)+'"')+'</div>').join(''));
+ show('Обмеры помещений','<p>Для прямоугольной комнаты достаточно длины и ширины. Для сложной формы обведите внутренний контур на плане с известным размером.</p>'+btn('Добавить комнату','data-measure="add"','primary')+(resumeRequest?btn('Вернуться к заявке','data-resume-request'):'')+rooms.map(r=>'<div class="work-row"><div class="text"><h3>'+esc(r.name)+'</h3><small>Пол '+r.metrics.floor+' м² · Стены '+r.metrics.walls+' м²</small></div>'+btn('Обмер','data-measure="'+r.id+'"')+btn('Работы','data-room="'+esc(r.name)+'"')+'</div>').join(''));
 }
 function roomEditor(id){
  const p=project(),old=p.measures?.find(r=>r.id===id);
@@ -37,7 +13,7 @@ function roomEditor(id){
  '<div id="rect-fields" class="checks">'+field('Длина, м',numberField('width',old?.width))+field('Ширина, м',numberField('depth',old?.depth))+'</div><div class="stack" id="poly-fields">'+
  field('План из файлов объекта','<select id="plan-source"><option value="">Выберите изображение</option>'+imagePlans.map((x,i)=>'<option value="'+i+'">'+esc(x.name)+'</option>').join('')+'</select>')+field('Или загрузите вид сверху (JPG, PNG, WebP, PDF)',input('plan','type="file" accept="image/jpeg,image/png,image/webp,application/pdf"'))+
  '<label id="pdf-page-field" hidden>Страница PDF<select id="pdf-page"></select></label>'+field('Известное расстояние между двумя точками, м',numberField('known',old?.known))+'<p class="muted" id="point-instruction"></p><label>Увеличение плана<select id="plan-zoom"><option value="1">100%</option><option value="2">200%</option><option value="3">300%</option></select></label><div class="trace-scroll"><svg id="trace" role="img" aria-label="Обводка плана"></svg></div><div class="actions">'+btn('Отменить точку','id="undo-point"')+btn('Задать масштаб заново','id="reset-scale"')+'</div></div>'+
- field('Высота стен, м',numberField('height',old?.height))+'<h3>Двери и окна</h3><div id="openings">'+(old?.openings||[]).map(row).join('')+'</div>'+btn('Добавить проём','id="add-opening"')+'<output id="measure-result"></output>',f=>{
+ field('Высота стен, м',numberField('height',old?.height??p.defaultHeight??2.7))+'<h3>Двери и окна</h3><div id="openings">'+(old?.openings||[]).map(row).join('')+'</div>'+btn('Добавить проём','id="add-opening"')+'<output id="measure-result"></output>',f=>{
   const name=f.get('name').trim();if(!name||p.measures?.some(r=>r.id!==id&&r.name.toLowerCase()===name.toLowerCase()))throw Error('Укажите уникальное название помещения.');
   const result=calculate(f);
   let planId=null;

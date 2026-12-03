@@ -112,3 +112,5 @@ const operationSets=`Обеспылить основание:F|Загрунто�
 Устроить опоры:N|Собрать каркас:K|Смонтировать кровлю:A`.split('\n').map(row=>row.split('|').map(cell=>{
  const [label,type]=cell.split(':');const [unit,basis]=operationTypes[type];return {label,unit,basis};
 }));
+
+globalThis.repairOperations=operationSets
