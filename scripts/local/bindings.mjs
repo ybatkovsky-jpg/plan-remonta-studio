@@ -40,14 +40,19 @@ class Statement {
   bind(...args) {
     return new Statement(this.db, this.sql, [...this.params, ...args])
   }
+  // Like D1, parameters go through bind(); passing them here would silently bind nothing.
+  check() {
+    if (arguments.length) throw new Error('параметры передаются через bind()')
+    return this.db.prepare(this.sql)
+  }
   async first() {
-    return this.db.prepare(this.sql).get(...this.params) ?? null
+    return this.check().get(...this.params) ?? null
   }
   async all() {
-    return { success: true, results: this.db.prepare(this.sql).all(...this.params), meta: {} }
+    return { success: true, results: this.check().all(...this.params), meta: {} }
   }
   async run() {
-    const { changes } = this.db.prepare(this.sql).run(...this.params)
+    const { changes } = this.check().run(...this.params)
     return { success: true, results: [], meta: { changes } }
   }
 }

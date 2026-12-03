@@ -111,17 +111,12 @@ test('мастер видит только открытые заявки сво�
   const other = await publishJob(a, { job: 'other', title: 'Ламинат в гостиной' }, STRANGER)
   assert.deepEqual(await available(MASTER), [local, other].sort())
   assert.deepEqual(await available(CUSTOMER), [other])
-  assert.deepEqual(Object.keys((await board(a, MASTER)).available[0]).sort(), [
-    'city',
-    'created',
-    'description',
-    'id',
-    'preferred',
-    'site_label',
-    'status',
-    'title',
-    'trade',
-  ])
+  const card = (await board(a, MASTER)).available[0]
+  const keys = Object.keys(card)
+  for (const key of ['city', 'created', 'description', 'id', 'preferred', 'site_label', 'status', 'title', 'trade'])
+    assert.ok(keys.includes(key), key)
+  // The customer's account and the project behind the request stay private.
+  for (const key of ['owner', 'project', 'job', 'chosen', 'thread', 'author']) assert.ok(!keys.includes(key), key)
   await a.close(CUSTOMER, { request: local })
   assert.deepEqual(await available(MASTER), [other])
 })
@@ -151,24 +146,33 @@ test('отклик: условия, проверки и повторный от�
 
   const master = await board(a, MASTER)
   const sent = master.sent.find((r) => r.id === id)
-  assert.deepEqual([sent.cents, sent.start, sent.end, sent.selected], [5000000, day(10), day(12), 0])
+  assert.deepEqual(
+    [sent.cents, sent.start, sent.end, sent.selected, sent.state, sent.stale],
+    [5000000, day(10), day(12), 0, 'sent', 0],
+  )
   assert.deepEqual(Object.keys(sent).sort(), [
     'cents',
     'city',
     'created',
     'description',
+    'dialog',
     'end',
     'id',
     'note',
+    'notes',
     'offer_id',
+    'offered',
     'preferred',
     'selected',
     'site_label',
+    'stale',
     'start',
+    'state',
     'status',
     'title',
     'trade',
   ])
+  assert.match(sent.offered, /^\d{4}-\d{2}-\d{2}T/)
   const mine = (await board(a)).mine.find((r) => r.id === id)
   assert.deepEqual(mine.offers, [
     {
@@ -180,6 +184,7 @@ test('отклик: условия, проверки и повторный от�
       end: day(12),
       note: 'Материалы заказчика',
       public_id: master.profile.public_id,
+      offered: sent.offered,
     },
   ])
 
@@ -265,46 +270,28 @@ test('ответы не кэшируются', async () => {
   assert.equal((await a.close(CUSTOMER, { request: 'x' })).headers.get('Cache-Control'), 'private, no-store')
 })
 
-test(
-  'невозможная дата даёт 400, а не ошибку сервиса',
-  { todo: 'worker/board.mjs: date() падает с RangeError вне Problem' },
-  async () => {
-    const a = api({ DB: fakeD1() })
-    const id = await publishJob(a)
-    await a.profile(MASTER, profileData())
-    const original = console.error
-    console.error = () => {}
-    try {
-      await expect(await a.offer(MASTER, offerData({ request: id, start: '2026-13-01' })), 400, {
-        error: 'Проверьте дату.',
-      })
-      await expect(await a.offer(MASTER, offerData({ request: id, end: '2026-02-30' })), 400, {
-        error: 'Проверьте дату.',
-      })
-      await expect(await a.publish(CUSTOMER, requestData({ preferred: '2026-02-30' })), 400, {
-        error: 'Проверьте дату.',
-      })
-    } finally {
-      console.error = original
-    }
-  },
-)
+test('невозможная дата даёт 400, а не ошибку сервиса', async () => {
+  const a = api({ DB: fakeD1() })
+  const id = await publishJob(a)
+  await a.profile(MASTER, profileData())
+  await expect(await a.offer(MASTER, offerData({ request: id, start: '2026-13-01' })), 400, {
+    error: 'Проверьте дату.',
+  })
+  await expect(await a.offer(MASTER, offerData({ request: id, end: '2026-02-30' })), 400, {
+    error: 'Проверьте дату.',
+  })
+  await expect(await a.publish(CUSTOMER, requestData({ preferred: '2026-02-30' })), 400, {
+    error: 'Проверьте дату.',
+  })
+})
 
-test(
-  'тело null даёт 400, а не ошибку сервиса',
-  { todo: 'worker/board.mjs: чтение поля null падает с TypeError вне Problem' },
-  async () => {
-    const a = api({ DB: fakeD1() })
-    const original = console.error
-    console.error = () => {}
-    try {
-      for (const path of ['profile', 'publish', 'offer', 'accept', 'close']) {
-        await expect(await call(worker, { method: 'POST', path: '/api/board/' + path, raw: 'null', env: a.env }), 400, {
-          error: 'Ошибка данных.',
-        })
-      }
-    } finally {
-      console.error = original
+test('тело null или массив даёт 400, а не ошибку сервиса', async () => {
+  const a = api({ DB: fakeD1() })
+  for (const raw of ['null', '[]', '"text"', '5']) {
+    for (const path of ['profile', 'publish', 'offer', 'accept', 'close', 'message']) {
+      await expect(await call(worker, { method: 'POST', path: '/api/board/' + path, raw, env: a.env }), 400, {
+        error: 'Ошибка данных.',
+      })
     }
-  },
-)
+  }
+})

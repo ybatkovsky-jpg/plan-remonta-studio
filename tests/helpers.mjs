@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import worker from '../worker/board.mjs'
-import { applyMigrations, fakeD1, migrations } from '../scripts/local/bindings.mjs'
+import { applyMigrations, fakeD1, migrations, openBucket } from '../scripts/local/bindings.mjs'
 
-export { applyMigrations, fakeD1, migrations }
+export { applyMigrations, fakeD1, migrations, openBucket }
 export const ORIGIN = 'https://remont.example'
 export const CUSTOMER = 'account-customer'
 export const MASTER = 'account-master'
@@ -38,16 +38,32 @@ export const offerData = (overrides = {}) => ({
   ...overrides,
 })
 
+// File bodies that pass the type check by their signatures.
+export const JPEG = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0xff, 0xd9)
+export const PNG = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00)
+export const PDF = new TextEncoder().encode('%PDF-1.4\n%%EOF')
+
 export function call(
   handler = worker,
-  { method = 'GET', path = '/api/board', user = CUSTOMER, origin = ORIGIN, body, raw, type = 'application/json', env },
+  {
+    method = 'GET',
+    path = '/api/board',
+    user = CUSTOMER,
+    origin = ORIGIN,
+    body,
+    raw,
+    type = 'application/json',
+    form,
+    env,
+  },
 ) {
   const headers = {}
   if (user) headers['oai-authenticated-user-id'] = user
   if (origin) headers.Origin = origin
-  if (method === 'POST') headers['Content-Type'] = type
+  if (method === 'POST' && !form) headers['Content-Type'] = type
   const init = { method, headers }
-  if (raw !== undefined) init.body = raw
+  if (form) init.body = form
+  else if (raw !== undefined) init.body = raw
   else if (body !== undefined) init.body = JSON.stringify(body)
   return handler.fetch(new Request(ORIGIN + path, init), env)
 }
@@ -63,6 +79,11 @@ export function api(env, handler = worker) {
     offer: (user, body, options) => post('/offer', user, body, options),
     accept: (user, body, options) => post('/accept', user, body, options),
     close: (user, body, options) => post('/close', user, body, options),
+    message: (user, body, options) => post('/message', user, body, options),
+    read: (user, body, options) => post('/read', user, body, options),
+    measure: (user, body, options) => post('/measure', user, body, options),
+    upload: (user, form) => call(handler, { method: 'POST', path: '/api/board/upload', user, form, env }),
+    file: (user, id) => call(handler, { path: '/api/board/file/' + id, user, env }),
   }
 }
 
@@ -79,4 +100,23 @@ export const board = async (a, user = CUSTOMER) => (await a.get(user)).json()
 export async function publishJob(a, overrides, user = CUSTOMER) {
   await expect(await a.publish(user, requestData(overrides)), 200, { ok: true })
   return (await board(a, user)).mine.find((r) => r.job === (overrides?.job ?? 'job-1')).id
+}
+
+// Sends a message and returns its id.
+export async function say(a, user, body, status = 200) {
+  const response = await a.message(user, body)
+  const parsed = await response.json()
+  assert.equal(response.status, status, JSON.stringify(parsed))
+  return parsed.id
+}
+
+// Uploads `bytes` to the request and returns the file record.
+export async function upload(a, user, request, bytes, name = 'photo.jpg', type = 'image/jpeg', status = 200) {
+  const form = new FormData()
+  form.append('request', request)
+  form.append('file', new Blob([bytes], { type }), name)
+  const response = await a.upload(user, form)
+  const parsed = await response.json()
+  assert.equal(response.status, status, JSON.stringify(parsed))
+  return status === 200 ? parsed.file : parsed
 }
