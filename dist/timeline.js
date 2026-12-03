@@ -7,6 +7,45 @@ function shiftDay(s, n) {
   return new Date(Date.parse(s + 'T12:00:00Z') + dayMs * n).toISOString().slice(0, 10)
 }
 const dayCount = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / dayMs) + 1
+function requestWindowMatch(request, window, today) {
+  const firstDay = window.start < today ? today : window.start
+  const days = request.duration || 1
+  if (firstDay > window.end || dayCount(firstDay, window.end) < days) return null
+  const lastStart = shiftDay(window.end, 1 - days)
+  if (!request.preferred) {
+    if (request.created.slice(0, 10) < shiftDay(today, -29)) return null
+    return { rank: 2, distance: 0, start: firstDay, end: request.duration ? shiftDay(firstDay, days - 1) : window.end }
+  }
+  const start = [firstDay, request.preferred, lastStart].sort()[1]
+  const distance = Math.abs(dayCount(request.preferred, start) - 1)
+  if (request.preferred < shiftDay(firstDay, -3) || request.preferred > shiftDay(window.end, 3)) return null
+  return { rank: distance ? 1 : 0, distance, start, end: shiftDay(start, days - 1) }
+}
+function openRequestsForWindow(requests, window, today) {
+  return requests
+    .filter((r) => r.status === 'open')
+    .map((r) => ({ request: r, match: requestWindowMatch(r, window, today) }))
+    .filter((entry) => entry.match)
+    .sort(
+      (a, b) =>
+        a.match.rank - b.match.rank ||
+        a.match.distance - b.match.distance ||
+        b.request.created.localeCompare(a.request.created),
+    )
+}
+function bidDateSuggestion(request, offer, window, today) {
+  if (offer) return { start: offer.start, end: offer.end }
+  const match = window && requestWindowMatch(request, window, today)
+  if (match) return match
+  const start = request.preferred > today ? request.preferred : today
+  return { start, end: shiftDay(start, (request.duration || 1) - 1) }
+}
+function offerDateLabel(request, offer) {
+  if (!request.preferred || request.preferred === offer.start) return ''
+  return Math.abs(dayCount(request.preferred, offer.start) - 1) <= 3
+    ? 'Предлагает соседние даты'
+    : 'Предлагает другую дату начала'
+}
 const intersects = (a, b, c, d) => a <= d && c <= b
 function rangeAvailable(m, start, end, except) {
   if (end < start || start < day()) return false
