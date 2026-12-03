@@ -53,7 +53,7 @@ const who=id=>all().find(p=>p.id===id);
 const day=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const fmt=date=>new Date(date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
 const first=m=>m.available||day(m.days);
-const busy=(id,date,except)=>state.projects.some(p=>p.jobs.some(j=>j.id!==except&&j.provider===id&&j.date===date));
+const busy=(id,date,except)=>(id===state.user.id&&market.sent.some(r=>r.selected&&r.start<=date&&date<=r.end))||state.projects.some(p=>p.jobs.some(j=>j.id!==except&&j.provider===id&&j.date<=date&&date<=(j.endDate||j.date)));
 function nextAvailable(master,from){
  const periods=master.periods||[];
  const free=periods.filter(p=>p.kind==='free').sort((a,b)=>a.start.localeCompare(b.start));
@@ -74,7 +74,7 @@ function candidates(p,trade='',rating=0,date=''){
 function toast(message){const t=document.querySelector('#toast');t.textContent=message;t.style.display='block';clearTimeout(timer);timer=setTimeout(()=>t.style.display='none',3600)}
 function save(){try{localStorage.setItem('remont-1',JSON.stringify(state));return true;}catch{toast('Не удалось сохранить данные. Уменьшите размер файлов.');return false;}}
 function finish(message){if(!save())throw Error('Не удалось сохранить данные. Уменьшите размер файлов.');dialog.close();render();if(message)toast(message);}
-const nav=[['project','▣','Мои проекты'],['work','▤','Виды работ'],['people','♙','Специалисты'],['schedule','▦','Календарь'],['docs','▧','Документы'],['tariff','◇','Подписка']];
+const nav=[['project','▣','Мои проекты'],['work','▤','Виды работ'],['people','♙','Специалисты'],['board','▧','Заявки'],['schedule','▦','Таймлайн'],['docs','▧','Документы'],['tariff','◇','Подписка']];
 const btn=(label,attr,cls='')=>'<button type="button" class="button '+cls+'" '+attr+'>'+label+'</button>';
 const icon=x=>'<span class="icon" aria-hidden="true">'+x+'</span>';
 const initials=n=>n.split(/\s+/).slice(0,2).map(x=>x[0]).join('');
@@ -198,20 +198,18 @@ function render(){
 
  document.querySelector('#initial').textContent=initials(state.user.name);
  document.querySelector('#profile-name').innerHTML=esc(state.user.name)+'<small>'+esc(state.user.role)+'</small>';
+ if(page==='board')return loadBoard();
+ if(page==='schedule')return loadTimeline();
  if(page==='tariff'){
   content.innerHTML=title('Подписка','Тариф на 30 дней. В демоверсии выбор тарифа доступен без оплаты.')+'<div class="grid">'+plan.map((label,i)=>'<section class="card '+(i===state.tier?'chosen':'')+'"><h2>'+label+'</h2><div class="subs">'+prices[i].toLocaleString('ru-RU')+' ₽</div><small>за 30 дней</small><p class="muted">'+['Запрос КП одному специалисту','Запрос КП до трёх специалистов','Запрос КП до пяти специалистов'][i]+' на каждый вид работ</p>'+btn(i===state.tier?'Активный тариф':'Выбрать в демо','data-tier="'+i+'"',i===state.tier?'':'primary')+'</section>').join('')+'</div>';return;
  }
  if(!p){content.innerHTML=title('Мои проекты')+btn('Создать объект','data-modal="new"','primary');return;}
  if(page==='project'){content.innerHTML=dashboard(p);return;}
  if(page==='work'){
-  content.innerHTML=title('Виды работ',esc(p.name))+'<section class="card"><div class="actions">'+btn('＋ Добавить работы','data-modal="trades"','primary')+btn('Автоматический подбор','data-modal="auto"')+'</div>'+p.jobs.map(workRow).join('')+'</section>';return;
+  content.innerHTML=title('Виды работ',esc(p.name))+'<section class="card"><div class="actions">'+btn('＋ Добавить работы','data-modal="trades"','primary')+btn('Автоматический подбор','data-modal="auto"')+(isCustomer()?btn('Открытый поиск','data-board="publish"'):'')+'</div>'+p.jobs.map(workRow).join('')+'</section>';return;
  }
  if(page==='people'){
   content.innerHTML=title('Специалисты',esc(p.city)+' · город выбранного объекта')+'<section class="card"><div class="tabs"><label>Вид работ<select id="tradefilter"><option value="">Все специальности</option>'+trades.map((t,i)=>!allowedTrade(p.type,i)?'':'<option value="'+i+'" '+(String(i)===tradeFilter?'selected':'')+'>'+t[1]+'</option>').join('')+'</select></label><label>Рейтинг от<input id="ratingfilter" type="number" min="0" max="10" step=".1" value="'+esc(minRating)+'"></label><label>Свободен на дату<input type="date" id="dayfilter" value="'+esc(dayFilter)+'"></label></div>'+'<div class="team-grid">'+(candidates(p,tradeFilter,minRating,dayFilter).map(teamCard).join('')||'<p class="empty">Подходящих исполнителей в городе пока нет.</p>')+'</div></section>';return;
- }
- if(page==='schedule'){
-  const jobs=p.jobs.filter(j=>j.date).sort((a,b)=>a.date.localeCompare(b.date));
-  content.innerHTML=title('Календарь работ',esc(p.name))+'<section class="card"><div class="actions">'+btn('Автоматический подбор','data-modal="auto"','primary')+'</div>'+(jobs.map(workRow).join('')||'<p class="empty">В календаре пока нет назначений.</p>')+'</section>';return;
  }
  content.innerHTML=title('Документы',esc(p.name))+'<div class="columns"><section class="card"><h2>Шаблоны для подписания</h2>'+['Договор подряда','Акт приёмки','Задание на ремонт'].map((l,i)=>'<div class="work-row">'+icon('▧')+'<div class="text"><h3>'+l+'</h3><span class="muted">Заполняется данными объекта</span></div>'+btn('Скачать DOCX','data-doc="'+i+'"')+'</div>').join('')+quotePanel(p)+'</section><section class="card"><div class="section-head"><h2>Файлы объекта</h2>'+btn('＋ Загрузить','data-modal="files"')+'</div>'+fileLinks(p.files)+'<p class="muted">'+esc(p.notes)+'</p></section></div>';
 }
@@ -388,11 +386,11 @@ function job(id){
  }
  const matches=candidates(p,j.trade);
  const entries=matches.map(x=>'<div class="specialist"><div class="text"><h3>'+esc(x.name)+'</h3><span class="muted">'+info(x)+(nextAvailable(x,day())?' · с '+fmt(nextAvailable(x,day())):' · нет свободных дат')+'</span></div>'+btn('Отзывы','data-person="'+x.id+'"')+btn(j.req.includes(x.id)?'КП запрошено':'Запросить КП','data-request="'+j.id+'|'+x.id+'"')+'</div>').join('');
- const details='<p class="muted">'+esc(p.city)+' · Запросы КП '+j.req.length+' / '+limits[state.tier]+'</p>'+entries;
+ const details=(isCustomer()?btn('Опубликовать для мастеров города','data-board="publish" data-for-job="'+j.id+'"'):'')+'<p class="muted">'+esc(p.city)+' · Запросы КП '+j.req.length+' / '+limits[state.tier]+'</p>'+entries;
  if(!matches.length)return show(name,details+'<p class="empty">В этом городе пока нет специалистов по этим работам.</p>');
- show(name,details+field('Исполнитель','<select name="provider">'+matches.map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('')+'</select>')+field('Свободная дата',input('date','type="date" min="'+day()+'" required')),f=>{
-  const provider=who(f.get('provider')),date=f.get('date');if(!provider||provider.city!==p.city||!provider.skills.includes(j.trade)||nextAvailable(provider,date)!==date)throw Error('На эту дату исполнитель недоступен. Выберите другую дату.');
-  j.provider=provider.id;j.date=date;finish('Исполнитель назначен');
+ show(name,details+field('Исполнитель','<select name="provider">'+matches.map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('')+'</select>')+field('Первый день',input('date','type="date" min="'+day()+'" required'))+field('Последний день (для многодневной работы)',input('endDate','type="date" min="'+day()+'"')),f=>{
+  const provider=who(f.get('provider')),date=f.get('date');if(!provider||provider.city!==p.city||!provider.skills.includes(j.trade)||!rangeAvailable(provider,date,f.get('endDate')||date))throw Error('На эту дату исполнитель недоступен. Выберите другую дату.');
+  j.provider=provider.id;j.date=date;j.endDate=f.get('endDate')||date;finish('Исполнитель назначен');
  },'Назначить');
  const picker=dialog.querySelector('[name=provider]'),date=dialog.querySelector('[name=date]');
  picker.onchange=()=>{const value=nextAvailable(who(picker.value),day());date.min=value||day();date.value=value;date.disabled=!value;dialog.querySelector('button.primary').disabled=!value;};picker.onchange();
@@ -433,6 +431,7 @@ render();
 
 
 const entry=new URLSearchParams(location.search).get('open');
+if(entry==='board'){page='board';render();}
 if(entry==='project')modal('new');
 if(entry==='profile'){
  modal('profile');
