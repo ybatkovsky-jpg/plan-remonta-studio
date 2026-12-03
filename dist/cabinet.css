@@ -746,3 +746,183 @@ select:focus-visible,
 .tl-item {
   overflow-wrap: anywhere;
 }
+/* Заявки: «Требует ответа», фильтры и переписка */
+.inbox {
+  margin-bottom: 15px;
+  border: 1px solid #e3d9c2;
+  background: #fdf8ec;
+}
+.inbox h2 {
+  margin: 0 0 8px;
+}
+.inbox ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.inbox li + li {
+  border-top: 1px solid var(--rule);
+}
+.button.link {
+  border: 0;
+  background: none;
+  padding: 9px 0;
+  color: #35553c;
+  text-align: left;
+  text-decoration: underline;
+  font-weight: 600;
+  width: 100%;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 15px;
+}
+.chip {
+  border: 1px solid var(--rule);
+  background: #fffefa;
+  border-radius: 16px;
+  padding: 7px 13px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.chip.on {
+  background: #213e30;
+  border-color: #213e30;
+  color: #fffbea;
+}
+.chip.zero {
+  opacity: 0.45;
+}
+.tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.tag.wait {
+  background: #f7e9c9;
+  color: #6d5416;
+}
+.tag.stale {
+  background: #f6ddd6;
+  color: #8a3a24;
+}
+.tag.state-chosen {
+  background: #d9e8b8;
+  color: #38511c;
+}
+.tag.state-lost,
+.tag.state-closed {
+  background: #e8e8e4;
+  color: #5d675f;
+}
+.tender .thread-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.tender details.thread {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.tender summary {
+  cursor: pointer;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  list-style: revert;
+}
+.tender summary::marker {
+  color: var(--muted);
+}
+.notes {
+  margin-top: 10px;
+}
+.notes h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.msgs {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.msg {
+  background: #f0f2e9;
+  border-radius: 8px;
+  padding: 9px 12px;
+  max-width: 92%;
+  overflow-wrap: anywhere;
+}
+.msg small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+.msg p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.msg.own {
+  justify-self: end;
+  background: #e4eed2;
+}
+.msg .msg-tools {
+  margin-top: 5px;
+}
+.msg .msg-tools .button {
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 12px;
+}
+.msg-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 7px;
+}
+.msg-photo img {
+  display: block;
+  max-height: 170px;
+  border-radius: 6px;
+}
+.msg-file {
+  font-weight: 600;
+  color: #35553c;
+}
+.ask {
+  border-left: 3px solid #a9c186;
+  padding-left: 9px;
+}
+.ask p {
+  margin: 3px 0 0;
+}
+.measure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+}
+.measure input {
+  width: auto;
+}
+@media (max-width: 680px) {
+  .msg {
+    max-width: 100%;
+  }
+  .tender .section-head {
+    align-items: start;
+  }
+}

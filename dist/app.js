@@ -791,6 +791,8 @@ function render() {
   }
   if (page === 'project') {
     content.innerHTML = dashboard(p)
+    // What waits for the customer's answer shows up right at the entrance.
+    inboxStrip()
     return
   }
   if (page === 'work') {
