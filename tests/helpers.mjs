@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import worker from '../worker/board.mjs'
+import { applyMigrations, fakeD1, migrations } from '../scripts/local/bindings.mjs'
 
+export { applyMigrations, fakeD1, migrations }
 export const ORIGIN = 'https://remont.example'
 export const CUSTOMER = 'account-customer'
 export const MASTER = 'account-master'
@@ -37,48 +37,6 @@ export const offerData = (overrides = {}) => ({
   note: 'Материалы заказчика',
   ...overrides,
 })
-
-export function migrations() {
-  const journal = JSON.parse(readFileSync(new URL('../drizzle/meta/_journal.json', import.meta.url), 'utf8'))
-  return journal.entries.map((entry) => ({
-    name: entry.tag,
-    sql: readFileSync(new URL(`../drizzle/${entry.tag}.sql`, import.meta.url), 'utf8'),
-  }))
-}
-
-export function applyMigrations(db) {
-  for (const migration of migrations()) {
-    for (const part of migration.sql.split('--> statement-breakpoint')) if (part.trim()) db.exec(part)
-  }
-  return db
-}
-
-// The subset of D1 that worker/board.mjs relies on, backed by in-memory SQLite.
-class Statement {
-  constructor(db, sql, params = []) {
-    this.db = db
-    this.sql = sql
-    this.params = params
-  }
-  bind(...args) {
-    return new Statement(this.db, this.sql, [...this.params, ...args])
-  }
-  async first() {
-    return this.db.prepare(this.sql).get(...this.params) ?? null
-  }
-  async all() {
-    return { success: true, results: this.db.prepare(this.sql).all(...this.params), meta: {} }
-  }
-  async run() {
-    const { changes } = this.db.prepare(this.sql).run(...this.params)
-    return { success: true, results: [], meta: { changes } }
-  }
-}
-
-export function fakeD1() {
-  const db = applyMigrations(new DatabaseSync(':memory:'))
-  return { prepare: (sql) => new Statement(db, sql) }
-}
 
 export function call(
   handler = worker,
