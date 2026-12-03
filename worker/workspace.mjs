@@ -140,10 +140,12 @@ export async function workspace(request, env) {
         demand(f && (f.customer === user || f.peer === user), 404, 'Файл недоступен.')
         const blob = await env.BUCKET.get('attachments/' + f.id)
         demand(blob, 404, 'Файл недоступен.')
+        const inline = url.searchParams.get('preview') === '1' && ['image/jpeg', 'image/png'].includes(f.mime)
         return new Response(await blob.arrayBuffer(), {
           headers: {
             'Content-Type': f.mime,
-            'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(f.name),
+            'Content-Disposition':
+              (inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(f.name),
             'Cache-Control': 'private, no-store',
             'X-Content-Type-Options': 'nosniff',
           },
@@ -170,15 +172,21 @@ export async function workspace(request, env) {
       demand(mime, 400, 'Прикрепите PDF, PNG или JPEG.')
       const key = crypto.randomUUID()
       await env.BUCKET.put('attachments/' + key, bytes)
-      await sql(
-        'INSERT INTO message_files(id,owner,request_id,peer,name,mime) VALUES(?,?,?,?,?,?)',
-        key,
-        user,
-        rid,
-        peer,
-        name,
-        mime,
-      ).run()
+      try {
+        await sql(
+          'INSERT INTO message_files(id,owner,request_id,peer,name,mime) VALUES(?,?,?,?,?,?)',
+          key,
+          user,
+          rid,
+          peer,
+          name,
+          mime,
+        ).run()
+      } catch (error) {
+        await env.BUCKET.delete('attachments/' + key)
+        if (error.message.includes('discussion-file-limit')) return send({ error: 'До 120 файлов в сутки.' }, 429)
+        throw error
+      }
       return send({ id: key, name })
     }
     demand(request.headers.get('Content-Type')?.startsWith('application/json'), 415, 'Ожидается JSON.')

@@ -132,10 +132,21 @@ function eventHtml(e, r, owner) {
         '">'
       : '') +
     (e.extra.files || [])
-      .map(
-        (f) =>
-          '<p><a download href="/api/work/attachment?id=' + encodeURIComponent(f.id) + '">' + esc(f.name) + '</a></p>',
-      )
+      .map((f) => {
+        const url = '/api/work/attachment?id=' + encodeURIComponent(f.id)
+        const image = ['image/jpeg', 'image/png'].includes(f.mime)
+        return (
+          '<figure class="discussion-attachment">' +
+          (image
+            ? '<img loading="lazy" class="discussion-photo" alt="' + esc(f.name) + '" src="' + url + '&preview=1">'
+            : '') +
+          '<figcaption><a download href="' +
+          url +
+          '">' +
+          esc(f.name) +
+          '</a></figcaption></figure>'
+        )
+      })
       .join('') +
     '<div class="actions">' +
     (owner && e.from_owner && e.kind === 'reply' && r.status === 'open'
@@ -332,12 +343,12 @@ async function pinMap(r, typical = false) {
     }
   }
 }
-async function loadInbox() {
-  content.innerHTML = title('Требует ответа') + '<section class="stack" id="inbox">Загрузка…</section>'
+async function loadInbox(quiet = false) {
+  if (!quiet) content.innerHTML = title('Требует ответа') + '<section class="stack" id="inbox">Загрузка…</section>'
   const box = content.querySelector('#inbox')
   try {
     await refreshMarket()
-    if (!box.isConnected) return
+    if (!box.isConnected || (quiet && !canRefreshBoard(box))) return
     const list = []
     const records = isCustomer()
       ? market.mine
@@ -395,9 +406,13 @@ async function loadInbox() {
         )
       }
     }
-    box.innerHTML = list.join('') || '<p class="empty">Сейчас нет новых сообщений и предложений.</p>'
+    const html = list.join('') || '<p class="empty">Сейчас нет новых сообщений и предложений.</p>'
+    if (!quiet || box.dataset.lastHtml !== html) {
+      box.innerHTML = html
+      box.dataset.lastHtml = html
+    }
   } catch (e) {
-    if (box.isConnected) box.innerHTML = boardError(e)
+    if (box.isConnected && !quiet) box.innerHTML = boardError(e)
   }
 }
 // Статус отклика для мастера: итоговое событие переписки и срок тишины заказчика.
@@ -407,13 +422,15 @@ function offerStateText(r) {
   if (r.status === 'closed') return 'Поиск закрыт'
   const evs = eventsFor(r.id)
   const end = evs.at(-1)
-  if (end && end.from_owner && ['question', 'reply'].includes(end.kind))
+  if (end && end.from_owner && end.created >= r.offer_updated && ['question', 'reply'].includes(end.kind))
     return 'Нужно уточнение: вопрос заказчика ждёт ответа'
   return r.viewed ? 'КП просмотрено заказчиком' : 'КП отправлено, заказчик ещё не смотрел'
 }
 function staleDays(r) {
   if (r.selected || r.status !== 'open') return 0
-  const base = [r.seen_at, r.offer_updated, r.created].filter(Boolean).sort().at(-1)
+  const latest = eventsFor(r.id).at(-1)
+  if (latest?.from_owner && latest.created >= r.offer_updated) return 0
+  const base = [r.seen_at, r.offer_updated, r.created, latest?.created].filter(Boolean).sort().at(-1)
   if (!base) return 0
   const days = Math.floor((Date.now() - Date.parse(base.replace(' ', 'T') + 'Z')) / 86400000)
   return days >= 14 ? days : 0

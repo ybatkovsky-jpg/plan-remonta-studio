@@ -136,6 +136,63 @@ test('план и вложения доступны участникам наз�
   assert.equal((await (await call('work/plan?request=' + r, 'm')).json()).data, data)
   assert.equal((await call('work/plan?request=' + r, 'other')).status, 403)
 })
+test('суточные лимиты переписки действуют при параллельной отправке', async () => {
+  const { env, call } = setup(),
+    a = api(env)
+  await a.profile('m', profileData())
+  await a.publish('customer', requestData())
+  const id = (await board(a, 'm')).available[0].id
+  const send = (note = 'Вопрос', photo) => call('board/event', 'm', { request: id, kind: 'question', note, photo })
+  const owner = (await board(a, 'm')).profile.public_id
+  const counts = () =>
+    env.DB.prepare(
+      "SELECT kind,count FROM board_limits WHERE account=? AND day=date('now') AND kind IN ('message','attachment') ORDER BY kind",
+    )
+      .bind('m')
+      .all()
+      .then((r) => r.results.map((x) => [x.kind, x.count]))
+  assert.equal((await send('')).status, 400)
+  const messages = await Promise.all(Array.from({ length: 21 }, () => send()))
+  assert.equal(messages.filter((r) => r.status === 200).length, 20)
+  assert.equal(messages.filter((r) => r.status === 429).length, 1)
+  assert.deepEqual(await counts(), [['message', 20]])
+  assert.equal(
+    (await call('board/event', 'customer', { request: id, kind: 'reply', note: 'Ответ', peer: owner })).status,
+    200,
+  )
+})
+test('лимит файлов учитывает фотографии и сохраняет только разрешённые вложения', async () => {
+  const { env, call } = setup(),
+    a = api(env)
+  await a.profile('m', profileData())
+  await a.publish('customer', requestData())
+  const id = (await board(a, 'm')).available[0].id
+  await env.DB.prepare("INSERT INTO board_limits VALUES(?,date('now'),'attachment',118)").bind('m').run()
+  const file = async (name) =>
+    worker.fetch(
+      new Request(origin + '/api/work/upload?request=' + id + '&name=' + name, {
+        method: 'POST',
+        headers: { Origin: origin, 'oai-authenticated-user-id': 'm' },
+        body: new Uint8Array([255, 216, 255, 1]),
+      }),
+      env,
+    )
+  const image = await (await file('one.jpg')).json()
+  const photo = '/9j/AAAA'
+  assert.equal(
+    (await call('board/event', 'm', { request: id, kind: 'question', note: 'Вопрос', photo, files: [image.id] }))
+      .status,
+    200,
+  )
+  assert.equal((await file('over.jpg')).status, 429)
+  assert.equal((await call('board/event', 'm', { request: id, kind: 'question', note: 'Вопрос', photo })).status, 429)
+  const download = await call('work/attachment?id=' + image.id, 'customer')
+  const preview = await call('work/attachment?id=' + image.id + '&preview=1', 'customer')
+  assert.match(download.headers.get('Content-Disposition'), /^attachment/)
+  assert.match(preview.headers.get('Content-Disposition'), /^inline/)
+  assert.equal((await call('work/attachment?id=' + image.id + '&preview=1', 'other')).status, 404)
+  assert.equal((await board(a, 'customer')).events.length, 1)
+})
 test('предварительное КП недоступно для назначения до уточнения цены', async () => {
   const { env } = setup(),
     a = api(env)
