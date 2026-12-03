@@ -851,4 +851,29 @@ dialog #trace {
 .tl-line {
   flex-wrap: wrap;
 }
-.actual-plan{position:relative;width:100%;margin:1rem 0;cursor:crosshair}.actual-plan img{width:100%;height:auto;display:block}.actual-plan button{position:absolute;transform:translate(-50%,-50%);border-radius:100%;background:#913b24;color:white;min-width:2rem;height:2rem}
+.actual-plan {
+  position: relative;
+  width: 100%;
+  margin: 1rem 0;
+  cursor: crosshair;
+}
+.actual-plan img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.actual-plan button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 100%;
+  background: #913b24;
+  color: white;
+  min-width: 2rem;
+  height: 2rem;
+}
+
+/* Подпись области работ у отметки в списке видов работ */
+.check small {
+  color: var(--muted);
+  font-weight: 500;
+}
