@@ -80,3 +80,15 @@ test('статика отдаётся с nosniff и без кэшировани�
   const headers = (await get('/')).headers
   assert.deepEqual([headers.get('X-Content-Type-Options'), headers.get('Cache-Control')], ['nosniff', 'no-cache'])
 })
+
+test('страницы под политикой безопасности, картинки и библиотека кэшируются надолго', async () => {
+  const page = (await get('/')).headers
+  assert.match(page.get('Content-Security-Policy') ?? '', /script-src 'self'/)
+  assert.match(page.get('Content-Security-Policy') ?? '', /object-src 'none'/)
+  assert.equal(page.get('Referrer-Policy'), 'same-origin')
+  for (const path of ['/media/m1.jpg', '/vendor/word.js'])
+    assert.equal((await get(path)).headers.get('Cache-Control'), 'public, max-age=31536000, immutable', path)
+  // Pages and scripts must revalidate, otherwise a deploy keeps serving the previous cabinet.
+  for (const path of ['/workspace.html', '/app.js', '/cabinet.css'])
+    assert.equal((await get(path)).headers.get('Cache-Control'), 'no-cache', path)
+})

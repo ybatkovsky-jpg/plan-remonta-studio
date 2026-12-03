@@ -4,13 +4,14 @@
   "private": true,
   "description": "План ремонта — проекты, сметы и подбор мастеров",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=24"
   },
   "scripts": {
     "build": "node worker/build.mjs",
     "dev": "node scripts/dev.mjs",
     "check": "node scripts/check.mjs",
     "test": "node --test \"tests/**/*.test.mjs\"",
+    "layout": "node scripts/layout.mjs",
     "snapshot": "node scripts/snapshot.mjs"
   }
 }

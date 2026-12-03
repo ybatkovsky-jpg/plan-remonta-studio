@@ -28,6 +28,8 @@ function date(value) {
 }
 const publicRequest =
   'r.id,r.city,r.trade,r.title,r.description,r.site_label,r.preferred,r.status,r.created,r.quantities,r.duration,r.district,r.measured'
+// Writes per account per UTC day. A request counts after it succeeds, so a rejected form costs nothing.
+const dailyLimits = { profile: 100, publish: 10, offer: 40, rates: 60 }
 async function board(request, env) {
   const user = request.headers.get('oai-authenticated-user-id')
   if (!user) return reply({ error: 'Войдите, чтобы работать с опубликованными заявками.' }, 401)
@@ -35,6 +37,24 @@ async function board(request, env) {
   const db = env.DB
   const sql = (q, ...args) => db.prepare(q).bind(...args)
   const rows = async (q, ...args) => (await sql(q, ...args).all()).results
+  const today = () => new Date().toISOString().slice(0, 10)
+  const checkLimit = async (kind) => {
+    const row = await sql(
+      'SELECT count FROM board_limits WHERE account=? AND day=? AND kind=?',
+      user,
+      today(),
+      kind,
+    ).first()
+    if (row && row.count >= dailyLimits[kind])
+      throw new Problem(429, 'Слишком много запросов за сутки. Попробуйте завтра.')
+  }
+  const spendLimit = (kind) =>
+    sql(
+      'INSERT INTO board_limits(account,day,kind,count) VALUES(?,?,?,1) ON CONFLICT(account,day,kind) DO UPDATE SET count=count+1',
+      user,
+      today(),
+      kind,
+    ).run()
   if (request.method === 'GET' && path === '') {
     const profile = await sql('SELECT public_id,name,city,skills FROM board_profiles WHERE account=?', user).first()
     const mine = await rows(
@@ -147,11 +167,13 @@ async function board(request, env) {
         ),
       'Некорректные расценки.',
     )
+    await checkLimit('rates')
     await sql(
       'INSERT INTO board_rates(account,rates) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET rates=excluded.rates',
       user,
       JSON.stringify(b.rates),
     ).run()
+    await spendLimit('rates')
   } else if (path === '/seen') {
     const r = str(b.request, 80)
     await sql(
@@ -180,6 +202,7 @@ async function board(request, env) {
         skills.every((n) => Number.isInteger(n) && n >= 0 && n < 107),
       'Укажите специализации.',
     )
+    await checkLimit('profile')
     await sql(
       'INSERT INTO board_profiles(account,public_id,name,city,skills) VALUES(?,?,?,?,?) ON CONFLICT(account) DO UPDATE SET name=excluded.name,city=excluded.city,skills=excluded.skills',
       user,
@@ -188,6 +211,7 @@ async function board(request, env) {
       city,
       JSON.stringify(skills),
     ).run()
+    await spendLimit('profile')
   } else if (path === '/publish' || path === '/invite') {
     const project = str(b.project, 80),
       job = str(b.job, 80),
@@ -214,8 +238,11 @@ async function board(request, env) {
       const sub = await sql('SELECT tier FROM subscriptions WHERE owner=? AND until>CURRENT_TIMESTAMP', user).first()
       if (!sub) throw new Problem(402, 'Для прямого запроса необходим действующий тариф.')
     }
-    await sql(
-      'INSERT OR IGNORE INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private,measured) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    await checkLimit('publish')
+    // A second direct invitation to the same job reuses the open request, so only a plain
+    // publication treats the conflict as an error.
+    const result = await sql(
+      'INSERT INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private,measured,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING',
       crypto.randomUUID(),
       user,
       project,
@@ -232,6 +259,8 @@ async function board(request, env) {
       privateMode ? 1 : 0,
       JSON.stringify(measured),
     ).run()
+    // The same job with different measurements keeps its own request; a repeat with the same
+    // measurements is a duplicate.
     if (measured.length) {
       const active = await sql(
         "SELECT measured,quantities FROM board_requests WHERE owner=? AND project=? AND job=? AND status='open'",
@@ -239,12 +268,18 @@ async function board(request, env) {
         project,
         job,
       ).first()
-      if (active && (active.measured !== JSON.stringify(measured) || active.quantities !== JSON.stringify(quantities)))
+      if (
+        active &&
+        result.meta.changes &&
+        (active.measured !== JSON.stringify(measured) || active.quantities !== JSON.stringify(quantities))
+      )
         throw new Problem(
           409,
           'У открытой заявки другой обмер. Чтобы отправить обновлённые объёмы, закройте поиск и создайте заявку заново.',
         )
     }
+    if (!privateMode && !result.meta.changes) throw new Problem(409, 'Заявка на эту работу уже открыта.')
+    await spendLimit('publish')
     if (privateMode) {
       const r = await sql(
         "SELECT * FROM board_requests WHERE owner=? AND project=? AND job=? AND status='open'",
@@ -298,10 +333,11 @@ async function board(request, env) {
         b.cents <= 9999999999900,
       'Проверьте сумму и сроки.',
     )
+    await checkLimit('offer')
     const source = await sql('SELECT quantities FROM board_requests WHERE id=?', rid).first()
     const lines = checkEstimate(b.estimate || [], JSON.parse(source?.quantities || '[]'), b.cents)
     const result = await sql(
-      "INSERT INTO board_offers(id,request_id,maker,name,cents,start,end,note,estimate) SELECT ?,r.id,p.account,p.name,?,?,?,?,? FROM board_requests r JOIN board_profiles p ON p.account=? WHERE r.id=? AND r.status='open' AND r.owner<>p.account AND r.city=p.city AND r.trade IN (SELECT value FROM json_each(p.skills)) AND (r.private=0 OR EXISTS(SELECT 1 FROM invitations WHERE request_id=r.id AND maker=p.account)) ON CONFLICT(request_id,maker) DO UPDATE SET name=excluded.name,cents=excluded.cents,start=excluded.start,end=excluded.end,note=excluded.note,estimate=excluded.estimate,viewed=0",
+      "INSERT INTO board_offers(id,request_id,maker,name,cents,start,end,note,estimate,created,updated) SELECT ?,r.id,p.account,p.name,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM board_requests r JOIN board_profiles p ON p.account=? WHERE r.id=? AND r.status='open' AND r.owner<>p.account AND r.city=p.city AND r.trade IN (SELECT value FROM json_each(p.skills)) AND (r.private=0 OR EXISTS(SELECT 1 FROM invitations WHERE request_id=r.id AND maker=p.account)) ON CONFLICT(request_id,maker) DO UPDATE SET name=excluded.name,cents=excluded.cents,start=excluded.start,end=excluded.end,note=excluded.note,estimate=excluded.estimate,viewed=0,updated=CURRENT_TIMESTAMP",
       crypto.randomUUID(),
       b.cents,
       start,
@@ -312,11 +348,12 @@ async function board(request, env) {
       rid,
     ).run()
     if (!result.meta.changes) throw new Problem(409, 'Заявка закрыта или не соответствует вашему профилю.')
+    await spendLimit('offer')
   } else if (path === '/accept') {
     const rid = str(b.request, 80),
       oid = str(b.offer, 80)
     const result = await sql(
-      "UPDATE board_requests SET status='accepted',chosen=? WHERE id=? AND owner=? AND status='open' AND EXISTS (SELECT 1 FROM board_offers o WHERE o.id=? AND o.request_id=board_requests.id AND NOT EXISTS (SELECT 1 FROM json_each(o.estimate) WHERE json_extract(value,'$.status')='measure') AND NOT EXISTS (SELECT 1 FROM board_requests active JOIN board_offers booked ON active.chosen=booked.id WHERE active.status='accepted' AND booked.maker=o.maker AND booked.start<=o.end AND booked.end>=o.start))",
+      "UPDATE board_requests SET status='accepted',chosen=?,updated=CURRENT_TIMESTAMP WHERE id=? AND owner=? AND status='open' AND EXISTS (SELECT 1 FROM board_offers o WHERE o.id=? AND o.request_id=board_requests.id AND NOT EXISTS (SELECT 1 FROM json_each(o.estimate) WHERE json_extract(value,'$.status')='measure') AND NOT EXISTS (SELECT 1 FROM board_requests active JOIN board_offers booked ON active.chosen=booked.id WHERE active.status='accepted' AND booked.maker=o.maker AND booked.start<=o.end AND booked.end>=o.start))",
       oid,
       rid,
       user,
@@ -329,7 +366,7 @@ async function board(request, env) {
       throw new Problem(409, 'Заявка уже закрыта или у мастера заняты выбранные даты.')
   } else if (path === '/close') {
     const result = await sql(
-      "UPDATE board_requests SET status='closed' WHERE owner=? AND id=? AND status='open'",
+      "UPDATE board_requests SET status='closed',updated=CURRENT_TIMESTAMP WHERE owner=? AND id=? AND status='open'",
       user,
       str(b.request, 80),
     ).run()
@@ -337,6 +374,12 @@ async function board(request, env) {
   } else return reply({ error: 'Страница отсутствует' }, 404)
   return reply({ ok: true })
 }
+// Everything here is same-origin. Inline styles are needed because the cabinet builds markup as
+// HTML strings; inline scripts are not used anywhere, so script-src stays strict.
+const policy =
+  "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
+// Images and the vendored Word library never change between deploys; pages and scripts must revalidate.
+const immutable = (path) => /\.(jpe?g|png|webp|svg|ico|woff2?)$/i.test(path) || path.startsWith('/vendor/')
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname
@@ -353,7 +396,13 @@ export default {
       FILES[path === '/' ? '/index.html' : path === '/workspace' || path === '/workspace/' ? '/workspace.html' : path]
     if (!Array.isArray(file)) return new Response('Not found', { status: 404 })
     return new Response(request.method === 'HEAD' ? null : Uint8Array.from(atob(file[1]), (c) => c.charCodeAt(0)), {
-      headers: { 'Content-Type': file[0], 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' },
+      headers: {
+        'Content-Type': file[0],
+        'Cache-Control': immutable(path) ? 'public, max-age=31536000, immutable' : 'no-cache',
+        'Content-Security-Policy': policy,
+        'Referrer-Policy': 'same-origin',
+        'X-Content-Type-Options': 'nosniff',
+      },
     })
   },
 }
