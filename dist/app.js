@@ -397,7 +397,8 @@ const title = (label, desc = '') =>
   '</h1>' +
   (desc ? '<p class="muted">' + desc + '</p>' : '') +
   '</div></div>'
-const info = (m) => (m.rating ? '★ ' + m.rating.toFixed(1) + ' / 10' : 'Новый профиль')
+const info = (m) =>
+  m.rating ? '★ ' + m.rating.toFixed(1) + ' / 10' + (m.reviews ? ' · отзывов: ' + m.reviews : '') : 'Новый профиль'
 function iso() {
   const rooms = [
     ['Кухня', 0, 0, 4, 3, 2.1, 2.1],

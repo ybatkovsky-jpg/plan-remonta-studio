@@ -1,0 +1,93 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  CUSTOMER,
+  LAMINATE,
+  MASTER,
+  STRANGER,
+  api,
+  board,
+  expect,
+  fakeD1,
+  offerData,
+  profileData,
+  publishJob,
+} from './helpers.mjs'
+
+// Полный цикл: заявка → КП → выбор → мастер завершает → заказчик принимает и оставляет отзыв.
+async function acceptedJob() {
+  const a = api({ DB: fakeD1() })
+  const request = await publishJob(a, { trade: LAMINATE })
+  await a.profile(MASTER, profileData({ skills: [LAMINATE] }))
+  await expect(await a.offer(MASTER, offerData({ request })), 200, { ok: true })
+  const offer = (await board(a, MASTER)).sent.find((r) => r.id === request).offer_id
+  await expect(await a.accept(CUSTOMER, { request, offer }), 200, { ok: true })
+  return { a, request, offer }
+}
+
+test('завершить работу может только выбранный исполнитель и только принятую', async () => {
+  const { a, request } = await acceptedJob()
+  await a.profile(STRANGER, profileData({ name: 'Илья Соколов' }))
+  await expect(await a.message(STRANGER, { request, kind: 'done', note: 'я всё' }), 403, {
+    error: 'Заявка недоступна.',
+  })
+  await expect(await a.message(MASTER, { request, kind: 'done', note: 'Работа сдана' }), 200, undefined)
+
+  const events = (await board(a)).events.filter((e) => e.kind === 'done')
+  assert.equal(events.length, 1)
+  assert.deepEqual([events[0].from_owner, events[0].state], [0, 'open'])
+
+  // Отзыв до приёмки — нельзя
+  await expect(await a.review(CUSTOMER, { request, rating: 9 }), 400, {
+    error: 'Отзыв можно оставить после приёмки завершённой работы.',
+  })
+})
+
+test('заказчик принимает работу: статус становится done', async () => {
+  const { a, request } = await acceptedJob()
+  await expect(await a.message(MASTER, { request, kind: 'done', note: 'Готово' }), 200, undefined)
+  const ev = (await board(a, MASTER)).events.find((e) => e.kind === 'done').id
+
+  await expect(await a.resolve(MASTER, { request, event: ev, approve: true }), 403, { error: 'Недоступно.' })
+  await expect(await a.resolve(CUSTOMER, { request, event: ev, approve: true }), 200, { ok: true })
+  assert.equal((await board(a)).mine.find((r) => r.id === request).status, 'done')
+
+  // Есть замечания: вернуть нельзя после приёмки, событие уже решено
+  await expect(await a.resolve(CUSTOMER, { request, event: ev, approve: false }), 409, {
+    error: 'Решение уже принято.',
+  })
+})
+
+test('отзыв: оценка 1–10, один на заявку, попадает мастеру и в каталог', async () => {
+  const { a, request } = await acceptedJob()
+  await expect(await a.message(MASTER, { request, kind: 'done', note: 'Готово' }), 200, undefined)
+  const ev = (await board(a, MASTER)).events.find((e) => e.kind === 'done').id
+  await expect(await a.resolve(CUSTOMER, { request, event: ev, approve: true }), 200, { ok: true })
+
+  await expect(await a.review(MASTER, { request, rating: 10 }), 400, {
+    error: 'Отзыв можно оставить после приёмки завершённой работы.',
+  })
+  for (const rating of [0, 11, 1.5, '9'])
+    await expect(await a.review(CUSTOMER, { request, rating }), 400, { error: 'Поставьте оценку от 1 до 10.' })
+
+  await expect(await a.review(CUSTOMER, { request, rating: 9, text: 'Ровно и в срок' }), 200, { ok: true })
+  await expect(await a.review(CUSTOMER, { request, rating: 5 }), 400, { error: 'Отзыв уже оставлен.' })
+
+  // Мастер видит отзыв в переписке, аккаунт не раскрывается
+  const master = await board(a, MASTER)
+  const review = master.events.filter((e) => e.kind === 'review').at(-1)
+  assert.ok(review, 'событие отзыва не дошло мастеру')
+  assert.deepEqual([review.from_owner, review.note], [1, 'Оценка 9 из 10. Ровно и в срок'])
+  assert.equal(JSON.stringify(master).includes(CUSTOMER), false)
+
+  // Отклонённый done не меняет статус и позволяет завершить заново
+  const { a: b, request: second } = await acceptedJob()
+  await expect(await b.message(MASTER, { request: second, kind: 'done', note: 'Первый раз' }), 200, undefined)
+  const ev2 = (await board(b, MASTER)).events.filter((e) => e.kind === 'done').at(-1).id
+  await expect(await b.resolve(CUSTOMER, { request: second, event: ev2, approve: false }), 200, { ok: true })
+  assert.equal((await board(b)).mine.find((r) => r.id === second).status, 'accepted')
+  await expect(await b.message(MASTER, { request: second, kind: 'done', note: 'Исправил замечания' }), 200, undefined)
+  const ev3 = (await board(b, MASTER)).events.filter((e) => e.kind === 'done' && e.state === 'open').at(-1).id
+  await expect(await b.resolve(CUSTOMER, { request: second, event: ev3, approve: true }), 200, { ok: true })
+  assert.equal((await board(b)).mine.find((r) => r.id === second).status, 'done')
+})

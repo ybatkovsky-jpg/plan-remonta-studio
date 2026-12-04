@@ -18,7 +18,8 @@ async function boardApi(action = '', body) {
 }
 const signin =
   '<a class="button primary" target="_top" href="/signin-with-chatgpt?return_to=%2Fworkspace%3Fopen%3Dboard">Войти для работы с заявками</a>'
-const boardStatus = (s) => ({ open: 'Идёт поиск', closed: 'Закрыта', accepted: 'Исполнитель выбран' })[s] || ''
+const boardStatus = (s) =>
+  ({ open: 'Идёт поиск', closed: 'Закрыта', accepted: 'Исполнитель выбран', done: 'Работа завершена' })[s] || ''
 function boardError(err) {
   return err.status === 401
     ? signin
@@ -125,7 +126,12 @@ function requestCard(r, owner, match) {
         '</p>'
       : '') +
     (owner
-      ? r.offers.map(offerView).join('') + (r.status === 'open' ? btn('Закрыть поиск', 'data-shut="' + r.id + '"') : '')
+      ? r.offers.map(offerView).join('') +
+        (r.status === 'open'
+          ? btn('Закрыть поиск', 'data-shut="' + r.id + '"')
+          : r.status === 'done'
+            ? btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary')
+            : '')
       : (own
           ? '<p class="muted">Ваш вариант · ' +
             money(own.cents) +

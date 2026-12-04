@@ -91,8 +91,9 @@ export async function workspace(request, env) {
         return send({ version: rec.version, data: JSON.parse(new TextDecoder().decode(await file.arrayBuffer())) })
       }
       if (path === 'directory') {
+        // Настоящий рейтинг мастера — из принятых заказчиком работ (board_reviews).
         const data = await list(
-          'SELECT p.public_id,p.name,p.skills,p.city,c.details FROM board_profiles p LEFT JOIN professional_cards c ON c.owner=p.account WHERE p.city=? AND p.account<>? ORDER BY p.name',
+          'SELECT p.public_id,p.name,p.skills,p.city,c.details,(SELECT ROUND(AVG(rating),1) FROM board_reviews WHERE master=p.account) AS rating,(SELECT COUNT(*) FROM board_reviews WHERE master=p.account) AS reviews FROM board_profiles p LEFT JOIN professional_cards c ON c.owner=p.account WHERE p.city=? AND p.account<>? ORDER BY p.name',
           url.searchParams.get('city') || '',
           user,
         )
