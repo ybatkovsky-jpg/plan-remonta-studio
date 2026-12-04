@@ -182,16 +182,16 @@ async function board(request, env) {
       user,
       'done',
     ).first()
-    requireValue(done, 'Отзыв можно оставить после приёмки завершённой работы.', 404)
+    // Ошибки отзыва уходят с 400: requireValue другого статуса не даёт, кабинет показывает текст тостом.
+    requireValue(done, 'Отзыв можно оставить после приёмки завершённой работы.')
     requireValue(Number.isSafeInteger(b.rating) && b.rating >= 1 && b.rating <= 10, 'Поставьте оценку от 1 до 10.')
     const text = str(b.text, 2000, false)
     requireValue(
       !(await sql('SELECT 1 AS ok FROM board_reviews WHERE request_id=?', done.id).first()),
       'Отзыв уже оставлен.',
-      409,
     )
     const offer = await sql('SELECT maker FROM board_offers WHERE id=?', done.chosen).first()
-    requireValue(offer, 'Исполнитель не найден.', 404)
+    requireValue(offer, 'Исполнитель не найден.')
     await sql(
       'INSERT INTO board_reviews(id,request_id,master,rating,text) VALUES(?,?,?,?,?)',
       crypto.randomUUID(),
