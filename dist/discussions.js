@@ -45,6 +45,12 @@ async function refreshMarket() {
   market = await boardApi()
   applyMatches()
 }
+// Страница под диалогом не отстаёт от только что изменённого состояния.
+async function refreshBehind() {
+  if (page === 'board') await loadBoard(true, true)
+  else if (page === 'inbox') await loadInbox(true, true)
+  else render()
+}
 function compareBids(r) {
   const bids = r.offers
   if (!bids?.length) return
@@ -298,6 +304,7 @@ function eventForm(kind, r, peer, pin, location, remark = false) {
       }
       await boardApi('/event', b)
       await refreshMarket()
+      await refreshBehind()
       thread(requestRecord(r.id))
       toast(remark ? 'Замечания отправлены мастеру' : owner ? 'Ответ передан мастеру' : 'Запись передана заказчику')
     },
@@ -373,12 +380,12 @@ async function pinMap(r, typical = false) {
     }
   }
 }
-async function loadInbox(quiet = false) {
+async function loadInbox(quiet = false, behind = false) {
   if (!quiet) content.innerHTML = title('Требует ответа') + '<section class="stack" id="inbox">Загрузка…</section>'
   const box = content.querySelector('#inbox')
   try {
     await refreshMarket()
-    if (!box.isConnected || (quiet && !canRefreshBoard(box))) return
+    if (!box.isConnected || (quiet && !behind && !canRefreshBoard(box))) return
     const list = []
     const records = isCustomer()
       ? market.mine
@@ -548,6 +555,7 @@ document.addEventListener('click', async (e) => {
     }
     if (d.clarify) await boardApi('/clarify', { request: r.id, event: d.clarify })
     await refreshMarket()
+    await refreshBehind()
     if (returned) return eventForm('reply', requestRecord(r.id), returned.public_id, null, null, true)
     if (dialog.open) thread(requestRecord(r.id))
     toast('Сохранено')

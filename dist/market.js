@@ -160,7 +160,8 @@ async function syncProfile(local) {
   state.profileSignature = signature
   save()
 }
-async function loadBoard(quiet = false) {
+// behind: обновить страницу под открытым диалогом — после действия в обсуждении она не должна отставать.
+async function loadBoard(quiet = false, behind = false) {
   const revision = ++marketRevision
   if (!quiet)
     content.innerHTML =
@@ -173,7 +174,7 @@ async function loadBoard(quiet = false) {
     const local = state.providers.find((m) => m.id === state.user.id)
     if (!quiet && !isCustomer() && local) await syncProfile(local)
     const data = await boardApi()
-    if (revision !== marketRevision || !view?.isConnected || (quiet && !canRefreshBoard(view))) return
+    if (revision !== marketRevision || !view?.isConnected || (quiet && !behind && !canRefreshBoard(view))) return
     market = data
     applyMatches()
     let items = isCustomer()
@@ -383,9 +384,23 @@ document.addEventListener('click', async (e) => {
 function canRefreshBoard(view) {
   return view && !document.hidden && !dialog.open && !view.contains(document.activeElement)
 }
+// Состояние работ, оформленных через заявку, кабинет берёт с доски и на остальных страницах:
+// данные обновляются тихо, а страница перерисовывается, только если что-то изменилось.
+const boardSignature = () => JSON.stringify([market.mine, market.events])
+async function refreshCabinet() {
+  if (!cloud.owner || ['board', 'inbox'].includes(page) || !canRefreshBoard(content)) return
+  const before = boardSignature()
+  try {
+    await refreshMarket()
+  } catch {
+    return
+  }
+  if (boardSignature() !== before && canRefreshBoard(content)) render()
+}
 function autoBoard() {
   if (page === 'board' && canRefreshBoard(document.getElementById('market-view'))) loadBoard(true)
   if (page === 'inbox' && canRefreshBoard(document.getElementById('inbox'))) loadInbox(true)
+  refreshCabinet()
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) autoBoard()

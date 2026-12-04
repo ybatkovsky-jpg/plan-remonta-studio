@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  CITY,
   CUSTOMER,
   LAMINATE,
   MASTER,
@@ -129,4 +130,23 @@ test('допработы согласуют до приёмки: цену зав
 
   // По завершённой работе новую допработу не согласовать
   await expect(await a.message(MASTER, change), 400, { error: 'Работа уже завершена. Опубликуйте новую заявку.' })
+})
+
+test('каталог отдаёт отзывы мастера с текстом: их читают в карточке исполнителя', async () => {
+  const { a, request } = await acceptedJob()
+  await expect(await a.message(MASTER, { request, kind: 'done', note: 'Готово' }), 200, undefined)
+  const ev = (await board(a, MASTER)).events.find((e) => e.kind === 'done').id
+  await expect(await a.resolve(CUSTOMER, { request, event: ev, approve: true }), 200, { ok: true })
+  await expect(await a.review(CUSTOMER, { request, rating: 9, text: 'Ровно и в срок' }), 200, { ok: true })
+  const master = (await board(a, MASTER)).profile
+  const directory = async () =>
+    (await a.get(STRANGER, { path: '/api/work/directory?city=' + encodeURIComponent(CITY) })).json()
+  const card = (await directory()).find((p) => p.public_id === master.public_id)
+  assert.deepEqual([card.rating, card.reviews], [9, 1])
+  assert.equal(card.reviewsList.length, 1)
+  const [review] = card.reviewsList
+  assert.deepEqual([review.rating, review.text, review.title], [9, 'Ровно и в срок', 'Ламинат в спальне'])
+  assert.match(review.date, /^\d{4}-\d{2}-\d{2}$/)
+  // Аккаунт заказчика в отзыве не раскрывается
+  assert.equal(JSON.stringify(card).includes(CUSTOMER), false)
 })
