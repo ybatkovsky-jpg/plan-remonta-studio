@@ -130,7 +130,9 @@ function requestCard(r, owner, match) {
         (r.status === 'open'
           ? btn('Закрыть поиск', 'data-shut="' + r.id + '"')
           : r.status === 'done'
-            ? btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary')
+            ? r.review
+              ? '<p class="muted">Ваш отзыв: ' + r.review + ' / 10</p>'
+              : btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary')
             : '')
       : (own
           ? '<p class="muted">Ваш вариант · ' +
@@ -212,8 +214,11 @@ async function loadBoard(quiet = false) {
 }
 function publishForm(jobId, draft = {}) {
   const p = project()
+  // Работа, завершённая по заявке, снова свободна для публикации — исполнителя можно выбрать заново.
   const jobs = (p?.jobs || []).filter(
-    (j) => !j.provider && !market.mine.some((r) => r.project === p.id && r.job === j.id && r.status === 'open'),
+    (j) =>
+      (!j.provider || market.mine.some((r) => r.project === p.id && r.job === j.id && r.status === 'done')) &&
+      !market.mine.some((r) => r.project === p.id && r.job === j.id && r.status === 'open'),
   )
   if (!jobs.length)
     return show(

@@ -7,6 +7,7 @@ import {
   STRANGER,
   api,
   board,
+  day,
   expect,
   fakeD1,
   offerData,
@@ -90,4 +91,42 @@ test('отзыв: оценка 1–10, один на заявку, попада�
   const ev3 = (await board(b, MASTER)).events.filter((e) => e.kind === 'done' && e.state === 'open').at(-1).id
   await expect(await b.resolve(CUSTOMER, { request: second, event: ev3, approve: true }), 200, { ok: true })
   assert.equal((await board(b)).mine.find((r) => r.id === second).status, 'done')
+})
+
+test('заказчик видит свою оценку, чтобы не предлагать отзыв повторно', async () => {
+  const { a, request } = await acceptedJob()
+  const mine = async () => (await board(a)).mine.find((r) => r.id === request)
+  assert.equal((await mine()).review, 0)
+  await expect(await a.message(MASTER, { request, kind: 'done', note: 'Готово' }), 200, undefined)
+  const ev = (await board(a, MASTER)).events.find((e) => e.kind === 'done').id
+  await expect(await a.resolve(CUSTOMER, { request, event: ev, approve: true }), 200, { ok: true })
+  assert.equal((await mine()).review, 0)
+  await expect(await a.review(CUSTOMER, { request, rating: 8, text: 'Хорошо' }), 200, { ok: true })
+  assert.equal((await mine()).review, 8)
+  // Мастеру чужая оценка в его заявках не нужна
+  assert.equal('review' in (await board(a, MASTER)).sent.find((r) => r.id === request), false)
+})
+
+test('допработы согласуют до приёмки: цену завершённой работы не меняют', async () => {
+  const { a, request } = await acceptedJob()
+  const change = { request, kind: 'change', note: 'Подложка дороже', delta: 800000, end: day(12) }
+  await expect(await a.message(MASTER, change), 200, undefined)
+  const ev = (await board(a, MASTER)).events.find((e) => e.kind === 'change')
+  assert.equal(ev.state, 'open')
+
+  // Мастер завершил работу, пока допработа на согласовании: принять без решения нельзя
+  await expect(await a.message(MASTER, { request, kind: 'done', note: 'Готово' }), 200, undefined)
+  const done = (await board(a, MASTER)).events.find((e) => e.kind === 'done')
+  await expect(await a.resolve(CUSTOMER, { request, event: done.id, approve: true }), 400, {
+    error: 'Сначала решите по предложенным допработам.',
+  })
+  assert.equal((await board(a)).mine.find((r) => r.id === request).status, 'accepted')
+
+  // Отклонили допработу — работу принимаем
+  await expect(await a.resolve(CUSTOMER, { request, event: ev.id, approve: false }), 200, { ok: true })
+  await expect(await a.resolve(CUSTOMER, { request, event: done.id, approve: true }), 200, { ok: true })
+  assert.equal((await board(a)).mine.find((r) => r.id === request).status, 'done')
+
+  // По завершённой работе новую допработу не согласовать
+  await expect(await a.message(MASTER, change), 400, { error: 'Работа уже завершена. Опубликуйте новую заявку.' })
 })

@@ -60,7 +60,7 @@ async function board(request, env) {
     const mine = await rows(
       'SELECT ' +
         publicRequest +
-        ',r.project,r.job,r.chosen FROM board_requests r WHERE r.owner=? ORDER BY r.created DESC',
+        ',r.project,r.job,r.chosen,COALESCE((SELECT v.rating FROM board_reviews v WHERE v.request_id=r.id),0) AS review FROM board_requests r WHERE r.owner=? ORDER BY r.created DESC',
       user,
     )
     const responses = await rows(
@@ -557,6 +557,15 @@ async function threadAction(path, b, user, sql) {
     const ev = await sql('SELECT * FROM board_events WHERE id=? AND request_id=?', str(b.event, 80), r.id).first()
     // Завершённая мастером работа: «Принять работу» закрывает заявку, «Есть замечания» возвращает.
     if (owner && ev && ev.kind === 'done') {
+      // Цену и сроки меняют до приёмки: пока есть открытые допработы, работу не принимают.
+      if (b.approve)
+        requireValue(
+          !(await sql(
+            "SELECT 1 AS ok FROM board_events WHERE request_id=? AND kind='change' AND state='open'",
+            r.id,
+          ).first()),
+          'Сначала решите по предложенным допработам.',
+        )
       const updated = await sql(
         "UPDATE board_events SET state=?,seen=0 WHERE id=? AND state='open'",
         b.approve ? 'approved' : 'declined',
@@ -613,6 +622,8 @@ async function threadAction(path, b, user, sql) {
     requireValue(started, 'Сначала откройте обсуждение.')
   } else if (kind === 'change' || kind === 'pin' || kind === 'fix') {
     requireValue(selected && (kind !== 'change' || !owner), 'Действие доступно участникам назначенной работы.')
+    // После приёмки цену и сроки не пересматривают — нужна новая заявка.
+    requireValue(kind !== 'change' || r.status !== 'done', 'Работа уже завершена. Опубликуйте новую заявку.')
   } else if (kind === 'done') {
     // Мастер сообщает о завершении; решение — за заказчиком.
     requireValue(selected && r.status === 'accepted', 'Завершить можно только принятую работу.')

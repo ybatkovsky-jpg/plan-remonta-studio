@@ -17,7 +17,7 @@ const eventNames = {
   pin: 'Метка на плане',
   fix: 'Ответ по замечанию',
   change: 'Дополнительные работы',
-  done: 'Работа завершена',
+  done: 'Работа выполнена',
   review: 'Отзыв заказчика',
 }
 const requestRecord = (id) =>
@@ -27,7 +27,10 @@ function requestOwner(r) {
 }
 const eventsFor = (id) => (market.events || []).filter((e) => e.request_id === id)
 function discussionActions(r, owner) {
-  const selected = owner ? r.status === 'accepted' : market.sent.some((x) => x.id === r.id && x.selected)
+  // После приёмки заявку не меняют: допработы и замечания на плане остаются для работ в исполнении.
+  const selected = owner
+    ? r.status === 'accepted'
+    : market.sent.some((x) => x.id === r.id && x.selected && x.status === 'accepted')
   return (
     '<div class="actions thread-actions">' +
     btn('Обсуждение', 'data-thread="' + r.id + '"') +
@@ -124,6 +127,10 @@ function detailText(e) {
       { open: 'ожидает решения', approved: 'согласовано', declined: 'отклонено' }[e.state]
     )
   if (e.kind === 'pin') return x.room + ' · ' + (e.state === 'approved' ? 'устранение подтверждено' : 'открыто')
+  if (e.kind === 'done')
+    return { open: 'ожидает приёмки заказчиком', approved: 'работа принята', declined: 'возвращена с замечаниями' }[
+      e.state
+    ]
   return ''
 }
 function eventHtml(e, r, owner) {
@@ -217,8 +224,11 @@ function thread(r) {
             .join('') +
           '</div>'
         : '') +
-      (!owner && r.selected && r.status === 'accepted'
+      (!owner && r.selected && r.status === 'accepted' && !events.some((e) => e.kind === 'done' && e.state === 'open')
         ? btn('Работа выполнена', 'data-event="done" data-r="' + r.id + '"', 'primary')
+        : '') +
+      (owner && r.status === 'done' && !r.review
+        ? btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary')
         : '') +
       (!owner && (events.length || r.selected || r.offer_id)
         ? btn('Ответить', 'data-event="reply" data-r="' + r.id + '"')
@@ -234,7 +244,7 @@ async function photoData(f) {
   if (data.length > 650000) throw Error('Выберите фото меньшего размера.')
   return data
 }
-function eventForm(kind, r, peer, pin, location) {
+function eventForm(kind, r, peer, pin, location, remark = false) {
   const owner = requestOwner(r),
     chosen = r.offers?.find((x) => x.id === r.chosen),
     my = market.sent.find((x) => x.id === r.id)
@@ -255,11 +265,12 @@ function eventForm(kind, r, peer, pin, location) {
       field('Новая дата завершения', input('end', 'type="date" required value="' + my.end + '"'))
   if (kind === 'pin')
     extras = field('Помещение', input('room', 'maxlength="70" required value="' + esc(location.room) + '"'))
+  // remark: заказчик вернул завершённую работу — сразу спрашиваем, что исправить.
   show(
-    eventNames[kind],
+    remark ? 'Замечания по работе' : eventNames[kind],
     extras +
       field(
-        kind === 'change' ? 'Что изменилось и почему' : 'Текст',
+        remark ? 'Что нужно исправить' : kind === 'change' ? 'Что изменилось и почему' : 'Текст',
         '<textarea name="note" required maxlength="1400" rows="3"></textarea>',
       ) +
       field('Фото для просмотра', input('photo', 'type="file" accept="image/*"')) +
@@ -288,7 +299,7 @@ function eventForm(kind, r, peer, pin, location) {
       await boardApi('/event', b)
       await refreshMarket()
       thread(requestRecord(r.id))
-      toast(owner ? 'Ответ передан мастеру' : 'Запись передана заказчику')
+      toast(remark ? 'Замечания отправлены мастеру' : owner ? 'Ответ передан мастеру' : 'Запись передана заказчику')
     },
     'Отправить',
   )
@@ -375,7 +386,11 @@ async function loadInbox(quiet = false) {
     for (const r of records) {
       const own = requestOwner(r),
         notes = eventsFor(r.id).filter((e) => !e.seen && Boolean(e.from_owner) !== own),
-        changes = eventsFor(r.id).filter((e) => own && e.kind === 'change' && e.state === 'open')
+        changes = eventsFor(r.id).filter((e) => own && e.kind === 'change' && e.state === 'open'),
+        // Приёмка, как и допработы, ждёт решения заказчика, даже если обсуждение уже открыто.
+        acceptances = eventsFor(r.id).filter((e) => own && e.kind === 'done' && e.state === 'open'),
+        done = eventsFor(r.id).filter((e) => e.kind === 'done').at(-1),
+        review = eventsFor(r.id).filter((e) => e.kind === 'review').at(-1)
       if (
         !own &&
         r.status === 'open' &&
@@ -390,7 +405,8 @@ async function loadInbox(quiet = false) {
             '</article>',
         )
       }
-      if (notes.length || changes.length)
+      // По своему отклику у мастера одна карточка — статус работы вместе с непрочитанным.
+      if ((notes.length || changes.length || acceptances.length) && !r.offer_id)
         list.push(
           '<article class="card"><h3>' +
             esc(r.title) +
@@ -398,8 +414,22 @@ async function loadInbox(quiet = false) {
             notes.length +
             ' · допработ на согласовании: ' +
             changes.length +
+            (acceptances.length ? ' · работ на приёмке: ' + acceptances.length : '') +
             '</p>' +
-            btn('Открыть обсуждение', 'data-thread="' + r.id + '"') +
+            btn(
+              acceptances.length ? 'Принять работу' : 'Открыть обсуждение',
+              'data-thread="' + r.id + '"',
+              acceptances.length ? 'primary' : '',
+            ) +
+            '</article>',
+        )
+      // Принятая работа без отзыва: напоминание держим месяц, чтобы список не стал вечным «должен».
+      if (own && r.status === 'done' && !r.review && done?.state === 'approved' && daysSince(done.created) < 30)
+        list.push(
+          '<article class="card"><h3>' +
+            esc(r.title) +
+            '</h3><p>Работа принята. Оставьте отзыв мастеру — он попадёт в карточку исполнителя в каталоге.</p>' +
+            btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary') +
             '</article>',
         )
       if (own && r.status === 'open' && r.offers.some((b) => !b.viewed))
@@ -412,14 +442,23 @@ async function loadInbox(quiet = false) {
         )
       if (!own && r.offer_id) {
         r.staleDays = staleDays(r)
+        // Мастер видит, что с его работой: передана на приёмку, возвращена, оценена.
+        const returned = done?.state === 'declined'
         list.push(
           '<article class="card"><h3>' +
             esc(r.title) +
             '</h3><p>' +
             esc(offerStateText(r)) +
             '</p>' +
+            (done?.state === 'open' ? '<p class="muted">Работа передана на приёмку — ждём решения заказчика</p>' : '') +
+            (returned ? '<p><b>Заказчик вернул работу — нужны исправления</b></p>' : '') +
+            (review ? '<p>Отзыв заказчика: ' + esc(review.note) + '</p>' : '') +
+            (notes.length ? '<p>Новых сообщений: ' + notes.length + '</p>' : '') +
             (r.staleDays
               ? '<p class="muted">Заказчик не отвечает ' + r.staleDays + ' ' + pluralDays(r.staleDays) + '.</p>'
+              : '') +
+            (returned || notes.length
+              ? btn('Открыть обсуждение', 'data-thread="' + r.id + '"', returned ? 'primary' : '')
               : '') +
             '</article>',
         )
@@ -436,8 +475,8 @@ async function loadInbox(quiet = false) {
 }
 // Статус отклика для мастера: итоговое событие переписки и срок тишины заказчика.
 function offerStateText(r) {
-  if (r.selected) return 'Вы выбраны'
-  if (r.status === 'accepted') return 'Выбран другой исполнитель'
+  if (r.selected) return r.status === 'done' ? 'Работа завершена' : 'Вы выбраны'
+  if (r.status === 'accepted' || r.status === 'done') return 'Выбран другой исполнитель'
   if (r.status === 'closed') return 'Поиск закрыт'
   const evs = eventsFor(r.id)
   const end = evs.at(-1)
@@ -445,6 +484,7 @@ function offerStateText(r) {
     return 'Нужно уточнение: вопрос заказчика ждёт ответа'
   return r.viewed ? 'КП просмотрено заказчиком' : 'КП отправлено, заказчик ещё не смотрел'
 }
+const daysSince = (created) => (Date.now() - Date.parse(created.replace(' ', 'T') + 'Z')) / 86400000
 function staleDays(r) {
   if (r.selected || r.status !== 'open') return 0
   const latest = eventsFor(r.id).at(-1)
@@ -500,9 +540,15 @@ document.addEventListener('click', async (e) => {
     if (d.map) return await pinMap(r)
     if (d.event) return eventForm(d.event, r, d.peer, d.pin)
     el.disabled = true
-    if (d.resolve) await boardApi('/resolve', { request: r.id, event: d.resolve, approve: d.choice === 'yes' })
+    let returned = null
+    if (d.resolve) {
+      await boardApi('/resolve', { request: r.id, event: d.resolve, approve: d.choice === 'yes' })
+      // «Есть замечания»: работа возвращена мастеру — сразу спрашиваем, что исправить.
+      if (d.choice !== 'yes') returned = eventsFor(r.id).find((e) => e.id === d.resolve && e.kind === 'done')
+    }
     if (d.clarify) await boardApi('/clarify', { request: r.id, event: d.clarify })
     await refreshMarket()
+    if (returned) return eventForm('reply', requestRecord(r.id), returned.public_id, null, null, true)
     if (dialog.open) thread(requestRecord(r.id))
     toast('Сохранено')
   } catch (err) {
