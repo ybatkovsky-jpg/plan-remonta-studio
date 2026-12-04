@@ -17,6 +17,8 @@ const eventNames = {
   pin: 'Метка на плане',
   fix: 'Ответ по замечанию',
   change: 'Дополнительные работы',
+  done: 'Работа завершена',
+  review: 'Отзыв заказчика',
 }
 const requestRecord = (id) =>
   [...market.mine, ...market.available, ...market.sent, ...(market.discussed || [])].find((r) => r.id === id)
@@ -162,6 +164,10 @@ function eventHtml(e, r, owner) {
     (owner && e.from_owner && e.kind === 'reply' && r.status === 'open'
       ? btn('Добавить текст в заявку', 'data-clarify="' + e.id + '"' + attr)
       : '') +
+    (owner && e.kind === 'done' && e.state === 'open'
+      ? btn('Принять работу', 'data-resolve="' + e.id + '" data-choice="yes"' + attr, 'primary') +
+        btn('Есть замечания', 'data-resolve="' + e.id + '"' + attr)
+      : '') +
     (owner && ['visit', 'pin'].includes(e.kind) && e.state === 'open'
       ? btn(
           e.kind === 'visit' ? 'Подтвердить дату' : 'Подтвердить устранение',
@@ -210,6 +216,9 @@ function thread(r) {
             .map((kind) => btn(eventNames[kind], 'data-event="' + kind + '" data-r="' + r.id + '"'))
             .join('') +
           '</div>'
+        : '') +
+      (!owner && r.selected && r.status === 'accepted'
+        ? btn('Работа выполнена', 'data-event="done" data-r="' + r.id + '"', 'primary')
         : '') +
       (!owner && (events.length || r.selected || r.offer_id)
         ? btn('Ответить', 'data-event="reply" data-r="' + r.id + '"')
@@ -451,14 +460,36 @@ const pluralDays = (n) =>
     : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)
       ? 'дня'
       : 'дней'
+// Отзыв заказчика: оценка и текст — после приёмки завершённой работы.
+function reviewForm(requestId) {
+  const r = requestRecord(requestId)
+  if (!r) return toast('Заявка не найдена. Обновите страницу.')
+  show(
+    'Отзыв о работе · ' + esc(r.title),
+    field(
+      'Оценка',
+      '<select name="rating">' +
+        [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => '<option value="' + n + '">' + n + ' / 10</option>').join('') +
+        '</select>',
+    ) + field('Отзыв', '<textarea name="text" maxlength="2000" rows="4" placeholder="Как прошла работа?"></textarea>'),
+    async (f) => {
+      await boardApi('/review', { request: r.id, rating: Number(f.get('rating')), text: f.get('text') || '' })
+      dialog.close()
+      render()
+      toast('Спасибо! Отзыв опубликован в карточке мастера')
+    },
+    'Опубликовать отзыв',
+  )
+}
 document.addEventListener('click', async (e) => {
   const el = e.target.closest(
-    '[data-thread],[data-map],[data-event],[data-resolve],[data-clarify],[data-compare],[data-window-start],[data-reset-window]',
+    '[data-thread],[data-map],[data-event],[data-resolve],[data-clarify],[data-compare],[data-window-start],[data-reset-window],[data-review]',
   )
   if (!el) return
   const d = el.dataset,
-    r = requestRecord(d.r || d.thread || d.map || d.compare)
+    r = requestRecord(d.r || d.thread || d.map || d.compare || d.review)
   try {
+    if (d.review) return reviewForm(d.review)
     if (d.windowStart || el.hasAttribute('data-reset-window')) {
       searchWindow = d.windowStart ? { start: d.windowStart, end: d.windowEnd } : null
       page = 'board'

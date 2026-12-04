@@ -65,6 +65,9 @@ export function api(env, handler = worker) {
     accept: (user, body, options) => post('/accept', user, body, options),
     close: (user, body, options) => post('/close', user, body, options),
     seen: (user, body, options) => post('/seen', user, body, options),
+    message: (user, body, options) => post('/event', user, body, options),
+    resolve: (user, body, options) => post('/resolve', user, body, options),
+    review: (user, body, options) => post('/review', user, body, options),
   }
 }
 
