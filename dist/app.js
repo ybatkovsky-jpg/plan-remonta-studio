@@ -296,10 +296,12 @@ function all() {
       }
   return [...new Map([...state.providers, ...cloud.directory, ...people].map((m) => [m.id, m])).values()].map((m) => {
     const values = totals.get(m.id) || []
-    const count = values.length + (m.rating ? 1 : 0)
+    // Рейтинг из каталога — среднее по нескольким отзывам, поэтому входит в общую оценку с их числом.
+    const weight = m.reviews || (m.rating ? 1 : 0)
+    const count = values.length + weight
     return {
       ...m,
-      rating: count ? (values.reduce((sum, r) => sum + r, 0) + (m.rating || 0)) / count : 0,
+      rating: count ? (values.reduce((sum, r) => sum + r, 0) + (m.rating || 0) * weight) / count : 0,
       demo: demoIds.has(m.id),
     }
   })
@@ -600,9 +602,30 @@ function iso() {
   )
 }
 
+// Работа, назначенная через заявку, живёт на доске: её состояние и приёмка — там же.
+function boardRequest(j, p) {
+  return j.boardAccepted ? market.mine.find((r) => r.project === p.id && r.job === j.id) : undefined
+}
+function boardStage(r) {
+  const events = (market.events || []).filter((e) => e.request_id === r.id)
+  return {
+    done: events.filter((e) => e.kind === 'done').at(-1),
+    review: events.filter((e) => e.kind === 'review').at(-1),
+  }
+}
+// Короткое состояние работы для списков; пусто, пока работа в исполнении.
+function boardState(r) {
+  const { done } = boardStage(r)
+  if (r.status === 'done') return 'принята'
+  if (r.status !== 'accepted') return r.status === 'open' ? 'поиск открыт заново' : 'поиск закрыт'
+  return done?.state === 'open' ? 'на приёмке' : done?.state === 'declined' ? 'возвращена с замечаниями' : ''
+}
 function workRow(j) {
   const [i, name] = trades[j.trade]
   const m = who(j.provider)
+  const p = project()
+  const request = m && p && boardRequest(j, p)
+  const stage = request ? boardState(request) : ''
   return (
     '<div class="work-row">' +
     icon(i) +
@@ -611,9 +634,14 @@ function workRow(j) {
     '</h3><span class="muted">' +
     esc(j.rooms.length ? j.rooms.join(', ') : 'весь объект') +
     (m ? ' · ' + esc(m.name) + ' · ' + fmt(j.date) : '') +
+    (stage ? ' · ' + stage : '') +
     '</span></div>' +
     btn('Состав', 'data-volumes="' + j.id + '"') +
-    btn(j.report ? 'Приёмка' : m ? 'Открыть' : 'Подобрать', 'data-job="' + j.id + '"') +
+    btn(
+      j.report || stage === 'на приёмке' ? 'Приёмка' : m ? 'Открыть' : 'Подобрать',
+      'data-job="' + j.id + '"',
+      stage === 'на приёмке' ? 'primary' : '',
+    ) +
     '</div>'
   )
 }
@@ -1386,11 +1414,23 @@ function nextDay(date) {
   d.setUTCDate(d.getUTCDate() + 1)
   return d.toISOString().slice(0, 10)
 }
+// Свои отзывы по заявкам этого исполнителя — из доски, когда каталог недоступен.
+function ownBoardReviews(id) {
+  return market.mine
+    .filter((r) => r.review && r.offers?.some((o) => o.id === r.chosen && 'board-' + o.public_id === id))
+    .map((r) => ({
+      rating: r.review,
+      text: (boardStage(r).review?.note || '').replace(/^Оценка \d+ из 10\.?\s*/, ''),
+      title: r.title,
+    }))
+}
 function person(id) {
   const m = who(id),
     p = project()
   if (!m || m.city !== p.city) return
   const recent = state.projects.flatMap((x) => x.jobs).filter((j) => j.provider === id && j.review)
+  // Отзывы по заявкам приходят из каталога; свои — с доски, пока каталог не загружен.
+  const online = m.reviewsList?.length ? m.reviewsList : ownBoardReviews(id)
   const dates = []
   for (
     let date = nextAvailable(m, day());
@@ -1431,8 +1471,70 @@ function person(id) {
       '<h3>Отзывы</h3>' +
       (m.review ? '<p class="muted">' + esc(m.review) + '</p>' : '') +
       recent.map((j) => '<p>★ ' + j.review.rating + ' / 10 · ' + esc(j.review.text) + '</p>').join('') +
-      (!recent.length && !m.review ? '<p class="muted">Отзывов пока нет.</p>' : '') +
+      online
+        .map(
+          (v) =>
+            '<p>★ ' +
+            v.rating +
+            ' / 10 · ' +
+            esc(v.text || 'Без текста') +
+            ' <span class="muted">' +
+            [v.title, v.date && ruDate(v.date)].filter(Boolean).map(esc).join(' · ') +
+            '</span></p>',
+        )
+        .join('') +
+      (!recent.length && !online.length && !m.review ? '<p class="muted">Отзывов пока нет.</p>' : '') +
       '</div>',
+  )
+}
+// Работа из заявки: акт и фотографии передаёт настоящий исполнитель в обсуждении,
+// поэтому кабинет показывает состояние доски, а не локальную форму акта.
+function onlineJob(name, j, m, r) {
+  const { done, review } = boardStage(r)
+  const head = '<p>' + esc(m?.name || '') + ' · ' + ruDate(j.date) + (j.endDate ? ' — ' + ruDate(j.endDate) : '') + '</p>'
+  if (r.status === 'done')
+    return show(
+      name,
+      head +
+        '<p>Работа принята.</p>' +
+        (review
+          ? '<p>★ ' +
+            r.review +
+            ' / 10 · ' +
+            esc(review.note.replace(/^Оценка \d+ из 10\.?\s*/, '') || 'Без текста') +
+            '</p>'
+          : btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary')) +
+        btn('Обсуждение', 'data-thread="' + r.id + '"'),
+    )
+  if (done?.state === 'open')
+    return show(
+      name,
+      head +
+        '<p>Исполнитель передал работу на приёмку. Акт и фотографии — в обсуждении.</p>' +
+        btn('Принять работу', 'data-resolve="' + done.id + '" data-choice="yes" data-r="' + r.id + '"', 'primary') +
+        btn('Есть замечания', 'data-resolve="' + done.id + '" data-r="' + r.id + '"') +
+        btn('Обсуждение', 'data-thread="' + r.id + '"'),
+    )
+  // Работа была завершена и опубликована заново (или поиск по ней закрыт) — прежний исполнитель уже не при чём.
+  if (r.status !== 'accepted')
+    return show(
+      name,
+      head +
+        '<p class="muted">' +
+        (r.status === 'open' ? 'Поиск по этой работе открыт заново. Предложения — в заявке.' : 'Поиск по этой работе закрыт.') +
+        '</p>' +
+        (r.status === 'open' ? btn('К заявке', 'data-board="open"', 'primary') : '') +
+        btn('Обсуждение', 'data-thread="' + r.id + '"'),
+    )
+  return show(
+    name,
+    head +
+      '<p class="muted">' +
+      (done?.state === 'declined'
+        ? 'Работа возвращена с замечаниями — исполнитель дорабатывает.'
+        : 'Работа в исполнении. Акт и фотографии исполнитель передаст в обсуждении заявки.') +
+      '</p>' +
+      btn('Обсуждение', 'data-thread="' + r.id + '"', 'primary'),
   )
 }
 function job(id) {
@@ -1470,6 +1572,8 @@ function job(id) {
       )
     return show(name, details)
   }
+  const request = boardRequest(j, p)
+  if (request) return onlineJob(name, j, m, request)
   if (m) {
     if (state.user.role === 'Заказчик' || (!m.demo && state.user.id !== m.id))
       return show(

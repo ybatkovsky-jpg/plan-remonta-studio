@@ -92,13 +92,19 @@ export async function workspace(request, env) {
       }
       if (path === 'directory') {
         // Настоящий рейтинг мастера — из принятых заказчиком работ (board_reviews).
+        // Тексты отзывов уходят с рейтингом: их читают в карточке исполнителя, аккаунт заказчика не раскрывается.
         const data = await list(
-          'SELECT p.public_id,p.name,p.skills,p.city,c.details,(SELECT ROUND(AVG(rating),1) FROM board_reviews WHERE master=p.account) AS rating,(SELECT COUNT(*) FROM board_reviews WHERE master=p.account) AS reviews FROM board_profiles p LEFT JOIN professional_cards c ON c.owner=p.account WHERE p.city=? AND p.account<>? ORDER BY p.name',
+          "SELECT p.public_id,p.name,p.skills,p.city,c.details,(SELECT ROUND(AVG(rating),1) FROM board_reviews WHERE master=p.account) AS rating,(SELECT COUNT(*) FROM board_reviews WHERE master=p.account) AS reviews,(SELECT json_group_array(json_object('rating',v.rating,'text',v.text,'date',substr(v.created,1,10),'title',q.title)) FROM board_reviews v JOIN board_requests q ON q.id=v.request_id WHERE v.master=p.account) AS reviews_json FROM board_profiles p LEFT JOIN professional_cards c ON c.owner=p.account WHERE p.city=? AND p.account<>? ORDER BY p.name",
           url.searchParams.get('city') || '',
           user,
         )
         return send(
-          data.map(({ details, ...p }) => ({ ...p, skills: JSON.parse(p.skills), ...JSON.parse(details || '{}') })),
+          data.map(({ details, reviews_json, ...p }) => ({
+            ...p,
+            skills: JSON.parse(p.skills),
+            ...JSON.parse(details || '{}'),
+            reviewsList: JSON.parse(reviews_json || '[]'),
+          })),
         )
       }
       if (path === 'portrait') {
