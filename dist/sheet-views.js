@@ -4,8 +4,20 @@ function wallApertures(plan,room,a,b){
   return plan.openings.filter(o=>plannerWallKey(a,b)===[o.from,o.to].sort().join('|')).map(o=>{
     const start=o.from===a.node?o.offset:length-o.offset-o.w
     const sill=o.kind==='window'?(o.sill??Math.min(.9,room.height-o.h)):0
-    return {start,end:start+o.w,sill,head:sill+o.h,kind:o.kind,estimated:o.kind==='window' && o.sill==null}
+    return {id:o.id,start,end:start+o.w,sill,head:sill+o.h,kind:o.kind,estimated:o.kind==='window' && o.sill==null}
   }).sort((u,v)=>u.start-v.start)
+}
+// a and b follow the wall numbering convention on the plan (left to right, or top to bottom).
+function roomOpeningOffsets(plan,room,face,a,b){
+  const axisLength=length2d(a,b)
+  const project=p=>((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/axisLength
+  const start=Math.min(project(face.start),project(face.end)),end=start+face.length
+  const cuts=wallApertures(plan,room,a,b).map(cut=>{
+    const before=cut.start-start,after=end-cut.end
+    const fits=before>=-1e-8 && after>=-1e-8
+    return {...cut, fits, before:fits?rnd(Math.max(0,before)):null, after:fits?rnd(Math.max(0,after)):null}
+  })
+  return {start,end,cuts}
 }
 function drawElevations(stage,plan,room){
   const wallNumbers=new Map([...wallInventory(plan).keys()].map((key,i)=>[key,i+1]))
@@ -22,14 +34,12 @@ function drawElevations(stage,plan,room){
     figure.append(caption);stage.append(figure)
     const svg=plannerSvg(figure,'svg',{viewBox:[-.2,-.2,length+.4,h+.4].join(' '),'aria-label':caption.textContent,class:'wall-elevation'})
     const face=faces[i]
-    const axisX=p=>((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/length
-    const x1=Math.min(axisX(face.start),axisX(face.end)),x2=x1+face.length
+    const {start:x1,end:x2,cuts}=roomOpeningOffsets(plan,room,face,a,b)
     const left=Math.min(0,x1)-.2,right=Math.max(length,x2)+.2
     svg.setAttribute('viewBox',[left,-.43,right-left,h+.63].join(' '))
     plannerSvg(svg,'path',{d:'M'+x1+' -.09v-.12H'+x2+'v.12',fill:'none',stroke:'#416756','stroke-width':.018})
     plannerSvg(svg,'text',{x:(x1+x2)/2,y:-.25,'font-size':.12,'text-anchor':'middle'}).textContent=rnd(face.length)+' м внутри'
     plannerSvg(svg,'rect',{width:length,height:h,fill:'#ecebe3',stroke:'#516056','stroke-width':.025})
-    const cuts=wallApertures(plan,room,a,b)
     cuts.forEach(c=>plannerSvg(svg,'rect',{x:c.start,y:h-c.head,width:c.end-c.start,height:c.head-c.sill,fill:c.kind==='door'?'white':'#cfe8ed',stroke:'#486167','stroke-width':.025}))
     for(const [index,f] of (plan.fixtures||[]).entries()){
       if(f.room!==room.id||!f.to||plannerWallKey(a,b)!==[f.from,f.to].sort().join('|')||!sheetPosition(plan,f))continue
@@ -39,8 +49,11 @@ function drawElevations(stage,plan,room){
     }
     for(const c of cuts){
       const size=document.createElement('p')
-      size.textContent=(c.kind==='door'?'Дверь':'Окно')+' · '+rnd(c.end-c.start)+' × '+rnd(c.head-c.sill)+' м · от левого (для вертикальной — верхнего) конца '+rnd(c.start)+' м'+(c.kind==='window'?' · подоконник '+rnd(c.sill)+' м'+(c.estimated?' (условно)':''):'')
-      figure.append(size)
+      const number=plan.openings.findIndex(o=>o.id===c.id)+1
+      size.textContent='П'+number+' · '+(c.kind==='door'?'Дверь':'Окно')+' · '+rnd(c.end-c.start)+' × '+rnd(c.head-c.sill)+' м'+(c.kind==='window'?' · подоконник '+rnd(c.sill)+' м'+(c.estimated?' (условно)':''):'')
+      const offsets=document.createElement('p')
+      offsets.textContent=c.fits?'От внутренних углов до ближайшего края проёма: слева '+c.before+' м, справа '+c.after+' м (по развёртке).':'Проём выходит за внутренний угол. Проверьте отступ и толщину примыкающей стены.'
+      figure.append(size,offsets)
     }
     const finish=(plan.materials||[]).filter(m=>m.room===room.id&&m.surface==='walls').map(m=>m.name)
     if(finish.length)caption.append(' · '+finish.join(', '))

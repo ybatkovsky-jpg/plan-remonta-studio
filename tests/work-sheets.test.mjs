@@ -35,6 +35,17 @@ test('развёртки обеих сторон используют обмер
   plan.openings[0].sill=1.5
   assert.throws(()=>model.plannerCheckOpenings(plan.rooms,plan.openings))
 })
+test('привязки окна учитывают обе примыкающие стены и обратное направление замера',()=>{
+  const plan=survey()
+  plan.wallWidths={'n0|n3':200,'n1|n2':400,'n0|n1':100}
+  const row=()=>model.workDataTables(plan,[]).find(t=>t.name==='Привязки проёмов').rows[0]
+  assert.deepEqual(Array.from(row().slice(4,7)),[.3,1.2,2.2])
+  Object.assign(plan.openings[0],{from:'n1',to:'n0',offset:2.4})
+  assert.deepEqual(Array.from(row().slice(4,7)),[.3,1.2,2.2])
+  plan.openings[0].offset=.05
+  assert.equal(row()[4],null)
+  assert.match(row()[7],/выходит за внутренний угол/)
+})
 test('чистовая ведомость вычитает проём и округляет закупку до упаковок',()=>{
   const plan=survey(),room=plan.rooms[0]
   assert.equal(model.sheetMetrics(plan,room).walls,36.24)

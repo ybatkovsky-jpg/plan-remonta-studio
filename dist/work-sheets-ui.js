@@ -23,6 +23,7 @@ function workDataTables(plan, workRows) {
   const materials=materialLines(plan)
   const walls=[...wallInventory(plan).values()]
   const wallNumbers=new Map(walls.map((w,i)=>[w.key,i+1]))
+  const openingNumbers=new Map(plan.openings.map((o,i)=>[o.id,i+1]))
   return [
     {name:'Объёмы', headers:['Помещение','Пол, м²','Потолок, м²','Периметр, м','Стены, м²','Плинтус, м'],
       rows:plan.rooms.filter(r=>r.closed).map(r=>{const m=sheetMetrics(plan,r);return [r.name,m.floor,m.ceiling,m.perimeter,m.walls,m.baseboard]})},
@@ -42,6 +43,15 @@ function workDataTables(plan, workRows) {
         const w=walls[index]
         return [i+1,o.kind==='door'?'Дверь':'Окно',index+1,o.w,o.h,w?rnd(w.a.node===o.from?o.offset:length2d(w.a,w.b)-o.offset-o.w):null,o.kind==='window'?o.sill??'Не измерен':'—']
       })},
+    {name:'Привязки проёмов',headers:['Помещение','Стена','Проём','Тип','От левого угла до проёма, м','Ширина проёма, м','От проёма до правого угла, м','Примечание'],
+      rows:plan.rooms.filter(room=>room.closed).flatMap(room=>plannerRoomFaces(room,plan.wallWidths).flatMap((face,i,faces)=>{
+        const n=wallNumbers.get(face.key),wall=walls[n-1]
+        const adjacent=[faces[(i+faces.length-1)%faces.length],face,faces[(i+1)%faces.length]]
+        const missing=adjacent.filter(f=>!plan.wallWidths?.[f.key]).map(f=>'С'+wallNumbers.get(f.key))
+        const note=missing.length?'Принято 0 мм: '+missing.join(', '):'По внутренней грани'
+        return roomOpeningOffsets(plan,room,face,wall.a,wall.b).cuts.map(c=>[room.name,'С'+n,'П'+openingNumbers.get(c.id),
+          c.kind==='door'?'Дверь':'Окно',c.before,rnd(c.end-c.start),c.after,c.fits?note:'Проём выходит за внутренний угол'])
+      }))},
     {name:'Оснащение',headers:['№','Помещение','Предмет','Стена','От левого (верхнего) конца, м','X, м','Y, м','Высота, м','Ширина × глубина, м','Поворот, °','Группа'],
       rows:(plan.fixtures||[]).map((f,i)=>{
         const pos=sheetPosition(plan,f),number=f.to?wallNumbers.get([f.from,f.to].sort().join('|')):null

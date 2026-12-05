@@ -8,18 +8,24 @@ function plannerSvg(parent, tag, attributes = {}) {
   return node
 }
 
-async function plannerUnderlay(file) {
-  if (file.size > maxPlannerFileSize) throw Error('Выберите файл размером до 10 МБ.')
+async function plannerUnderlay(file, choosePage) {
+  const isPdf=file.type==='application/pdf' || /\.pdf$/i.test(file.name)
+  const limit=isPdf?64*1024*1024:maxPlannerFileSize
+  if(file.size>limit)throw Error('Выберите файл размером до '+(isPdf?64:10)+' МБ.')
+  let pageNumber
   const canvas = document.createElement('canvas')
   const context = canvas.getContext('2d', { alpha: false })
-  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+  if (isPdf) {
     const pdfjs = await import('./vendor/pdf.js')
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf-worker.js', location.href).href
     const task = pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, useSystemFonts: true })
     try {
-      const page = await (await task.promise).getPage(1)
+      const pdf=await task.promise
+      pageNumber=pdf.numPages===1?1:await choosePage(pdf)
+      if(!pageNumber)return null
+      const page = await pdf.getPage(pageNumber)
       const unit = page.getViewport({ scale: 1 })
-      const viewport = page.getViewport({ scale: Math.min(2, 1400 / Math.max(unit.width, unit.height)) })
+      const viewport = page.getViewport({ scale: 2400 / Math.max(unit.width, unit.height) })
       canvas.width = Math.ceil(viewport.width)
       canvas.height = Math.ceil(viewport.height)
       await page.render({ canvasContext: context, viewport }).promise
@@ -40,7 +46,7 @@ async function plannerUnderlay(file) {
       bitmap.close()
     }
   }
-  return { data: canvas.toDataURL('image/jpeg', 0.78), ratio: canvas.width / canvas.height }
+  return { data: canvas.toDataURL('image/jpeg', 0.85), ratio: canvas.width / canvas.height, ...(isPdf?{pageNumber}:{}) }
 }
 
 function plannerDocument(saved) {
@@ -226,7 +232,11 @@ function openApartmentPlanner() {
     '<p>Загрузите план, чтобы обвести комнаты поверх него. Если плана нет, начните с пустого листа.</p>' +
     '<div class="planner-start-actions"><button type="button" class="button primary" data-upload>Загрузить план</button>' +
     '<button type="button" class="button" data-start-blank>Начать с пустого листа</button></div>' +
-    '<small>JPG, PNG, WebP или первая страница PDF</small></div>' +
+    '<small>JPG, PNG, WebP или страница из PDF-альбома</small></div>' +
+    '<section data-pdf-picker hidden><h3>Выберите страницу PDF</h3><label>Страница <select data-pdf-page></select></label>' +
+    '<div><canvas data-page-preview style="max-width:100%;height:auto" aria-label="Предпросмотр страницы"></canvas></div>' +
+    '<button type="button" class="button primary" data-page-ok>Использовать эту страницу</button> ' +
+    '<button type="button" class="button" data-page-cancel>Отмена</button></section>' +
     '<div class="planner-step" data-plan-step hidden><div class="planner-step-copy">' +
     '<h3 data-plan-title></h3><p id="planner-hint" data-plan-hint></p></div>' +
     '<div class="planner-step-actions">' +
@@ -1316,6 +1326,48 @@ function openApartmentPlanner() {
       applyScale()
     }
   }
+  function choosePdfPage(pdf) {
+    if(!dialog.open || !panel.isConnected)return null
+    const picker=get('[data-pdf-picker]'),select=get('[data-pdf-page]'),preview=get('[data-page-preview]')
+    select.replaceChildren(...Array.from({length:pdf.numPages},(_,i)=>new Option((i+1)+' из '+pdf.numPages,String(i+1))))
+    picker.hidden=false
+    picker.scrollIntoView({block:'nearest'})
+    select.focus()
+    return new Promise(resolve=>{
+      let ticket=0,renderTask
+      const ok=get('[data-page-ok]')
+      function finish(number){
+        ticket++;renderTask?.cancel();picker.hidden=true
+        dialog.removeEventListener('close',cancel)
+        select.onchange=ok.onclick=get('[data-page-cancel]').onclick=null
+        resolve(number)
+      }
+      const cancel=()=>finish(null)
+      async function refresh(){
+        const request=++ticket
+        renderTask?.cancel()
+        ok.disabled=true
+        preview.hidden=true
+        try{
+          const page=await pdf.getPage(Number(select.value))
+          if(request!==ticket)return
+          const unit=page.getViewport({scale:1}),viewport=page.getViewport({scale:520/Math.max(unit.width,unit.height)})
+          const buffer=document.createElement('canvas')
+          buffer.width=Math.ceil(viewport.width);buffer.height=Math.ceil(viewport.height)
+          renderTask=page.render({canvasContext:buffer.getContext('2d'),viewport})
+          await renderTask.promise
+          if(request!==ticket)return
+          preview.width=buffer.width;preview.height=buffer.height
+          preview.getContext('2d').drawImage(buffer,0,0)
+          preview.hidden=false;ok.disabled=false
+        }catch(error){if(request===ticket)message(error.message||'Не удалось показать страницу.')}
+      }
+      dialog.addEventListener('close',cancel,{once:true})
+      select.onchange=refresh;ok.onclick=()=>finish(Number(select.value))
+      get('[data-page-cancel]').onclick=cancel
+      refresh()
+    })
+  }
   get('[name=planner-file]').onchange = async (event) => {
     const input = event.target
     const [file] = input.files
@@ -1324,11 +1376,12 @@ function openApartmentPlanner() {
     render()
     message('Загружаем подложку…')
     try {
-      const image = await plannerUnderlay(file)
+      const image = await plannerUnderlay(file,choosePdfPage)
+      if(!image || !panel.isConnected || !dialog.open){message();return}
       remember()
       draft.underlay = { ...image, width: Math.min(11, 7 * image.ratio), x: 0.5, y: 0.5 }
       startCalibration()
-      if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) message('Загружена первая страница PDF.')
+      if (image.pageNumber) message('Загружена страница PDF № '+image.pageNumber+'. Укажите известный отрезок для масштаба.')
     } catch (error) {
       message(error.message || 'Не удалось прочитать файл.')
     } finally {
