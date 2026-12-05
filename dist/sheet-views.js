@@ -9,14 +9,25 @@ function wallApertures(plan,room,a,b){
 }
 function drawElevations(stage,plan,room){
   const wallNumbers=new Map([...wallInventory(plan).keys()].map((key,i)=>[key,i+1]))
+  const faces=plannerRoomFaces(room,plan.wallWidths)
   room.points.forEach((start,i)=>{
     const end=room.points[(i+1)%room.points.length]
     const [a,b]=(start.x<end.x || start.x===end.x && start.y<end.y)?[start,end]:[end,start]
     const length=length2d(a,b),h=room.height
     const figure=document.createElement('figure'),caption=document.createElement('figcaption')
-    caption.textContent=room.name+' · Стена С'+wallNumbers.get(plannerWallKey(a,b))+' · '+rnd(length)+' × '+h+' м'
+    caption.textContent=room.name+' · Стена С'+wallNumbers.get(plannerWallKey(a,b))+' · по оси '+rnd(length)+' м · внутренняя грань '+rnd(faces[i].length)+' м · высота '+h+' м'
+    const adjacent=[faces[(i+faces.length-1)%faces.length],faces[i],faces[(i+1)%faces.length]]
+    const missing=adjacent.filter(face=>!plan.wallWidths?.[face.key]).map(face=>'С'+wallNumbers.get(face.key))
+    if(missing.length)caption.append(' · Для '+missing.join(', ')+' в расчёте принято 0 мм')
     figure.append(caption);stage.append(figure)
     const svg=plannerSvg(figure,'svg',{viewBox:[-.2,-.2,length+.4,h+.4].join(' '),'aria-label':caption.textContent,class:'wall-elevation'})
+    const face=faces[i]
+    const axisX=p=>((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/length
+    const x1=Math.min(axisX(face.start),axisX(face.end)),x2=x1+face.length
+    const left=Math.min(0,x1)-.2,right=Math.max(length,x2)+.2
+    svg.setAttribute('viewBox',[left,-.43,right-left,h+.63].join(' '))
+    plannerSvg(svg,'path',{d:'M'+x1+' -.09v-.12H'+x2+'v.12',fill:'none',stroke:'#416756','stroke-width':.018})
+    plannerSvg(svg,'text',{x:(x1+x2)/2,y:-.25,'font-size':.12,'text-anchor':'middle'}).textContent=rnd(face.length)+' м внутри'
     plannerSvg(svg,'rect',{width:length,height:h,fill:'#ecebe3',stroke:'#516056','stroke-width':.025})
     const cuts=wallApertures(plan,room,a,b)
     cuts.forEach(c=>plannerSvg(svg,'rect',{x:c.start,y:h-c.head,width:c.end-c.start,height:c.head-c.sill,fill:c.kind==='door'?'white':'#cfe8ed',stroke:'#486167','stroke-width':.025}))

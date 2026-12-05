@@ -5,13 +5,27 @@ import { runInNewContext } from 'node:vm'
 
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory})',
+  '\n;({wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
   return {version:3,rooms:[{id:'room',name:'Кухня',points,closed:true,height:2.7}],
     openings:[{id:'window',from:'n0',to:'n1',offset:.4,w:1.2,h:1.3,sill:1,kind:'window',inside:1,swing:1}]}
 }
+test('грани и уступ дают внутренний периметр при обоих направлениях обхода',()=>{
+  const plan=survey(),room=plan.rooms[0]
+  room.points.splice(1,0,{x:2,y:0,node:'mid'})
+  plan.openings=[]
+  plan.wallWidths={'mid|n0':200,'mid|n1':400,'n1|n2':200,'n2|n3':200,'n0|n3':200}
+  for(let turn=0;turn<2;turn++){
+    const rows=model.workDataTables(plan,[]).find(t=>t.name==='Грани по комнатам').rows
+    assert.deepEqual(Array.from(rows,r=>r[3]).sort(),[1.9,1.9,2.7,2.8,3.8])
+    assert.equal(rows.reduce((n,r)=>n+r[4],0),.1)
+    assert.ok(Math.abs(rows.reduce((n,r)=>n+r[3]+r[4],0)-model.sheetMetrics(plan,room).perimeter)<1e-8)
+    room.points.reverse()
+  }
+})
+
 test('развёртки обеих сторон используют обмеренный подоконник и правильный отступ',()=>{
   const plan=survey(),room=plan.rooms[0],[a,b]=room.points
   assert.equal(model.wallApertures(plan,room,a,b)[0].start,.4)

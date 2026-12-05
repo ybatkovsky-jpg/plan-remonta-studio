@@ -69,9 +69,9 @@ function plannerWallKey(a, b) {
 
 // Intersect the inward faces of consecutive walls. A thickness change on a
 // straight run adds a return between the two parallel faces.
-function plannerInsidePoints(room, widths = {}) {
+function plannerInsideCorners(room, widths = {}) {
   const ring = room.points
-  if (!ring.some((a, i) => widths[plannerWallKey(a, ring[(i + 1) % ring.length])])) return ring
+  if (!ring.some((a, i) => widths[plannerWallKey(a, ring[(i + 1) % ring.length])])) return ring.map(p => [p])
   const side = plannerWinding(ring)
   const edges = ring.map((a, i) => {
     const b = ring[(i + 1) % ring.length]
@@ -95,7 +95,21 @@ function plannerInsidePoints(room, widths = {}) {
       throw Error('При такой толщине внутренний контур комнаты исчезает.')
     }
   }
-  return corners.flat()
+  return corners
+}
+
+function plannerInsidePoints(room, widths) {
+  return plannerInsideCorners(room, widths).flat()
+}
+
+function plannerRoomFaces(room, widths) {
+  const corners = plannerInsideCorners(room, widths)
+  return room.points.map((a, i) => {
+    const next = (i + 1) % corners.length
+    const start = corners[i].at(-1), end = corners[next][0]
+    return { key: plannerWallKey(a, room.points[next]), start, end,
+      length: length2d(start, end), cornerReturn: length2d(corners[i][0], start) }
+  })
 }
 
 function plannerMoveNodes(rooms, changes) {
