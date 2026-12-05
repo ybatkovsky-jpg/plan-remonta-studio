@@ -621,7 +621,11 @@ async function threadAction(path, b, user, sql) {
       linked || (await sql('SELECT id FROM board_events WHERE request_id=? AND peer=?', r.id, profile.account).first())
     requireValue(started, 'Сначала откройте обсуждение.')
   } else if (kind === 'change' || kind === 'pin' || kind === 'fix') {
-    requireValue(selected && (kind !== 'change' || !owner), 'Действие доступно участникам назначенной работы.')
+    // Допработу предлагает и по замечанию отвечает исполнитель; заказчик создаёт замечания и решает по ним.
+    requireValue(
+      selected && (kind !== 'change' || !owner) && (kind !== 'fix' || !owner),
+      'Действие доступно участникам назначенной работы.',
+    )
     // После приёмки цену и сроки не пересматривают — нужна новая заявка.
     requireValue(kind !== 'change' || r.status !== 'done', 'Работа уже завершена. Опубликуйте новую заявку.')
   } else if (kind === 'done') {
