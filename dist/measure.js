@@ -1,7 +1,7 @@
 const numberField=(name,value='',min='.001')=>input(name,'type="number" step="any" min="'+min+'" value="'+esc(value)+'"');
 function measureList(){
- const p=project(),rooms=p.measures||[];
- show('Обмеры помещений','<p>Для прямоугольной комнаты достаточно длины и ширины. Для сложной формы обведите внутренний контур на плане с известным размером.</p>'+btn('Добавить комнату','data-measure="add"','primary')+(resumeRequest?btn('Вернуться к заявке','data-resume-request'):'')+rooms.map(r=>'<div class="work-row"><div class="text"><h3>'+esc(r.name)+'</h3><small>Пол '+r.metrics.floor+' м² · Стены '+r.metrics.walls+' м²</small></div>'+btn('Обмер','data-measure="'+r.id+'"')+btn('Работы','data-room="'+esc(r.name)+'"')+'</div>').join(''));
+ const p=project(),rooms=projectMeasurements(p);
+ show('Обмеры помещений','<p>Для прямоугольной комнаты достаточно длины и ширины. Для сложной формы обведите внутренний контур на плане с известным размером.</p>'+btn('Добавить комнату','data-measure="add"','primary')+(resumeRequest?btn('Вернуться к заявке','data-resume-request'):'')+rooms.map(r=>'<div class="work-row"><div class="text"><h3>'+esc(r.name)+'</h3><small>Пол '+r.metrics.floor+' м² · Стены '+r.metrics.walls+' м²</small></div>'+(r.source==='apartment-plan'?btn('На плане','data-apartment-plan'):btn('Обмер','data-measure="'+r.id+'"'))+btn('Работы','data-room="'+esc(r.name)+'"')+'</div>').join(''));
 }
 function roomEditor(id){
  const p=project(),old=p.measures?.find(r=>r.id===id);

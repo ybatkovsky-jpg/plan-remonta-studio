@@ -132,8 +132,14 @@ test('план и вложения доступны участникам наз�
   await a.offer('m', offerData({ request: r }))
   await a.accept('customer', { request: r, offer: (await board(a, 'm')).sent[0].offer_id })
   const data = 'data:image/jpeg;base64,/9j/AAAA'
-  assert.equal((await call('work/plan', 'customer', { request: r, data })).status, 200)
-  assert.equal((await (await call('work/plan?request=' + r, 'm')).json()).data, data)
+  assert.equal((await call('work/plan', 'customer', { request: r, data, revisionTitle: 'Ревизия 1' })).status, 200)
+  const shared = await (await call('work/plan?request=' + r, 'm')).json()
+  assert.equal(shared.data, data)
+  assert.equal(shared.revisionTitle, 'Ревизия 1')
+  assert.equal((await call('work/plan', 'customer', { request: r, data })).status, 409)
+  assert.equal((await call('board/event', 'm', { request: r, kind: 'pin', map: 'actual', room: 'Кухня', x: .2, y: .6, note: 'Проверить розетку' })).status, 200)
+  const pin = await env.DB.prepare("SELECT extra FROM board_events WHERE request_id=? AND kind='pin'").bind(r).first()
+  assert.equal(JSON.parse(pin.extra).revisionKey, shared.revisionKey)
   assert.equal((await call('work/plan?request=' + r, 'other')).status, 403)
 })
 test('суточные лимиты переписки действуют при параллельной отправке', async () => {

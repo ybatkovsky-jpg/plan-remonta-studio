@@ -1,0 +1,265 @@
+function sheetTable(headers, rows) {
+  const table=document.createElement('table')
+  table.className='work-table'
+  const head=table.createTHead().insertRow()
+  for(const name of headers){const th=document.createElement('th');th.textContent=name;head.append(th)}
+  const body=table.createTBody()
+  for(const row of rows){const tr=body.insertRow();for(const value of row)tr.insertCell().textContent=value??'—'}
+  return table
+}
+function workRowsForProject(p) {
+  const rates={...(state.rateCards?.[state.user.id]||{}), ...(market.rates||{})}
+  const measured=projectMeasurements(p)
+  return p.jobs.flatMap((job)=>jobQuantities(p,job).map((row,i)=>{
+    const rate=rates[job.trade+':'+i]
+    const price=rate==null?null:rate/100
+    return [trades[job.trade][1],job.rooms.join(', ')||'Весь объект',row.label,row.unit,row.qty,price,
+      price!=null&&row.qty!=null?Math.round(row.qty*price*100)/100:null,
+      job.volumes?.[i]!=null?'Введено вручную':row.qty==null?'Требуется обмер или ввод':
+      [...new Set(measured.filter(r=>!job.rooms.length||job.rooms.includes(r.name)).map(r=>r.source==='apartment-plan'?'План квартиры':'Ручной обмер'))].join(' + ')]
+  }))
+}
+function workDataTables(plan, workRows) {
+  const materials=materialLines(plan)
+  const walls=[...wallInventory(plan).values()]
+  const wallNumbers=new Map(walls.map((w,i)=>[w.key,i+1]))
+  return [
+    {name:'Объёмы', headers:['Помещение','Пол, м²','Потолок, м²','Периметр, м','Стены, м²','Плинтус, м'],
+      rows:plan.rooms.filter(r=>r.closed).map(r=>{const m=sheetMetrics(plan,r);return [r.name,m.floor,m.ceiling,m.perimeter,m.walls,m.baseboard]})},
+    {name:'Стены',headers:['Стена','Помещения','Длина по оси, м','Толщина, мм'],
+      rows:walls.map((wall,i)=>[i+1,plan.rooms.filter(r=>plannerSharesWall(r,wall.a,wall.b)).map(r=>r.name).join(' / '),rnd(length2d(wall.a,wall.b)),wall.width?Math.round(wall.width*1000):'Не задана'])},
+    {name:'Проёмы',headers:['Проём','Тип','Стена','Ширина, м','Высота, м','От левого (для вертикальной — верхнего) конца, м','Подоконник, м'],
+      rows:plan.openings.map((o,i)=>{
+        const index=wallNumbers.get([o.from,o.to].sort().join('|'))-1
+        const w=walls[index]
+        return [i+1,o.kind==='door'?'Дверь':'Окно',index+1,o.w,o.h,w?rnd(w.a.node===o.from?o.offset:length2d(w.a,w.b)-o.offset-o.w):null,o.kind==='window'?o.sill??'Не измерен':'—']
+      })},
+    {name:'Оснащение',headers:['№','Помещение','Предмет','Стена','От левого (верхнего) конца, м','X, м','Y, м','Высота, м','Ширина × глубина, м','Поворот, °','Группа'],
+      rows:(plan.fixtures||[]).map((f,i)=>{
+        const pos=sheetPosition(plan,f),number=f.to?wallNumbers.get([f.from,f.to].sort().join('|')):null
+        const wall=number?walls[number-1]:null
+        return [i+1,plan.rooms.find(r=>r.id===f.room)?.name??'Удалено',f.name,pos?number:'Требуется привязка',pos&&wall?rnd(length2d(wall.a,pos)):null,pos?rnd(pos.x):null,pos?rnd(pos.y):null,f.height,f.w+' × '+f.d,f.angle,f.group]
+      })},
+    {name:'Работы',headers:['Вид работ','Помещение','Операция','Ед.','Объём','Ставка, ₽','Сумма, ₽','Источник объёма'],rows:workRows},
+    {name:'Материалы',headers:['Помещение','Поверхность','Материал','Объём','Расход на ед.','Запас, %','В упаковке','Упаковок','Цена упаковки, ₽','Сумма, ₽'],
+      rows:materials.map(m=>[m.label,sheetSurfaces[m.surface],m.name,m.qty,m.usage,m.waste,m.pack,m.packs,m.price,m.sum])},
+    {name:'Итоги',headers:['Показатель','Значение'],rows:[
+      ['Работы с указанной ценой, ₽',rnd(workRows.reduce((n,r)=>n+(r[6]||0),0))],
+      ['Строк работ без суммы',workRows.filter(r=>r[6]==null).length],
+      ['Материалы, ₽',rnd(materials.reduce((n,m)=>n+m.sum,0))],
+    ]},
+  ]
+}
+function compactSheetPlan(plan) {
+  const { underlay, surveyReference, ...geometry } = plan
+  return structuredClone(geometry)
+}
+function openWorkSheets() {
+  const projectId=project()?.id
+  const p=project()
+  if(!p?.apartmentPlan?.rooms?.some(r=>r.closed)) return toast('Сначала сохраните в плане квартиры хотя бы одну замкнутую комнату.')
+  const variant=p.planVariantId||'base'
+  const variantName=p.planVariantName||'Исходный план'
+  const plan=plannerDocument(p.apartmentPlan)
+  plan.fixtures ||= []
+  plan.materials ||= []
+  const otherBase=readPlanVariants(p).find(v=>v.id==='base')?.plan
+  const base=compactSheetPlan(plan.surveyReference||p.surveyPlan||otherBase||plan)
+  const archives=[...(p.issuedAlbums||[])]
+  let sheet='layout', roomId=plan.rooms.find(r=>r.closed).id, selected='', placing=false, archive=null
+  const source=()=>archive?.plan||plan
+  const reference=()=>archive?.base||base
+  const workRows=()=>archive?.workRows||workRowsForProject({...p,apartmentPlan:plan})
+  const rooms=()=>source().rooms.filter(r=>r.closed)
+  const room=()=>rooms().find(r=>r.id===roomId)||rooms()[0]
+  const html='<section class="work-sheets"><div class="work-controls">'+
+    '<label>Лист<select data-sheet></select></label><label>Помещение<select data-sheet-room></select></label>'+
+    '<label>Ревизия<select data-archive></select></label></div>'+
+    '<p role="status" data-sheet-message></p><div data-work-drawing></div><div data-sheet-tools></div>'+
+    '<div class="work-controls"><button type="button" class="button" data-issue>Зафиксировать ревизию</button>'+
+    '<button type="button" class="button" data-album>Альбом / PDF</button>'+
+    '<button type="button" class="button" data-xlsx>Ведомости XLSX</button></div>'+
+    '<div data-album-options hidden></div></section>'
+  show('Рабочие листы · '+variantName,html,()=>{
+    if(project()?.id!==projectId || (project().planVariantId||'base')!==variant)throw Error('Вариант изменился. Откройте рабочие листы заново.')
+    project().apartmentPlan=plan
+    project().surveyPlan ||= base
+    project().issuedAlbums=archives
+    finish('Рабочие листы сохранены')
+  },'Сохранить листы')
+  // The geometry editor validates its own values. Unapplied inputs here are drafts.
+  dialog.querySelector('form').noValidate=true
+  const root=dialog.querySelector('.work-sheets'), get=s=>root.querySelector(s)
+  const status=get('[data-sheet-message]'), stage=get('[data-work-drawing]'), tools=get('[data-sheet-tools]')
+  const report=t=>{status.textContent=t}
+  function selectOptions(el,entries,value){
+    el.replaceChildren(...entries.map(([key,text])=>new Option(text,key)));el.value=value
+  }
+  function control(label,type,value,attrs={}){
+    const wrapper=document.createElement('label')
+    wrapper.textContent=label
+    const input=document.createElement('input')
+    input.type=type
+    input.value=value
+    Object.assign(input,attrs)
+    wrapper.append(input);tools.append(wrapper)
+    return input
+  }
+  function choice(label,entries,value){
+    const wrapper=document.createElement('label');wrapper.textContent=label
+    const select=document.createElement('select')
+    selectOptions(select,entries,value);wrapper.append(select);tools.append(wrapper);return select
+  }
+  function action(label,fn,where=tools){
+    const b=document.createElement('button');b.type='button';b.className='button';b.textContent=label
+    b.onclick=()=>{try{fn()}catch(e){report(e.message)}};where.append(b);return b
+  }
+  function fields(){
+    const item=plan.fixtures.find(v=>v.id===selected)
+    const catalog=sheetCatalog[sheet]
+    const defaults=item||{name:catalog[0][0],w:catalog[0][1],d:catalog[0][2],height:catalog[0][3],angle:0,group:''}
+    const kind=choice('Предмет',catalog.map(r=>[r[0],r[0]]),defaults.name)
+    const width=control('Ширина, м','number',defaults.w,{step:'any',min:'0.01'})
+    const depth=control('Глубина, м','number',defaults.d,{step:'any',min:'0.01'})
+    const height=control(sheet==='furniture'?'Высота, м':'Отметка от пола, м','number',defaults.height,{step:'any',min:'0'})
+    const angle=control('Поворот, °','number',defaults.angle,{step:'any'})
+    const group=control('Группа / обозначение','text',defaults.group,{maxLength:60})
+    kind.onchange=()=>{const v=catalog.find(r=>r[0]===kind.value);width.value=v[1];depth.value=v[2];height.value=v[3]}
+    function read(){
+      const w=width.valueAsNumber,d=depth.valueAsNumber,z=height.valueAsNumber,a=angle.valueAsNumber
+      if(!(w>0&&w<=20&&d>0&&d<=20&&z>=0&&z<=room().height&&Number.isFinite(a)))throw Error('Проверьте габариты, поворот и высоту относительно потолка.')
+      return {sheet,name:kind.value,w,d,height:z,angle:a%360,group:group.value.trim()}
+    }
+    const put=(point)=>{
+      const data=read()
+      const wallBound=sheet!=='furniture'&&!['Светильник','Ванна','Раковина'].includes(data.name)
+      const anchor=locateSheetItem(room(),point,wallBound)
+      if(item)Object.assign(item,data,anchor)
+      else{const next={id:uid(),...data,...anchor};plan.fixtures.push(next);selected=next.id}
+      placing=false;report('Положение сохранено на листе.');render()
+    }
+    action(item?'Переместить на плане':'Поставить на план',()=>{
+      read();placing=true;report('Щёлкните в выбранной комнате. Для настенной точки щёлкните рядом со стеной.')
+    })
+    if(item){
+      action('Применить свойства',()=>{Object.assign(item,read());report('Свойства обновлены.');render()})
+      action('Удалить предмет',()=>{plan.fixtures=plan.fixtures.filter(v=>v!==item);selected='';render()})
+      action('Новый предмет',()=>{selected='';render()})
+    }
+    return put
+  }
+  function finishFields(svg){
+    let areaBox=null, first=null, drawingZone=false
+    const surface=choice('Поверхность',Object.entries(sheetSurfaces),'floor')
+    const name=control('Материал','text','',{maxLength:80})
+    const zone=control('Объём зоны (пусто — вся поверхность)','number','',{min:'0.001',step:'any'})
+    const usage=control('Расход материала на м² или м','number','1',{min:'0.001',step:'any'})
+    const waste=control('Запас, %','number','0',{min:'0',step:'any'})
+    const pack=control('Количество в упаковке','number','1',{min:'0.001',step:'any'})
+    const price=control('Цена упаковки, ₽','number','0',{min:'0',step:'any'})
+    const resetBox=()=>{areaBox=null;first=null;drawingZone=false;zone.readOnly=false;zone.value='';svg.querySelector('[data-zone-preview]')?.remove()}
+    surface.onchange=resetBox
+    action('Отметить зону двумя углами',()=>{
+      if(!['floor','ceiling'].includes(surface.value))throw Error('На плане можно отметить зону пола или потолка.')
+      resetBox();drawingZone=true;report('Щёлкните по двум противоположным углам прямоугольной зоны внутри выбранной комнаты.')
+    })
+    svg.onclick=e=>{
+      if(!drawingZone)return
+      const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse())
+      if(!first){first=p;plannerSvg(svg,'circle',{cx:p.x,cy:p.y,r:.045,fill:'#407257','data-zone-preview':''});report('Выберите противоположный угол зоны.');return}
+      const origin=room().points[0],x=Math.min(first.x,p.x),y=Math.min(first.y,p.y)
+      const box={from:origin.node,dx:x-origin.x,dy:y-origin.y,w:Math.abs(first.x-p.x),d:Math.abs(first.y-p.y)}
+      if(box.w*box.d<.001 || !sheetAreaBox(room(),box,plan.wallWidths)){resetBox();report('Зона должна целиком помещаться внутри чистового контура. Отметьте углы заново.');return}
+      resetBox();areaBox=box;zone.value=rnd(box.w*box.d);zone.readOnly=true
+      plannerSvg(svg,'rect',{x,y,width:box.w,height:box.d,fill:'#b7d5c1','fill-opacity':.6,stroke:'#557d64','stroke-width':.025,'data-zone-preview':''})
+      report('Зона измерена. Укажите материал и нажмите «Добавить материал».')
+    }
+    action('Добавить материал',()=>{
+      const values=[usage,waste,pack,price].map(i=>i.valueAsNumber)
+      const area=zone.value?zone.valueAsNumber:0
+      if(!name.value.trim()||!values.every(Number.isFinite)||!(values[0]>0&&values[1]>=0&&values[2]>0&&values[3]>=0)||
+          !(area>=0&&area<=sheetMetrics(plan,room())[surface.value]))throw Error('Проверьте название, нормы, объём зоны и цену.')
+      plan.materials.push({id:uid(),room:roomId,surface:surface.value,name:name.value.trim(),zone:area,areaBox,usage:values[0],waste:values[1],pack:values[2],price:values[3]})
+      render()
+    })
+    for(const m of plan.materials.filter(m=>m.room===roomId))action('Удалить · '+m.name,()=>{plan.materials=plan.materials.filter(v=>v.id!==m.id);render()})
+  }
+  function render(){
+    stage.replaceChildren();tools.replaceChildren();placing=false
+    roomId=room().id
+    selectOptions(get('[data-sheet-room]'),rooms().map(r=>[r.id,r.name]),roomId)
+    selectOptions(get('[data-archive]'),[['','Текущий черновик'],...archives.map(a=>[a.id,a.title])],archive?.id||'')
+    get('[data-issue]').hidden=Boolean(archive)
+    if(sheet==='quantities'){
+      for(const t of workDataTables(source(),workRows())){
+        const h=document.createElement('h3');h.textContent=t.name;stage.append(h,sheetTable(t.headers,t.rows))
+      }
+      return
+    }
+    if(sheet==='3d'){ drawSheet3D(stage,source(),roomId);return }
+    if(sheet==='elevation'){ drawElevations(stage,source(),room());return }
+    const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':sheetNames[sheet]})
+    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected})
+    if(sheet==='removal'||sheet==='build'){
+      const note=document.createElement('p');note.textContent=sheet==='removal'?'Красный пунктир — стены исходного плана, которые убираются или меняются.':'Зелёный — новые стены и новое положение изменённых стен.'
+      stage.append(note)
+    }
+    if(sheet==='finish'){
+      if(!archive) finishFields(svg)
+      const rows=materialLines(source()).filter(m=>m.room===roomId)
+      if(rows.length)stage.append(sheetTable(['Поверхность','Материал','Объём','Упаковок','Сумма, ₽'],rows.map(m=>[sheetSurfaces[m.surface],m.name,m.label.includes('требуется привязка')?'Требуется привязка':m.qty,m.packs,m.sum])))
+    }
+    if(!sheetCatalog[sheet])return
+    const items=(source().fixtures||[]).filter(v=>v.sheet===sheet)
+    const put=archive?null:fields()
+    svg.onclick=(e)=>{
+      if(archive)return
+      try{
+        if(placing)put(new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse()))
+        else{const hit=e.target.closest('[data-fixture]');if(hit){selected=hit.dataset.fixture;roomId=items.find(v=>v.id===selected).room;render()}}
+      }catch(err){report(err.message)}
+    }
+    for(const item of items){
+      const label=((source().fixtures.indexOf(item))+1)+'. '+item.name+' · '+(sheetPosition(source(),item)?item.w+' × '+item.d+' м':'требуется новая привязка')+(item.group?' · '+item.group:'')
+      if(archive){const row=document.createElement('p');row.textContent=label;stage.append(row)}
+      else action(label,()=>{selected=item.id;roomId=rooms().some(r=>r.id===item.room)?item.room:roomId;render()},stage)
+    }
+  }
+  selectOptions(get('[data-sheet]'),[...Object.entries(sheetNames),['3d','3D-просмотр']],sheet)
+  get('[data-sheet]').onchange=e=>{sheet=e.target.value;selected='';report('');render()}
+  get('[data-sheet-room]').onchange=e=>{roomId=e.target.value;selected='';render()}
+  get('[data-archive]').onchange=e=>{archive=archives.find(a=>a.id===e.target.value)||null;selected='';report('');render()}
+  get('[data-issue]').onclick=()=>{
+    const version=archives.length+1
+    archives.push({id:uid(),title:'Ревизия '+version+' · '+variantName,date:new Date().toISOString(),plan:compactSheetPlan(plan),base:compactSheetPlan(base),workRows:structuredClone(workRows())})
+    archive=archives.at(-1);render();report('Ревизия подготовлена. Нажмите «Сохранить листы», чтобы оставить её в проекте.')
+  }
+  get('[data-xlsx]').onclick=()=>downloadSheetWorkbook(workDataTables(source(),workRows()),p.name+' — '+(archive?.title||variantName))
+  const options=get('[data-album-options]')
+  get('[data-album]').onclick=()=>{
+    options.hidden=!options.hidden
+    if(options.childElementCount)return
+    for(const [key,name] of Object.entries(sheetNames)){
+      const label=document.createElement('label'),check=document.createElement('input')
+      check.type='checkbox';check.name='album-page';check.value=key;check.checked=true
+      label.append(check,document.createTextNode(name));options.append(label)
+    }
+    const scaleLabel=document.createElement('label')
+    scaleLabel.textContent='Масштаб планов на A4'
+    const scale=document.createElement('select')
+    scale.dataset.printScale=''
+    for(const n of [0,25,50,100,200])scale.add(new Option(n?'1:'+n:'Подогнать под лист',String(n)))
+    scaleLabel.append(scale);options.append(scaleLabel)
+    const error=document.createElement('p');error.setAttribute('role','alert')
+    action('Открыть печатный альбом',()=>{
+      error.textContent=''
+      const list=[...options.querySelectorAll('input:checked')].map(c=>c.value)
+      if(!list.length){error.textContent='Выберите хотя бы один лист.';return}
+      try{printSheetAlbum(p.name,archive?.title||variantName+' · Черновик',archive?.date||new Date().toISOString(),source(),reference(),workRows(),list,Number(scale.value))}
+      catch(e){error.textContent=e.message}
+    },options)
+    options.append(error)
+  }
+  render()
+}
+document.addEventListener('click',e=>{if(e.target.closest('[data-work-sheets]'))openWorkSheets()})

@@ -1,12 +1,13 @@
 function measuredScope(p, j) {
   const requested = j.rooms || [],
-    available = p.measures || []
+    available = projectMeasurements(p)
   const needs = p.type === 'Квартира' || requested.length > 0
   const missing = requested.filter((name) => !available.some((r) => r.name === name))
   if (missing.length) throw Error('Добавьте обмеры: ' + missing.join(', ') + '.')
   const selected = available.filter((r) => !requested.length || requested.includes(r.name))
   if (needs && !selected.length) throw Error('Добавьте комнаты, в которых будут выполняться работы.')
   return selected.map((r) => {
+    if (r.source === 'apartment-plan') return measuredRoom(r)
     const base = {
       name: r.name,
       mode: r.mode,

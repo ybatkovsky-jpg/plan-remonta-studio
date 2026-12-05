@@ -286,7 +286,7 @@ function eventForm(kind, r, peer, pin, location) {
 }
 async function pinMap(r, typical = false) {
   const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id))
-  if (shared.available && !typical) return actualMap(r, shared.data)
+  if (shared.available && !typical) return actualMap(r, shared.data, shared.revisionTitle, shared.revisionKey)
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map !== 'actual')
   show(
     'Фото и замечания · ' + r.title,

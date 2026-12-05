@@ -130,7 +130,9 @@ export async function workspace(request, env) {
         if (!rec) return send({ available: false })
         const file = await env.BUCKET.get(rec.blob)
         demand(file, 404, 'Файл отсутствует.')
-        return send({ available: true, data: new TextDecoder().decode(await file.arrayBuffer()) })
+        const content = new TextDecoder().decode(await file.arrayBuffer())
+        const sheet = content.startsWith('{') ? JSON.parse(content) : { data: content }
+        return send({ available: true, ...sheet, revisionKey: rec.blob.split('/').pop() })
       }
       if (path === 'attachment') {
         const f = await get(
@@ -298,9 +300,13 @@ export async function workspace(request, env) {
         'Выберите страницу плана.',
       )
       const key = 'plans/' + crypto.randomUUID()
-      await env.BUCKET.put(key, b.data)
+      const title = typeof b.revisionTitle === 'string' ? b.revisionTitle.trim().slice(0, 250) : ''
+      await env.BUCKET.put(key, title ? JSON.stringify({ data: b.data, revisionTitle: title }) : b.data)
       const res = await sql('INSERT OR IGNORE INTO request_plans(request_id,blob) VALUES(?,?)', r.id, key).run()
-      if (!res.meta.changes) await env.BUCKET.delete(key)
+      if (!res.meta.changes) {
+        await env.BUCKET.delete(key)
+        return send({ error: 'Для этой заявки уже передан план. Откройте его для замечаний.' }, 409)
+      }
       return send({ ok: true })
     }
     if (path === 'checkout' || path === 'verify') {
