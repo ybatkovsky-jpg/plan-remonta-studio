@@ -1,13 +1,17 @@
-// Local stand-in for the hosting platform. Serves dist/ and the worker API on a local SQLite
-// database and a local folder for uploaded files. Sign-in is replaced by a cookie.
+// Локальный двойник площадки хостинга: раздаёт dist/ и API воркера на локальной базе SQLite
+// и в локальной папке для файлов. Вход заменён cookie.
 //
-//   npm run dev            http://localhost:8787
-//   /signin-with-chatgpt   pick an account name (any text, e.g. "customer" or "master")
+//   npm run dev            http://localhost:8787  — исходники, правки подхватываются на лету
+//   npm run dev:built      то же, но собранный воркер: локальная «публикация»
+//   /signin-with-chatgpt   выбрать имя аккаунта (любой текст, например "customer" или "master")
 //
-// Data lives in .local/ and is not committed. Delete it to start over.
+// Данные лежат в .local/ и не попадают в git. Удалите папку, чтобы начать заново.
 import { createServer } from 'node:http'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { networkInterfaces } from 'node:os'
 import { openBucket, openDatabase } from './local/bindings.mjs'
 
 const root = process.cwd()
@@ -15,6 +19,23 @@ const dist = join(root, 'dist')
 const port = Number(process.env.PORT ?? 8787)
 const DB = openDatabase(join(root, '.local', 'dev.sqlite'))
 const BUCKET = openBucket(join(root, '.local', 'bucket'))
+
+// --built — локальная «публикация»: площадка отдаёт собранный воркер (dist/server/index.js),
+// то есть тот же код, что выполняется на хостинге, а не исходники.
+// Сборка — ES-модуль с расширением .js: без типа пакета Node импортирует его без предупреждения только как .mjs.
+const built = process.argv.includes('--built')
+const bundle = join(root, 'dist', 'server', 'index.js')
+if (built && !existsSync(bundle)) {
+  console.error('Нет собранного воркера. Запустите npm run dev:built — он собирает сам.')
+  process.exit(2)
+}
+if (built) {
+  mkdirSync(join(root, '.local', 'server'), { recursive: true })
+  copyFileSync(bundle, join(root, '.local', 'server', 'index.mjs'))
+}
+const workerUrl = built
+  ? pathToFileURL(join(root, '.local', 'server', 'index.mjs')).href
+  : new URL('../worker/board.mjs', import.meta.url).href
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -93,7 +114,7 @@ async function statik(url) {
   }
 }
 
-// The worker is re-imported on every request so that edits to it apply without a restart.
+// Воркер импортируется заново на каждый запрос, поэтому его правки действуют без перезапуска.
 async function api(req, res, url) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
@@ -107,7 +128,7 @@ async function api(req, res, url) {
   const account = /(?:^|;\s*)dev_account=([^;]*)/.exec(req.headers.cookie ?? '')
   if (account) headers.set('oai-authenticated-user-id', decodeURIComponent(account[1]))
   console.log('api', req.method, url.pathname + url.search, account ? 'as ' + decodeURIComponent(account[1]) : 'anonymous')
-  const { default: worker } = await import(new URL('../worker/board.mjs', import.meta.url).href + '?t=' + Date.now())
+  const { default: worker } = await import(workerUrl + '?t=' + Date.now())
   const init = { method: req.method, headers }
   if (chunks.length) init.body = Buffer.concat(chunks)
   else if (req.method !== 'GET' && req.method !== 'HEAD') init.body = ''
@@ -130,7 +151,13 @@ createServer((req, res) => {
     },
   )
 }).listen(port, () => {
-  console.log(`Локальная площадка: http://localhost:${port}/`)
+  console.log(`Локальная площадка: http://localhost:${port}/  (${built ? 'собранный воркер' : 'исходники'})`)
   console.log(`Кабинет:            http://localhost:${port}/workspace.html`)
   console.log(`Вход:               http://localhost:${port}/signin-with-chatgpt`)
+  // Площадка слушает все интерфейсы: по адресу в сети кабинет открывается и с телефона.
+  const lan = Object.values(networkInterfaces())
+    .flat()
+    .filter((net) => net?.family === 'IPv4' && !net.internal && net.address.startsWith('192.168.'))
+    .map((net) => net.address)[0]
+  if (lan) console.log(`В локальной сети:   http://${lan}:${port}/`)
 })

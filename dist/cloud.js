@@ -14,20 +14,43 @@ function syncLabel(value) {
   const label = document.getElementById('cloud-status')
   if (label) label.textContent = value
 }
+// Обрыв связи и ответ не в JSON (прокси, перезапуск сервера) показываем по-русски, а не «Failed to fetch».
+async function requestJson(url, init) {
+  let response
+  try {
+    response = await fetch(url, init)
+  } catch {
+    throw new Error('Нет связи с сервером. Проверьте подключение и повторите.')
+  }
+  let data = {}
+  try {
+    data = await response.json()
+  } catch {
+    // Тело не в JSON — ниже ответ станет ошибкой с текстом по статусу.
+  }
+  if (!response.ok)
+    throw Object.assign(
+      new Error(
+        data.error ||
+          (response.status >= 500
+            ? 'Сервис временно недоступен. Попробуйте позже.'
+            : 'Запрос не выполнен. Попробуйте ещё раз.'),
+      ),
+      { status: response.status },
+    )
+  return data
+}
 async function cloudRequest(path, body, options = {}) {
   const headers = {
     ...(body ? { 'Content-Type': 'application/json' } : {}),
     ...(cloud.owner ? { 'X-Workspace': cloud.owner } : {}),
   }
-  const response = await fetch('/api/work/' + path, {
+  return requestJson('/api/work/' + path, {
     cache: 'no-store',
     ...options,
     headers: { ...headers, ...options.headers },
     ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
   })
-  const data = await response.json()
-  if (!response.ok) throw Object.assign(new Error(data.error || 'Ошибка соединения'), { status: response.status })
-  return data
 }
 const localValue = (key) => {
   try {
@@ -97,6 +120,20 @@ function queueCloud() {
   syncLabel('Сохранено на устройстве · идёт синхронизация')
   cloud.timer = setTimeout(() => syncCloud(), 250)
 }
+// Трёхстороннее слияние профиля: поле, правленное на этом устройстве, остаётся локальным,
+// остальные берутся с сервера. Массивы (список исполнителей) сравниваются целиком.
+function mergeProfile(local, base, remote) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const plain = (v) => v && typeof v === 'object' && !Array.isArray(v)
+  if (same(local, remote)) return local
+  if (!plain(local) || !plain(base) || !plain(remote)) return same(local, base) ? remote : local
+  const merged = { ...remote }
+  for (const key of Object.keys(local)) {
+    if (same(local[key], base[key])) continue
+    merged[key] = mergeProfile(local[key], base[key], remote[key])
+  }
+  return merged
+}
 async function syncCloud(initialIndex) {
   if (cloud.running) return cloud.running
   cloud.running = (async () => {
@@ -116,13 +153,22 @@ async function syncCloud(initialIndex) {
       ])
     let updated = false,
       conflict = false,
+      mergedProfile = false,
       retry = false
+    // Память о синхронизированном: версия и отпечаток, а для профиля — само состояние на момент
+    // синхронизации (база): по нему видно, что правили здесь, когда другое устройство тоже меняло запись.
+    // База хранится в том же виде, в котором запись уходит на сервер, — сравнение идёт по JSON.
+    const remember = (id, version, hash, data) =>
+      (cloud.meta[id] =
+        id === 'profile' ? { version, hash, base: JSON.parse(JSON.stringify(data)) } : { version, hash })
     for (const id of ids) {
       const seen = cloud.meta[id],
         rev = seen?.version || 0,
         server = remote.get(id),
         local = currentRecord(id),
         hash = await fingerprint(local)
+      // Профиль, синхронизированный прежней версией кабинета, базы ещё не имеет.
+      if (id === 'profile' && seen && !seen.base && hash === seen.hash) remember(id, rev, hash, local)
       if (server && server.version !== rev) {
         if (!initialIndex && dialog.open) {
           retry = true
@@ -134,6 +180,7 @@ async function syncCloud(initialIndex) {
         const localNow = currentRecord(id),
           nowHash = await fingerprint(localNow),
           remoteHash = await fingerprint(incoming.data)
+        let profile = null
         if (
           nowHash !== remoteHash &&
           ((seen && nowHash !== seen.hash) || (!seen && !initialIndex && localNow && id !== 'profile'))
@@ -145,18 +192,35 @@ async function syncCloud(initialIndex) {
               name: localNow.name + ' · копия с устройства',
             })
             retry = true
+            conflict = true
           } else if (id === 'profile') {
-            localStorage.setItem(cacheKey + ':profile-conflict', JSON.stringify(localNow))
+            // Профиль не копируем, а сливаем: правки другого устройства не затирают сделанные здесь.
+            profile = mergeProfile(localNow, seen.base, incoming.data)
           }
-          conflict = true
         }
         replaceRecord(id, incoming.data)
-        cloud.meta[id] = { version: incoming.version, hash: remoteHash }
+        if (profile) {
+          state.user = profile.user
+          state.customer = profile.customer
+          state.providers = profile.providers
+        }
+        // Отпечаток остаётся серверным: слитый профиль отличается от него и уйдет следующей
+        // синхронизацией. База — серверная версия: при новой правке оттуда слияние снова трёхстороннее.
+        if ((await fingerprint(currentRecord(id))) !== remoteHash) {
+          retry = true
+          mergedProfile = true
+        }
+        remember(id, incoming.version, remoteHash, incoming.data)
         updated = true
+      } else if (seen && !server) {
+        // Устройство помнит запись, а на сервере её нет (базу пересоздали) — отправляем заново,
+        // иначе подпись «синхронизировано» скрывает, что данных на сервере нет.
+        if (local) remember(id, (await cloudRequest('record', { id, version: 0, data: local })).version, hash, local)
+        else delete cloud.meta[id]
       } else if (!seen || hash !== seen.hash) {
         if (!local && !seen) continue
         const saved = await cloudRequest('record', { id, version: rev, data: local })
-        cloud.meta[id] = { version: saved.version, hash }
+        remember(id, saved.version, hash, local)
         if ((await fingerprint(currentRecord(id))) !== hash) retry = true
       }
     }
@@ -164,6 +228,7 @@ async function syncCloud(initialIndex) {
     if (updated && !dialog.open) render()
     syncLabel(conflict ? 'Есть параллельные правки · локальная копия сохранена' : 'Объекты и профиль синхронизированы')
     if (conflict) toast('Правки с другого устройства получены. Локальная версия сохранена отдельно.')
+    else if (mergedProfile) toast('Профиль изменён на двух устройствах — правки объединены.')
     if (retry) {
       clearTimeout(cloud.timer)
       cloud.timer = setTimeout(() => syncCloud(), 1500)
