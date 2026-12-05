@@ -24,9 +24,15 @@ function workDataTables(plan, workRows) {
   const walls=[...wallInventory(plan).values()]
   const wallNumbers=new Map(walls.map((w,i)=>[w.key,i+1]))
   const openingNumbers=new Map(plan.openings.map((o,i)=>[o.id,i+1]))
+  const reviewedRooms=plan.rooms.filter(r=>r.closed && (r.surveyArea!=null || r.surveyNote))
   return [
     {name:'Объёмы', headers:['Помещение','Пол, м²','Потолок, м²','Периметр, м','Стены, м²','Плинтус, м'],
       rows:plan.rooms.filter(r=>r.closed).map(r=>{const m=sheetMetrics(plan,r);return [r.name,m.floor,m.ceiling,m.perimeter,m.walls,m.baseboard]})},
+    ...(reviewedRooms.length?[{name:'Сверка обмеров',headers:['Помещение','По исходному чертежу, м²','По контуру, м²','Контур минус чертёж, м²','Примечание к обмеру'],
+      rows:reviewedRooms.map(room=>{
+        const area=sheetMetrics(plan,room).floor
+        return [room.name,room.surveyArea??null,area,room.surveyArea==null?null:rnd(area-room.surveyArea),room.surveyNote||'']
+      })}]:[]),
     {name:'Стены',headers:['Стена','Помещения','Длина по оси, м','Толщина, мм'],
       rows:walls.map((wall,i)=>[i+1,plan.rooms.filter(r=>plannerSharesWall(r,wall.a,wall.b)).map(r=>r.name).join(' / '),rnd(length2d(wall.a,wall.b)),wall.width?Math.round(wall.width*1000):'Не задана'])},
     {name:'Грани по комнатам', headers:['Помещение','Стена','По оси, м','Внутренняя грань, м','Уступ у начального угла комнаты, м','Учёт толщины'],

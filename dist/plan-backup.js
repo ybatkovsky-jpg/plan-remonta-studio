@@ -17,6 +17,8 @@ function checkPlanBackup(data) {
     for(const r of plan.rooms){
       ensure(id(r.id)&&!roomIds.has(r.id)&&text(r.name,70)&&r.name.trim()&&typeof r.closed==='boolean'&&num(r.height,.001,20)&&list(r.points,100))
       roomIds.add(r.id)
+      ensure(r.surveyArea==null || Number.isFinite(r.surveyArea) && r.surveyArea>=.001)
+      ensure(r.surveyNote==null || text(r.surveyNote,250))
       for(const p of r.points){
         ensure(point(p)&&id(p.node));const last=nodes.get(p.node)
         ensure(!last||last.x===p.x&&last.y===p.y);nodes.set(p.node,p)
@@ -30,6 +32,7 @@ function checkPlanBackup(data) {
     if(u){
       ensure(point(u)&&num(u.width,.000001,1e5)&&num(u.ratio,.00001,1e5)&&typeof u.data==='string'&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(u.data))
       if(u.reference)ensure(num(u.reference.length,.000001,1e5)&&list(u.reference.points,2)&&u.reference.points.length===2&&u.reference.points.every(point))
+      if(u.sizeCheck!=null)ensure(num(u.sizeCheck.expected,.05,100)&&num(u.sizeCheck.measured,0,1e5))
     }
     ensure(list(plan.fixtures||[],10000)&&list(plan.materials||[],10000))
     for(const f of plan.fixtures||[])ensure(id(f.id)&&id(f.room)&&id(f.from)&&Object.hasOwn(sheetCatalog,f.sheet)&&sheetCatalog[f.sheet].some(row=>row[0]===f.name)&&num(f.height,0,20)&&num(f.w,.001,20)&&num(f.d,.001,20)&&num(f.angle,-360,360)&&text(f.group,60)&&(f.to?id(f.to)&&num(f.offset,0,1e5):num(f.dx,-1e5,1e5)&&num(f.dy,-1e5,1e5)))

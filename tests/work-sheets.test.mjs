@@ -46,6 +46,14 @@ test('привязки окна учитывают обе примыкающие
   assert.equal(row()[4],null)
   assert.match(row()[7],/выходит за внутренний угол/)
 })
+test('сверка площади выводит подписанную величину, геометрию и замечание отдельно',()=>{
+  const plan=survey(),room=plan.rooms[0]
+  assert.ok(!model.workDataTables(plan,[]).some(t=>t.name==='Сверка обмеров'))
+  room.surveyArea=12.02
+  room.surveyNote='Уточнить нишу'
+  const rows=model.workDataTables(plan,[]).find(t=>t.name==='Сверка обмеров').rows
+  assert.deepEqual(Array.from(rows[0]),['Кухня',12.02,12,-.02,'Уточнить нишу'])
+})
 test('чистовая ведомость вычитает проём и округляет закупку до упаковок',()=>{
   const plan=survey(),room=plan.rooms[0]
   assert.equal(model.sheetMetrics(plan,room).walls,36.24)

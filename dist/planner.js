@@ -262,6 +262,8 @@ function openApartmentPlanner() {
     '<div class="planner-toolbar" aria-label="Инструменты плана" hidden>' +
     '<button type="button" class="button" data-upload>Загрузить план</button>' +
     '<button type="button" class="button" data-scale>Изменить масштаб</button>' +
+    '<button type="button" class="button" data-check-scale>Проверить размер</button>' +
+    '<output data-scale-result hidden></output>' +
     '<button type="button" class="button" data-underlay>Скрыть подложку</button>' +
     '<button type="button" class="button" data-print-plan>Печать / PDF</button>' +
     '<button type="button" class="button" data-undo>Отменить действие</button></div>' +
@@ -279,6 +281,8 @@ function openApartmentPlanner() {
     '<div class="planner-room-fields" data-room-fields hidden>' +
     '<label>Название<input name="planner-name" maxlength="70"></label>' +
     '<label>Высота стен, м<input name="planner-height" type="number" min="0.01" max="20" step="any"></label>' +
+    '<label>Площадь по исходному чертежу, м²<input name="survey-area" type="number" min="0.001" step="any" placeholder="Если указана"></label>' +
+    '<label>Примечание к обмеру<input name="survey-note" maxlength="250" placeholder="Например, уточнить размер на объекте"></label>' +
     '<button type="button" class="button planner-danger" data-delete-room>Удалить комнату</button></div>' +
     '<fieldset class="planner-point" data-point-panel hidden><legend data-point-title></legend>' +
     '<div><label>X, м<input name="planner-x" type="number" step="any"></label>' +
@@ -386,6 +390,8 @@ function openApartmentPlanner() {
     if (room()) {
       name.value = room().name
       height.value = room().height
+      get('[name=survey-area]').value = room().surveyArea ?? ''
+      get('[name=survey-note]').value = room().surveyNote || ''
     }
     message()
     render()
@@ -607,6 +613,10 @@ function openApartmentPlanner() {
     for (const button of panel.querySelectorAll('[data-upload]')) button.disabled = loading
     get('[data-start-blank]').disabled = loading
     get('[data-scale]').hidden = !draft.underlay || Boolean(needsScale)
+    get('[data-check-scale]').hidden = !draft.underlay?.reference
+    const check=draft.underlay?.sizeCheck
+    get('[data-scale-result]').hidden=!check
+    if(check)get('[data-scale-result]').textContent='Контроль подложки: по подписи '+check.expected+' м, по точкам '+rnd(check.measured)+' м. Разница '+Math.round((check.measured-check.expected)*1000)+' мм.'
     get('[data-underlay]').hidden = !draft.underlay
     get('[data-underlay]').textContent = hideUnderlay ? 'Показать подложку' : 'Скрыть подложку'
     get('[data-add-room]').hidden = Boolean(calibration || drawing || needsScale || selectedWall !== null || currentOpening)
@@ -616,6 +626,7 @@ function openApartmentPlanner() {
     get('[data-start-scale]').hidden = !needsScale
     get('[data-distance-field]').hidden = !enterDistance
     get('[data-apply-scale]').hidden = !enterDistance
+    get('[data-apply-scale]').textContent=calibration?.verify?'Сравнить размеры':'Применить масштаб'
     get('[data-cancel-scale]').hidden = !calibration
     distance.disabled = !enterDistance
     const title = get('[data-plan-title]')
@@ -627,6 +638,10 @@ function openApartmentPlanner() {
         'На чертеже появилась метка А. Теперь поставьте метку Б на другом конце.',
         'Введите расстояние между А и Б в метрах и нажмите «Применить масштаб».',
       ][step]
+      if(calibration.verify){
+        title.textContent=['Выберите начало контрольного отрезка','Выберите конец контрольного отрезка','Сверьте с подписью на чертеже'][step]
+        hint.textContent=step===2?'Введите подписанную длину в метрах и нажмите «Сравнить размеры».':'Выберите другой подписанный отрезок для независимой проверки масштаба.'
+      }
     } else if (needsScale) {
       title.textContent = 'Задайте масштаб плана'
       hint.textContent = 'Выберите стену с известной длиной, чтобы редактор правильно считал размеры комнат.'
@@ -662,6 +677,7 @@ function openApartmentPlanner() {
         const amounts = measure(current)
         metrics.textContent = 'Пол ' + amounts.floor + ' м² · Стены без проёмов ' + amounts.walls +
           ' м² · Плинтус ' + amounts.baseboard + ' м'
+        if(current.surveyArea!=null)metrics.textContent+=' · Разница с исходным чертежом '+rnd(amounts.floor-current.surveyArea)+' м²'
       } else metrics.textContent = current ? 'Углов на контуре: ' + current.points.length : ''
     } catch (error) {
       metrics.textContent = error.message
@@ -1257,6 +1273,17 @@ function openApartmentPlanner() {
       render()
     }
   }
+  const surveyArea=get('[name=survey-area]'),surveyNote=get('[name=survey-note]')
+  surveyArea.onchange=()=>{
+    if(!room() || !surveyArea.validity.valid)return
+    const value=surveyArea.value===''?null:surveyArea.valueAsNumber
+    if(value===(room().surveyArea??null))return
+    remember();room().surveyArea=value;render()
+  }
+  surveyNote.onchange=()=>{
+    if(!room() || surveyNote.value.trim()===(room().surveyNote||''))return
+    remember();room().surveyNote=surveyNote.value.trim();render()
+  }
   height.onchange = () => {
     const entry = room()
     const value = height.valueAsNumber
@@ -1281,18 +1308,19 @@ function openApartmentPlanner() {
     hideUnderlay = !hideUnderlay
     render()
   }
-  function startCalibration() {
+  function startCalibration(verify=false) {
     setPanMode(false)
     if (!draft.underlay) return
     hideUnderlay = false
-    calibration = { points: [] }
-    distance.value = draft.underlay.reference?.length || ''
+    calibration = { points: [],verify:verify===true }
+    distance.value = calibration.verify?'':draft.underlay.reference?.length || ''
     message()
     fit()
     render()
     board.focus({ preventScroll: true })
   }
   get('[data-scale]').onclick = startCalibration
+  get('[data-check-scale]').onclick = ()=>startCalibration(true)
   get('[data-cancel-scale]').onclick = () => {
     calibration = null
     message()
@@ -1303,6 +1331,14 @@ function openApartmentPlanner() {
     const length = distance.valueAsNumber
     if (!second) return
     if (!(length >= 0.05 && length <= 100)) return message('Введите фактическую длину отрезка от 0,05 до 100 м.')
+    if(calibration.verify){
+      remember()
+      draft.underlay={...draft.underlay,sizeCheck:{expected:length,measured:length2d(first,second)}}
+      calibration=null
+      render()
+      message('Контрольный размер сохранён.')
+      return
+    }
     const ratio = length / length2d(first, second)
     const image = draft.underlay
     const width = image.width * ratio
@@ -1312,7 +1348,7 @@ function openApartmentPlanner() {
       y: first.y + (point.y - first.y) * ratio,
     })
     remember()
-    draft.underlay = { ...image, ...transform(image), width, reference: { points: [first, transform(second)], length } }
+    draft.underlay = { ...image, ...transform(image), width, sizeCheck:null, reference: { points: [first, transform(second)], length } }
     calibration = null
     fit()
     if (!draft.rooms.length) addRoom()
