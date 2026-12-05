@@ -150,3 +150,29 @@ test('каталог отдаёт отзывы мастера с текстом:
   // Аккаунт заказчика в отзыве не раскрывается
   assert.equal(JSON.stringify(card).includes(CUSTOMER), false)
 })
+
+test('по замечанию на плане отвечает только исполнитель', async () => {
+  const { a, request } = await acceptedJob()
+  const peer = (await board(a, MASTER)).profile.public_id
+  await expect(
+    await a.message(CUSTOMER, {
+      request,
+      kind: 'pin',
+      peer,
+      note: 'Плинтус отходит',
+      x: 0.3,
+      y: 0.2,
+      room: 'Кухня',
+      map: 'typical',
+    }),
+    200,
+    undefined,
+  )
+  const pin = (await board(a)).events.find((e) => e.kind === 'pin').id
+  await expect(await a.message(CUSTOMER, { request, kind: 'fix', peer, pin, note: 'Сам исправил' }), 400, {
+    error: 'Действие доступно участникам назначенной работы.',
+  })
+  await expect(await a.message(MASTER, { request, kind: 'fix', pin, note: 'Закрепил' }), 200, undefined)
+  const fix = (await board(a)).events.find((e) => e.kind === 'fix')
+  assert.equal(fix.extra.pin, pin)
+})
