@@ -209,6 +209,7 @@ function openWorkSheets() {
     for(const m of plan.materials.filter(m=>m.room===roomId))action('Удалить · '+m.name,()=>{plan.materials=plan.materials.filter(v=>v.id!==m.id);render()})
   }
   function render(){
+    refreshElevationPicker()
     stage.replaceChildren();tools.replaceChildren();placing=false
     roomId=room().id
     selectOptions(get('[data-sheet-room]'),rooms().map(r=>[r.id,r.name]),roomId)
@@ -260,6 +261,33 @@ function openWorkSheets() {
   }
   get('[data-xlsx]').onclick=()=>downloadSheetWorkbook(workDataTables(source(),workRows()),p.name+' — '+(archive?.title||variantName))
   const options=get('[data-album-options]')
+  let pickerSource
+  function refreshElevationPicker(){
+    const groups=options.querySelector('[data-elevation-groups]')
+    if(!groups || pickerSource===source())return
+    pickerSource=source()
+    groups.replaceChildren()
+    const numbers=new Map([...wallInventory(source()).keys()].map((key,i)=>[key,i+1]))
+    for(const r of rooms()){
+      const field=document.createElement('fieldset'),legend=document.createElement('legend'),label=document.createElement('label')
+      const roomCheck=document.createElement('input')
+      roomCheck.type='checkbox';roomCheck.checked=true
+      label.append(roomCheck,document.createTextNode(r.name));legend.append(label);field.append(legend)
+      r.points.forEach((a,i)=>{
+        const key=plannerWallKey(a,r.points[(i+1)%r.points.length])
+        const wallLabel=document.createElement('label'),check=document.createElement('input')
+        check.type='checkbox';check.name='album-wall';check.dataset.elevationRoom=r.id;check.value=key;check.checked=true
+        wallLabel.append(check,document.createTextNode('С'+numbers.get(key)));field.append(wallLabel)
+      })
+      const checks=[...field.querySelectorAll('[name=album-wall]')]
+      field.onchange=e=>{
+        if(e.target===roomCheck)checks.forEach(c=>{c.checked=roomCheck.checked})
+        const count=checks.filter(c=>c.checked).length
+        roomCheck.checked=count===checks.length;roomCheck.indeterminate=count>0 && count<checks.length
+      }
+      groups.append(field)
+    }
+  }
   get('[data-album]').onclick=()=>{
     options.hidden=!options.hidden
     if(options.childElementCount)return
@@ -268,6 +296,12 @@ function openWorkSheets() {
       check.type='checkbox';check.name='album-page';check.value=key;check.checked=true
       label.append(check,document.createTextNode(name));options.append(label)
     }
+    const details=document.createElement('details'),summary=document.createElement('summary'),groups=document.createElement('div')
+    summary.textContent='Помещения и стены для развёрток';groups.dataset.elevationGroups=''
+    details.append(summary,groups);options.append(details)
+    refreshElevationPicker()
+    const elevationPage=options.querySelector('[value=elevation]')
+    elevationPage.onchange=()=>{details.hidden=!elevationPage.checked}
     const scaleLabel=document.createElement('label')
     scaleLabel.textContent='Масштаб планов на A4'
     const scale=document.createElement('select')
@@ -277,9 +311,16 @@ function openWorkSheets() {
     const error=document.createElement('p');error.setAttribute('role','alert')
     action('Открыть печатный альбом',()=>{
       error.textContent=''
-      const list=[...options.querySelectorAll('input:checked')].map(c=>c.value)
+      const list=[...options.querySelectorAll('[name=album-page]:checked')].map(c=>c.value)
       if(!list.length){error.textContent='Выберите хотя бы один лист.';return}
-      try{printSheetAlbum(p.name,archive?.title||variantName+' · Черновик',archive?.date||new Date().toISOString(),source(),reference(),workRows(),list,Number(scale.value))}
+      const elevations=new Map()
+      for(const c of groups.querySelectorAll('[name=album-wall]:checked')){
+        const roomId=c.dataset.elevationRoom
+        if(!elevations.has(roomId))elevations.set(roomId,new Set())
+        elevations.get(roomId).add(c.value)
+      }
+      if(list.includes('elevation')&&!elevations.size){error.textContent='Выберите хотя бы одну стену для развёрток.';details.open=true;return}
+      try{printSheetAlbum(p.name,archive?.title||variantName+' · Черновик',archive?.date||new Date().toISOString(),source(),reference(),workRows(),list,Number(scale.value),elevations)}
       catch(e){error.textContent=e.message}
     },options)
     options.append(error)

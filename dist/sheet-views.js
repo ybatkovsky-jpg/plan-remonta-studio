@@ -19,10 +19,11 @@ function roomOpeningOffsets(plan,room,face,a,b){
   })
   return {start,end,cuts}
 }
-function drawElevations(stage,plan,room){
+function drawElevations(stage,plan,room,selectedWalls){
   const wallNumbers=new Map([...wallInventory(plan).keys()].map((key,i)=>[key,i+1]))
   const faces=plannerRoomFaces(room,plan.wallWidths)
   room.points.forEach((start,i)=>{
+    if(selectedWalls && !selectedWalls.has(faces[i].key))return
     const end=room.points[(i+1)%room.points.length]
     const [a,b]=(start.x<end.x || start.x===end.x && start.y<end.y)?[start,end]:[end,start]
     const length=length2d(a,b),h=room.height

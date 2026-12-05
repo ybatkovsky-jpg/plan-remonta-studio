@@ -42,7 +42,7 @@ function downloadSheetWorkbook(tables,title){
   link.download=title+'.xlsx'; link.href=URL.createObjectURL(workbookBytes(tables))
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
-function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0){
+function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevations=null){
   const drawings=new Map()
   for(const id of list){
     if(id==='quantities'||id==='elevation')continue
@@ -80,7 +80,11 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0){
     if(id==='quantities'){
       for(const t of workDataTables(plan,workRows)){add(page,'h3',t.name);page.append(sheetTable(t.headers,t.rows))}
     }else if(id==='elevation'){
-      for(const r of plan.rooms.filter(r=>r.closed))drawElevations(page,plan,r)
+      for(const r of plan.rooms.filter(r=>r.closed)){
+        if(!elevations || elevations.has(r.id))drawElevations(page,plan,r,elevations?.get(r.id))
+      }
+      const figures=page.querySelectorAll('figure')
+      if(figures.length===1)figures[0].querySelector('svg').style.height='100mm'
     }else{
       const drawing=drawings.get(id)
       page.append(drawing)
