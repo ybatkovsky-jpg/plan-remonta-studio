@@ -197,7 +197,9 @@ async function loadDirectory() {
     available: p.available || day(),
     periods: p.periods || [],
     days: 0,
-    rating: 0,
+    rating: p.rating || 0,
+    reviews: p.reviews || 0,
+    reviewsList: p.reviewsList || [],
     photo: p.photo,
     portfolio: p.portfolio || [],
     color: '#52694f',
@@ -226,6 +228,8 @@ async function startWorkspace() {
     await syncCloud(index)
     if (migrate && (await readCabinet(cacheKey).catch(() => null))) localStorage.removeItem('remont-1')
     await loadDirectory().catch(() => {})
+    // Состояние работ, оформленных через заявку, кабинет берёт с доски — поэтому она нужна на любой странице.
+    if (typeof refreshMarket === 'function') await refreshMarket().catch(() => {})
     if (!isCustomer()) {
       const m = state.providers.find((p) => p.id === state.user.id)
       if (m) await boardApi('/profile', { name: m.name, city: m.city, skills: m.skills }).catch(() => {})

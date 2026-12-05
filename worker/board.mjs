@@ -60,7 +60,7 @@ async function board(request, env) {
     const mine = await rows(
       'SELECT ' +
         publicRequest +
-        ',r.project,r.job,r.chosen FROM board_requests r WHERE r.owner=? ORDER BY r.created DESC',
+        ',r.project,r.job,r.chosen,COALESCE((SELECT v.rating FROM board_reviews v WHERE v.request_id=r.id),0) AS review FROM board_requests r WHERE r.owner=? ORDER BY r.created DESC',
       user,
     )
     const responses = await rows(
@@ -174,6 +174,42 @@ async function board(request, env) {
       JSON.stringify(b.rates),
     ).run()
     await spendLimit('rates')
+  } else if (path === '/review') {
+    // Отзыв заказчика о работе выбранного исполнителя — после приёмки завершённой работы.
+    const done = await sql(
+      'SELECT id,chosen FROM board_requests WHERE id=? AND owner=? AND status=?',
+      str(b.request, 80),
+      user,
+      'done',
+    ).first()
+    // Ошибки отзыва уходят с 400: requireValue другого статуса не даёт, кабинет показывает текст тостом.
+    requireValue(done, 'Отзыв можно оставить после приёмки завершённой работы.')
+    requireValue(Number.isSafeInteger(b.rating) && b.rating >= 1 && b.rating <= 10, 'Поставьте оценку от 1 до 10.')
+    const text = str(b.text, 2000, false)
+    requireValue(
+      !(await sql('SELECT 1 AS ok FROM board_reviews WHERE request_id=?', done.id).first()),
+      'Отзыв уже оставлен.',
+    )
+    const offer = await sql('SELECT maker FROM board_offers WHERE id=?', done.chosen).first()
+    requireValue(offer, 'Исполнитель не найден.')
+    await sql(
+      'INSERT INTO board_reviews(id,request_id,master,rating,text) VALUES(?,?,?,?,?)',
+      crypto.randomUUID(),
+      done.id,
+      offer.maker,
+      b.rating,
+      text,
+    ).run()
+    await sql(
+      'INSERT INTO board_events(id,request_id,peer,from_owner,kind,note,extra) VALUES(?,?,?,?,?,?,?)',
+      crypto.randomUUID(),
+      done.id,
+      offer.maker,
+      1,
+      'review',
+      'Оценка ' + b.rating + ' из 10' + (text ? '. ' + text : ''),
+      '{}',
+    ).run()
   } else if (path === '/seen') {
     const r = str(b.request, 80)
     await sql(
@@ -519,6 +555,26 @@ async function threadAction(path, b, user, sql) {
   }
   if (path === '/resolve') {
     const ev = await sql('SELECT * FROM board_events WHERE id=? AND request_id=?', str(b.event, 80), r.id).first()
+    // Завершённая мастером работа: «Принять работу» закрывает заявку, «Есть замечания» возвращает.
+    if (owner && ev && ev.kind === 'done') {
+      // Цену и сроки меняют до приёмки: пока есть открытые допработы, работу не принимают.
+      if (b.approve)
+        requireValue(
+          !(await sql(
+            "SELECT 1 AS ok FROM board_events WHERE request_id=? AND kind='change' AND state='open'",
+            r.id,
+          ).first()),
+          'Сначала решите по предложенным допработам.',
+        )
+      const updated = await sql(
+        "UPDATE board_events SET state=?,seen=0 WHERE id=? AND state='open'",
+        b.approve ? 'approved' : 'declined',
+        ev.id,
+      ).run()
+      if (!updated.meta.changes) throw new Problem(409, 'Решение уже принято.')
+      if (b.approve) await sql("UPDATE board_requests SET status='done' WHERE id=? AND status='accepted'", r.id).run()
+      return reply({ ok: true })
+    }
     if (owner && ev && ['visit', 'pin'].includes(ev.kind)) {
       const updated = await sql(
         "UPDATE board_events SET state=?,seen=0 WHERE id=? AND state='open'",
@@ -565,7 +621,16 @@ async function threadAction(path, b, user, sql) {
       linked || (await sql('SELECT id FROM board_events WHERE request_id=? AND peer=?', r.id, profile.account).first())
     requireValue(started, 'Сначала откройте обсуждение.')
   } else if (kind === 'change' || kind === 'pin' || kind === 'fix') {
-    requireValue(selected && (kind !== 'change' || !owner), 'Действие доступно участникам назначенной работы.')
+    // Допработу предлагает и по замечанию отвечает исполнитель; заказчик создаёт замечания и решает по ним.
+    requireValue(
+      selected && (kind !== 'change' || !owner) && (kind !== 'fix' || !owner),
+      'Действие доступно участникам назначенной работы.',
+    )
+    // После приёмки цену и сроки не пересматривают — нужна новая заявка.
+    requireValue(kind !== 'change' || r.status !== 'done', 'Работа уже завершена. Опубликуйте новую заявку.')
+  } else if (kind === 'done') {
+    // Мастер сообщает о завершении; решение — за заказчиком.
+    requireValue(selected && r.status === 'accepted', 'Завершить можно только принятую работу.')
   } else throw new Problem(400, 'Неизвестный тип сообщения.')
   if (kind === 'visit') {
     extra.date = date(b.date)

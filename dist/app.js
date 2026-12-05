@@ -296,10 +296,12 @@ function all() {
       }
   return [...new Map([...state.providers, ...cloud.directory, ...people].map((m) => [m.id, m])).values()].map((m) => {
     const values = totals.get(m.id) || []
-    const count = values.length + (m.rating ? 1 : 0)
+    // Рейтинг из каталога — среднее по нескольким отзывам, поэтому входит в общую оценку с их числом.
+    const weight = m.reviews || (m.rating ? 1 : 0)
+    const count = values.length + weight
     return {
       ...m,
-      rating: count ? (values.reduce((sum, r) => sum + r, 0) + (m.rating || 0)) / count : 0,
+      rating: count ? (values.reduce((sum, r) => sum + r, 0) + (m.rating || 0) * weight) / count : 0,
       demo: demoIds.has(m.id),
     }
   })
@@ -397,7 +399,8 @@ const title = (label, desc = '') =>
   '</h1>' +
   (desc ? '<p class="muted">' + desc + '</p>' : '') +
   '</div></div>'
-const info = (m) => (m.rating ? '★ ' + m.rating.toFixed(1) + ' / 10' : 'Новый профиль')
+const info = (m) =>
+  m.rating ? '★ ' + m.rating.toFixed(1) + ' / 10' + (m.reviews ? ' · отзывов: ' + m.reviews : '') : 'Новый профиль'
 function iso() {
   const rooms = [
     ['Кухня', 0, 0, 4, 3, 2.1, 2.1],
@@ -599,20 +602,46 @@ function iso() {
   )
 }
 
+// Работа, назначенная через заявку, живёт на доске: её состояние и приёмка — там же.
+function boardRequest(j, p) {
+  return j.boardAccepted ? market.mine.find((r) => r.project === p.id && r.job === j.id) : undefined
+}
+function boardStage(r) {
+  const events = (market.events || []).filter((e) => e.request_id === r.id)
+  return {
+    done: events.filter((e) => e.kind === 'done').at(-1),
+    review: events.filter((e) => e.kind === 'review').at(-1),
+  }
+}
+// Короткое состояние работы для списков; пусто, пока работа в исполнении.
+function boardState(r) {
+  const { done } = boardStage(r)
+  if (r.status === 'done') return 'принята'
+  if (r.status !== 'accepted') return r.status === 'open' ? 'поиск открыт заново' : 'поиск закрыт'
+  return done?.state === 'open' ? 'на приёмке' : done?.state === 'declined' ? 'возвращена с замечаниями' : ''
+}
 function workRow(j) {
-  const [i, name, group] = trades[j.trade]
+  const [i, name] = trades[j.trade]
   const m = who(j.provider)
+  const p = project()
+  const request = m && p && boardRequest(j, p)
+  const stage = request ? boardState(request) : ''
   return (
     '<div class="work-row">' +
     icon(i) +
     '<div class="text"><h3>' +
     name +
     '</h3><span class="muted">' +
-    esc(j.rooms.join(', ') || group) +
+    esc(j.rooms.length ? j.rooms.join(', ') : 'весь объект') +
     (m ? ' · ' + esc(m.name) + ' · ' + fmt(j.date) : '') +
+    (stage ? ' · ' + stage : '') +
     '</span></div>' +
     btn('Состав', 'data-volumes="' + j.id + '"') +
-    btn(j.report ? 'Приёмка' : m ? 'Открыть' : 'Подобрать', 'data-job="' + j.id + '"') +
+    btn(
+      j.report || stage === 'на приёмке' ? 'Приёмка' : m ? 'Открыть' : 'Подобрать',
+      'data-job="' + j.id + '"',
+      stage === 'на приёмке' ? 'primary' : '',
+    ) +
     '</div>'
   )
 }
@@ -894,7 +923,8 @@ const cityName = (val) =>
     .replace(/(^|[ -])\p{L}/gu, (c) => c.toLocaleUpperCase('ru'))
 const input = (name, attr = '') => '<input name="' + name + '" ' + attr + '>'
 const options = (items) => items.map((item, i) => '<option value="' + i + '">' + item + '</option>').join('')
-function checkboxes(selected = [], type = null) {
+// scopes: карта «индекс работы → где выполняется» — подпись у отмеченных работ, снятых с комнат.
+function checkboxes(selected = [], type = null, scopes = null) {
   const groups = new Map()
   trades.forEach((t, i) => {
     if (type && !allowedTrade(type, i)) return
@@ -914,6 +944,7 @@ function checkboxes(selected = [], type = null) {
               (selected.includes(i) ? 'checked' : '') +
               '>' +
               esc(trades[i][1]) +
+              (scopes?.[i] ? ' <small>' + esc(scopes[i]) + '</small>' : '') +
               '</label>',
           )
           .join('')
@@ -1291,10 +1322,16 @@ function modal(key) {
     return
   }
   if (key === 'trades') {
-    const selected = p.jobs.filter((j) => (room ? j.rooms.includes(room) : !j.rooms.length)).map((j) => j.trade)
+    // Работы видны целиком по объекту, с подписью, где каждая выполняется: иначе привязанные
+    // к комнатам работы нельзя снять, а повторная отметка создаёт дубль.
+    const selected = [...new Set(p.jobs.map((j) => j.trade))]
+    const scopes = {}
+    for (const j of p.jobs) scopes[j.trade] = j.rooms.length ? j.rooms.join(', ') : 'весь объект'
+    const hint =
+      '<p class="muted">Работы отмечаются для всего объекта. Чтобы закрепить работу за комнатой, выберите комнату на плане объекта.</p>'
     return show(
       room || 'Работы по всему объекту',
-      checkboxes(selected, p.type),
+      hint + checkboxes(selected, p.type, scopes),
       (f) => {
         const chosen = new Set(
           f
@@ -1302,26 +1339,38 @@ function modal(key) {
             .map(Number)
             .filter((i) => allowedTrade(p.type, i)),
         )
-        const removed = p.jobs.filter((j) => (room ? j.rooms.includes(room) : !j.rooms.length) && !chosen.has(j.trade))
-        const records = removed.filter(
-          (j) => j.rooms.length <= 1 && (j.provider || j.req?.length || j.report || j.review),
-        )
-        if (
-          records.length &&
-          !window.confirm(
-            'Удалить работы и связанные с ними запросы, назначения или материалы? ' +
-              records.map((j) => trades[j.trade][1]).join(', '),
-          )
-        )
-          return
-        p.jobs = p.jobs.filter((j) => !removed.includes(j) || j.rooms.length > 1)
-        for (const j of removed) if (j.rooms.length > 1) j.rooms = j.rooms.filter((r) => r !== room)
-        for (const trade of chosen) {
-          const existing = p.jobs.find((j) => j.trade === trade && (!room ? !j.rooms.length : j.rooms.includes(room)))
-          if (!existing) p.jobs.push({ id: uid(), trade, rooms: room ? [room] : [], req: [] })
+        const affected = room ? p.jobs.filter((j) => j.rooms.includes(room)) : p.jobs
+        const removed = affected.filter((j) => !chosen.has(j.trade))
+        const records = removed.filter((j) => j.provider || j.req?.length || j.report || j.review)
+        // Подтверждение — в стиле кабинета: системный confirm выбивается из интерфейса.
+        const apply = () => {
+          // В комнате работа на несколько комнат теряет только эту комнату; снятая по всему
+          // объекту работа удаляется целиком.
+          p.jobs = p.jobs.filter((j) => !removed.includes(j) || (room && j.rooms.length > 1))
+          for (const j of removed) if (p.jobs.includes(j)) j.rooms = j.rooms.filter((r) => r !== room)
+          for (const trade of chosen) {
+            const existing = p.jobs.find(
+              (j) => j.trade === trade && (room ? !j.rooms.length || j.rooms.includes(room) : true),
+            )
+            if (!existing) p.jobs.push({ id: uid(), trade, rooms: room ? [room] : [], req: [] })
+          }
+          room = ''
+          finish('Виды работ сохранены')
         }
-        room = ''
-        finish('Виды работ сохранены')
+        if (!records.length) return apply()
+        show(
+          'Удалить работы?',
+          '<p>Вместе с работами удалятся связанные запросы, назначения и материалы:</p><p><b>' +
+            esc(records.map((j) => trades[j.trade][1]).join(', ')) +
+            '</b></p>' +
+            btn('Оставить работы', 'data-cancel'),
+          apply,
+          'Удалить',
+        )
+        dialog.querySelector('[data-cancel]').onclick = () => {
+          dialog.close()
+          modal('trades')
+        }
       },
       'Сохранить выбор',
     )
@@ -1368,11 +1417,23 @@ function nextDay(date) {
   d.setUTCDate(d.getUTCDate() + 1)
   return d.toISOString().slice(0, 10)
 }
+// Свои отзывы по заявкам этого исполнителя — из доски, когда каталог недоступен.
+function ownBoardReviews(id) {
+  return market.mine
+    .filter((r) => r.review && r.offers?.some((o) => o.id === r.chosen && 'board-' + o.public_id === id))
+    .map((r) => ({
+      rating: r.review,
+      text: (boardStage(r).review?.note || '').replace(/^Оценка \d+ из 10\.?\s*/, ''),
+      title: r.title,
+    }))
+}
 function person(id) {
   const m = who(id),
     p = project()
   if (!m || m.city !== p.city) return
   const recent = state.projects.flatMap((x) => x.jobs).filter((j) => j.provider === id && j.review)
+  // Отзывы по заявкам приходят из каталога; свои — с доски, пока каталог не загружен.
+  const online = m.reviewsList?.length ? m.reviewsList : ownBoardReviews(id)
   const dates = []
   for (
     let date = nextAvailable(m, day());
@@ -1413,8 +1474,70 @@ function person(id) {
       '<h3>Отзывы</h3>' +
       (m.review ? '<p class="muted">' + esc(m.review) + '</p>' : '') +
       recent.map((j) => '<p>★ ' + j.review.rating + ' / 10 · ' + esc(j.review.text) + '</p>').join('') +
-      (!recent.length && !m.review ? '<p class="muted">Отзывов пока нет.</p>' : '') +
+      online
+        .map(
+          (v) =>
+            '<p>★ ' +
+            v.rating +
+            ' / 10 · ' +
+            esc(v.text || 'Без текста') +
+            ' <span class="muted">' +
+            [v.title, v.date && ruDate(v.date)].filter(Boolean).map(esc).join(' · ') +
+            '</span></p>',
+        )
+        .join('') +
+      (!recent.length && !online.length && !m.review ? '<p class="muted">Отзывов пока нет.</p>' : '') +
       '</div>',
+  )
+}
+// Работа из заявки: акт и фотографии передаёт настоящий исполнитель в обсуждении,
+// поэтому кабинет показывает состояние доски, а не локальную форму акта.
+function onlineJob(name, j, m, r) {
+  const { done, review } = boardStage(r)
+  const head = '<p>' + esc(m?.name || '') + ' · ' + ruDate(j.date) + (j.endDate ? ' — ' + ruDate(j.endDate) : '') + '</p>'
+  if (r.status === 'done')
+    return show(
+      name,
+      head +
+        '<p>Работа принята.</p>' +
+        (review
+          ? '<p>★ ' +
+            r.review +
+            ' / 10 · ' +
+            esc(review.note.replace(/^Оценка \d+ из 10\.?\s*/, '') || 'Без текста') +
+            '</p>'
+          : btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary')) +
+        btn('Обсуждение', 'data-thread="' + r.id + '"'),
+    )
+  if (done?.state === 'open')
+    return show(
+      name,
+      head +
+        '<p>Исполнитель передал работу на приёмку. Акт и фотографии — в обсуждении.</p>' +
+        btn('Принять работу', 'data-resolve="' + done.id + '" data-choice="yes" data-r="' + r.id + '"', 'primary') +
+        btn('Есть замечания', 'data-resolve="' + done.id + '" data-r="' + r.id + '"') +
+        btn('Обсуждение', 'data-thread="' + r.id + '"'),
+    )
+  // Работа была завершена и опубликована заново (или поиск по ней закрыт) — прежний исполнитель уже не при чём.
+  if (r.status !== 'accepted')
+    return show(
+      name,
+      head +
+        '<p class="muted">' +
+        (r.status === 'open' ? 'Поиск по этой работе открыт заново. Предложения — в заявке.' : 'Поиск по этой работе закрыт.') +
+        '</p>' +
+        (r.status === 'open' ? btn('К заявке', 'data-board="open"', 'primary') : '') +
+        btn('Обсуждение', 'data-thread="' + r.id + '"'),
+    )
+  return show(
+    name,
+    head +
+      '<p class="muted">' +
+      (done?.state === 'declined'
+        ? 'Работа возвращена с замечаниями — исполнитель дорабатывает.'
+        : 'Работа в исполнении. Акт и фотографии исполнитель передаст в обсуждении заявки.') +
+      '</p>' +
+      btn('Обсуждение', 'data-thread="' + r.id + '"', 'primary'),
   )
 }
 function job(id) {
@@ -1452,6 +1575,8 @@ function job(id) {
       )
     return show(name, details)
   }
+  const request = boardRequest(j, p)
+  if (request) return onlineJob(name, j, m, request)
   if (m) {
     if (state.user.role === 'Заказчик' || (!m.demo && state.user.id !== m.id))
       return show(
@@ -1667,7 +1792,12 @@ document.addEventListener('change', (e) => {
 function startInterface() {
   render()
 
+  // Ссылки вида workspace.html?open=schedule открывают раздел напрямую.
   const entry = new URLSearchParams(location.search).get('open')
+  if (entry && nav.some(([key]) => key === entry) && entry !== 'project') {
+    page = entry
+    render()
+  }
   if (entry === 'board') {
     page = 'board'
     render()
