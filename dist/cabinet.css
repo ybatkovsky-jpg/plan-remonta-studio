@@ -806,6 +806,9 @@ select:focus-visible,
   display: block;
   color: var(--muted);
 }
+.matrix + .actions {
+  margin-top: 12px;
+}
 .discussion-photo {
   max-width: 100%;
   max-height: 240px;

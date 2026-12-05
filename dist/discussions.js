@@ -105,7 +105,23 @@ function compareBids(r) {
         .join('') +
       '</tr><tr><th>Условия</th>' +
       bids.map((b) => '<td>' + esc(b.note) + '</td>').join('') +
-      '</tr></tbody></table></div>',
+      '</tr></tbody></table></div>' +
+      // Заказчик выбирает исполнителя прямо здесь: иначе из сравнения некуда перейти к решению.
+      (requestOwner(r) && r.status === 'open'
+        ? '<div class="actions">' +
+          bids
+            .filter((b) => !preliminary(b))
+            .map(
+              (b) =>
+                btn(
+                  'Выбрать предложение · ' + esc(b.name),
+                  'data-accept="' + b.id + '" data-rid="' + r.id + '"',
+                ),
+            )
+            .join('') +
+          btn('Обсуждение', 'data-thread="' + r.id + '"') +
+          '</div>'
+        : ''),
   )
   boardApi('/seen', { request: r.id }).catch(() => {})
 }
@@ -216,23 +232,44 @@ function peersFor(r) {
   for (const x of [...(r.offers || []), ...eventsFor(r.id)]) map.set(x.public_id, x.name)
   return [...map]
 }
+// КП исполнителя в переписке заказчика: цена видна рядом с сообщениями, выбрать можно отсюда же.
+function ownerOffer(bid, r) {
+  const period = money(bid.cents) + ' · ' + ruDate(bid.start) + ' — ' + ruDate(bid.end)
+  if (r.chosen === bid.id) return '<p class="muted">Выбрано · ' + period + '</p>'
+  if (r.status !== 'open') return ''
+  return preliminary(bid)
+    ? '<p class="muted">Предварительное КП · ' + period + ' · ожидает замера</p>'
+    : '<p>' +
+        period +
+        (bid.note ? '<br><small>' + esc(bid.note) + '</small>' : '') +
+        '</p>' +
+        btn('Выбрать предложение', 'data-accept="' + bid.id + '" data-rid="' + r.id + '"', 'primary')
+}
 function thread(r) {
   const owner = requestOwner(r),
     events = eventsFor(r.id)
+  // Переписка открыта, пока идёт поиск, и с выбранным исполнителем — после: по остальным заявкам сервер сообщений не принимает.
+  const chosen = r.offers?.find((o) => o.id === r.chosen)?.public_id || ''
+  const canTalk = (peer) => r.status === 'open' || (Boolean(peer) && peer === chosen)
   const options = owner
     ? peersFor(r)
-        .map(
-          ([id, name]) =>
-            '<section><h3>' +
-            esc(name) +
-            '</h3>' +
-            events
-              .filter((e) => e.public_id === id)
-              .map((e) => eventHtml(e, r, true))
-              .join('') +
-            btn('Ответить', 'data-event="reply" data-r="' + r.id + '" data-peer="' + esc(id) + '"') +
-            '</section>',
+        // Участника без сообщений показываем, только если ему можно ответить.
+        .filter(([id]) => canTalk(id) || events.some((e) => e.public_id === id))
+      .map(([id, name]) => {
+        const bid = r.offers?.find((o) => o.public_id === id)
+        return (
+          '<section><h3>' +
+          esc(name) +
+          '</h3>' +
+          (bid ? ownerOffer(bid, r) : '') +
+          events
+            .filter((e) => e.public_id === id)
+            .map((e) => eventHtml(e, r, true))
+            .join('') +
+          (canTalk(id) ? btn('Ответить', 'data-event="reply" data-r="' + r.id + '" data-peer="' + esc(id) + '"') : '') +
+          '</section>'
         )
+      })
         .join('')
     : events.map((e) => eventHtml(e, r, false)).join('')
   show(
@@ -246,13 +283,20 @@ function thread(r) {
             .join('') +
           '</div>'
         : '') +
+      (r.status === 'closed'
+        ? '<p class="muted">' +
+          (owner
+            ? 'Поиск закрыт. Предложения сохранены для истории, переписка недоступна.'
+            : 'Заказчик закрыл поиск — переписка недоступна.') +
+          '</p>'
+        : '') +
       (!owner && r.selected && r.status === 'accepted' && !events.some((e) => e.kind === 'done' && e.state === 'open')
         ? btn('Работа выполнена', 'data-event="done" data-r="' + r.id + '"', 'primary')
         : '') +
       (owner && r.status === 'done' && !r.review
         ? btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary')
         : '') +
-      (!owner && (events.length || r.selected || r.offer_id)
+      (!owner && (r.status === 'open' || r.selected) && (events.length || r.selected || r.offer_id)
         ? btn('Ответить', 'data-event="reply" data-r="' + r.id + '"')
         : '') +
       '</div>',
@@ -481,30 +525,40 @@ async function loadInbox(quiet = false, behind = false) {
             '</article>',
         )
       }
+      // КП по открытой заявке — тоже ждущее решение, и после просмотра: выбрать исполнителя можно прямо в сравнении.
+      const bids = own && r.status === 'open' && r.offers.length,
+        fresh = bids && r.offers.some((b) => !b.viewed)
       // Ждущие решения заказчика считаются и после того, как обсуждение открыли.
       // Мастеру без отклика по заявке показываем итоги его предложений здесь.
-      if ((notes.length || pending.length) && !r.offer_id) {
+      if ((notes.length || pending.length || bids) && !r.offer_id) {
         const visits = pending.filter((e) => e.kind === 'visit').length
         const checks = pending.filter((e) => e.kind === 'pin' && answered(e)).length
+        const parts = [
+          notes.length ? 'Новых сообщений: ' + notes.length : '',
+          visits ? 'дат замера на подтверждении: ' + visits : '',
+          changes.length ? 'допработ на согласовании: ' + changes.length : '',
+          acceptances.length ? 'работ на приёмке: ' + acceptances.length : '',
+          checks ? 'исправлений на проверке: ' + checks : '',
+        ].filter(Boolean)
+        if (bids) {
+          const note = fresh ? 'есть новое КП' : 'КП ждёт вашего решения'
+          parts.push(parts.length ? note : note[0].toUpperCase() + note.slice(1))
+        }
+        const urgent = pending.length || outcomes.unanswered
         list.push(
           '<article class="card"><h3>' +
             esc(r.title) +
             '</h3><p>' +
-            [
-              notes.length ? 'Новых сообщений: ' + notes.length : '',
-              visits ? 'дат замера на подтверждении: ' + visits : '',
-              changes.length ? 'допработ на согласовании: ' + changes.length : '',
-              acceptances.length ? 'работ на приёмке: ' + acceptances.length : '',
-              checks ? 'исправлений на проверке: ' + checks : '',
-            ]
-              .filter(Boolean)
-              .join(' · ') +
+            parts.join(' · ') +
             '</p>' +
             (own ? '' : outcomes.html) +
+            (bids
+              ? btn(fresh ? 'Посмотреть предложения' : 'Сравнить предложения', 'data-compare="' + r.id + '"', urgent ? '' : 'primary')
+              : '') +
             btn(
               acceptances.length ? 'Принять работу' : 'Открыть обсуждение',
               'data-thread="' + r.id + '"',
-              pending.length || outcomes.unanswered ? 'primary' : '',
+              urgent ? 'primary' : '',
             ) +
             '</article>',
         )
@@ -516,14 +570,6 @@ async function loadInbox(quiet = false, behind = false) {
             esc(r.title) +
             '</h3><p>Работа принята. Оставьте отзыв мастеру — он попадёт в карточку исполнителя в каталоге.</p>' +
             btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary') +
-            '</article>',
-        )
-      if (own && r.status === 'open' && r.offers.some((b) => !b.viewed))
-        list.push(
-          '<article class="card"><h3>' +
-            esc(r.title) +
-            '</h3><p>Есть новое КП</p>' +
-            btn('Посмотреть предложения', 'data-compare="' + r.id + '"') +
             '</article>',
         )
       if (!own && r.offer_id) {

@@ -2,19 +2,12 @@ let market = { mine: [], available: [], sent: [], profile: null },
   marketRevision = 0
 const isCustomer = () => state.user.role === 'Заказчик'
 async function boardApi(action = '', body) {
-  const response = await fetch(
+  return requestJson(
     '/api/board' + action,
     body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : { cache: 'no-store' },
   )
-  const data = await response.json()
-  if (!response.ok) {
-    const err = new Error(data.error || 'Не удалось загрузить заявки.')
-    err.status = response.status
-    throw err
-  }
-  return data
 }
 const signin =
   '<a class="button primary" target="_top" href="/signin-with-chatgpt?return_to=%2Fworkspace%3Fopen%3Dboard">Войти для работы с заявками</a>'
@@ -26,6 +19,8 @@ function boardError(err) {
     : '<p class="muted">' + esc(err.message || 'Ошибка соединения') + '</p>' + btn('Повторить', 'data-board="refresh"')
 }
 const marketJob = (r) => state.projects.find((p) => p.id === r.project)?.jobs.find((j) => j.id === r.job)
+// КП с позициями «после замера» выбрать нельзя: исполнитель пришлёт точную цену после замера.
+const preliminary = (o) => JSON.parse(o.estimate || '[]').some((line) => line.status === 'measure')
 function applyMatches() {
   let changed = false
   for (const r of market.mine) {
@@ -91,7 +86,7 @@ function requestCard(r, owner, match) {
     ruDate(o.end) +
     '</small> ' +
     (offerDateLabel(r, o) ? '<p class="muted">' + offerDateLabel(r, o) + '</p>' : '') +
-    (r.status === 'open' && JSON.parse(o.estimate || '[]').some((line) => line.status === 'measure')
+    (r.status === 'open' && preliminary(o)
       ? '<b>Предварительное КП · ожидает замера</b>'
       : r.status === 'open'
         ? btn('Выбрать предложение', 'data-accept="' + o.id + '" data-rid="' + r.id + '"')
@@ -133,7 +128,9 @@ function requestCard(r, owner, match) {
             ? r.review
               ? '<p class="muted">Ваш отзыв: ' + r.review + ' / 10</p>'
               : btn('Оставить отзыв', 'data-review="' + r.id + '"', 'primary')
-            : '')
+            : r.status === 'closed'
+              ? '<p class="muted">Поиск закрыт. Чтобы снова искать исполнителя, опубликуйте заявку по этой работе.</p>'
+              : '')
       : (own
           ? '<p class="muted">Ваш вариант · ' +
             money(own.cents) +
@@ -368,9 +365,16 @@ document.addEventListener('click', async (e) => {
       return render()
     }
     if (el.dataset.board === 'refresh') return page === 'schedule' ? loadTimeline() : loadBoard()
+    if (el.dataset.shut) return closeSearch(el.dataset.shut)
     el.disabled = true
-    if (el.dataset.accept) await boardApi('/accept', { request: el.dataset.rid, offer: el.dataset.accept })
-    if (el.dataset.shut) await boardApi('/close', { request: el.dataset.shut })
+    if (el.dataset.accept) {
+      await boardApi('/accept', { request: el.dataset.rid, offer: el.dataset.accept })
+      // Выбрать можно и из диалога — сравнения КП или обсуждения со страницы «Требует ответа».
+      if (dialog.open) dialog.close()
+      await refreshMarket()
+      toast('Исполнитель выбран')
+      return render()
+    }
     await loadBoard()
   } catch (err) {
     toast(err.message)
@@ -378,6 +382,32 @@ document.addEventListener('click', async (e) => {
     el.disabled = false
   }
 })
+// Отменить закрытие поиска нельзя: если по заявке уже есть предложения, спрашиваем подтверждение.
+function closeSearch(id) {
+  const r = market.mine.find((x) => x.id === id)
+  if (!r) return
+  if (!r.offers.length) return shutSearch(id)
+  show(
+    'Закрыть поиск?',
+    '<p>Предложения останутся в обсуждении, но выбрать исполнителя будет нельзя. Отменить закрытие не получится — если работа ещё нужна, заявку придётся опубликовать заново.</p>' +
+      btn('Оставить поиск', 'data-cancel'),
+    () => shutSearch(id),
+    'Закрыть поиск',
+  )
+  dialog.querySelector('[data-cancel]').onclick = () => dialog.close()
+}
+async function shutSearch(id) {
+  try {
+    await boardApi('/close', { request: id })
+  } catch (err) {
+    if (dialog.open) dialog.close()
+    await loadBoard()
+    throw err
+  }
+  if (dialog.open) dialog.close()
+  await loadBoard()
+  toast('Поиск закрыт')
+}
 
 // Доска обновляется сама: статусы предложений и «Требует ответа» меняются, пока страница открыта.
 // Обновление не рвёт работу: ждём, пока никто не печатает в форме и диалог закрыт.
