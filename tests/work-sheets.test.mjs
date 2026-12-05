@@ -54,6 +54,15 @@ test('сверка площади выводит подписанную вели
   const rows=model.workDataTables(plan,[]).find(t=>t.name==='Сверка обмеров').rows
   assert.deepEqual(Array.from(rows[0]),['Кухня',12.02,12,-.02,'Уточнить нишу'])
 })
+test('замечание к окну сохраняется в копии, развёртке и строке ведомости',()=>{
+  const plan=survey(),room=plan.rooms[0],[a,b]=room.points
+  const note='Высоту подоконника проверить на объекте'
+  Object.assign(plan.openings[0],{sill:null,surveyNote:note})
+  const saved=model.checkPlanBackup(model.makePlanBackup({name:'Проверка',apartmentPlan:plan})).active.plan
+  assert.equal(model.wallApertures(saved,room,a,b)[0].surveyNote,note)
+  const row=model.workDataTables(saved,[]).find(t=>t.name==='Проёмы').rows[0]
+  assert.deepEqual(Array.from(row.slice(-2)),['Не измерен',note])
+})
 test('чистовая ведомость вычитает проём и округляет закупку до упаковок',()=>{
   const plan=survey(),room=plan.rooms[0]
   assert.equal(model.sheetMetrics(plan,room).walls,36.24)

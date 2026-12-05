@@ -43,11 +43,11 @@ function workDataTables(plan, workRows) {
         return [room.name,'С'+number,rnd(length2d(wall.a,wall.b)),rnd(face.length),rnd(face.cornerReturn),
           missing.length?'Принято 0 мм: '+missing.join(', '):'Толщина задана']
       }))},
-    {name:'Проёмы',headers:['Проём','Тип','Стена','Ширина, м','Высота, м','От левого (для вертикальной — верхнего) конца, м','Подоконник, м'],
+    {name:'Проёмы',headers:['Проём','Тип','Стена','Ширина, м','Высота, м','От левого (для вертикальной — верхнего) конца, м','Подоконник, м','Примечание к проёму'],
       rows:plan.openings.map((o,i)=>{
         const index=wallNumbers.get([o.from,o.to].sort().join('|'))-1
         const w=walls[index]
-        return [i+1,o.kind==='door'?'Дверь':'Окно',index+1,o.w,o.h,w?rnd(w.a.node===o.from?o.offset:length2d(w.a,w.b)-o.offset-o.w):null,o.kind==='window'?o.sill??'Не измерен':'—']
+        return [i+1,o.kind==='door'?'Дверь':'Окно',index+1,o.w,o.h,w?rnd(w.a.node===o.from?o.offset:length2d(w.a,w.b)-o.offset-o.w):null,o.kind==='window'?o.sill??'Не измерен':'—',o.surveyNote||'']
       })},
     {name:'Привязки проёмов',headers:['Помещение','Стена','Проём','Тип','От левого угла до проёма, м','Ширина проёма, м','От проёма до правого угла, м','Примечание'],
       rows:plan.rooms.filter(room=>room.closed).flatMap(room=>plannerRoomFaces(room,plan.wallWidths).flatMap((face,i,faces)=>{

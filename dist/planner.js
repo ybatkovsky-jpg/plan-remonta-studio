@@ -294,6 +294,7 @@ function openApartmentPlanner() {
     '<label>Высота, м<input name="opening-height" type="number" step="any"></label></div>' +
     '<label data-window-sill>Подоконник от пола, м<input name="opening-sill" type="number" min="0" step="any" placeholder="Не измерен"></label>' +
     '<label data-opening-offset>Отступ, м<input name="opening-offset" type="number" step="any"></label>' +
+    '<label>Примечание к проёму<input name="opening-note" maxlength="250" placeholder="Например, уточнить высоту подоконника"></label>' +
     '<label data-door-swing>Открывание<select name="opening-swing"><option value="1">В одну сторону</option><option value="-1">В другую сторону</option></select></label>' +
     '<button type="button" class="button" data-update-opening>Применить размеры</button>' +
     '<p class="planner-feedback" data-opening-status role="status" hidden></p>' +
@@ -561,6 +562,7 @@ function openApartmentPlanner() {
       get('[name=opening-sill]').value = currentOpening.sill ?? ''
       openingHeight.value = currentOpening.h
       openingOffset.value = currentOpening.offset
+      get('[name=opening-note]').value=currentOpening.surveyNote||''
       openingSwing.value = currentOpening.swing
       get('[data-door-swing]').hidden = currentOpening.kind !== 'door'
       const start = current?.points.findIndex((point) => point.node === currentOpening.from)
@@ -1033,6 +1035,7 @@ function openApartmentPlanner() {
     const updated = {
       ...item, w: openingWidth.valueAsNumber, h: openingHeight.valueAsNumber,
       offset: openingOffset.valueAsNumber, swing: Number(openingSwing.value),
+      surveyNote:get('[name=opening-note]').value.trim(),
     }
     const sill = get('[name=opening-sill]')
     if (item.kind === 'window') updated.sill = sill.value === '' ? null : sill.valueAsNumber

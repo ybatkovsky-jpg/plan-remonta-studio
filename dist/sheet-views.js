@@ -4,7 +4,7 @@ function wallApertures(plan,room,a,b){
   return plan.openings.filter(o=>plannerWallKey(a,b)===[o.from,o.to].sort().join('|')).map(o=>{
     const start=o.from===a.node?o.offset:length-o.offset-o.w
     const sill=o.kind==='window'?(o.sill??Math.min(.9,room.height-o.h)):0
-    return {id:o.id,start,end:start+o.w,sill,head:sill+o.h,kind:o.kind,estimated:o.kind==='window' && o.sill==null}
+    return {id:o.id,start,end:start+o.w,sill,head:sill+o.h,kind:o.kind,surveyNote:o.surveyNote||'',estimated:o.kind==='window' && o.sill==null}
   }).sort((u,v)=>u.start-v.start)
 }
 // a and b follow the wall numbering convention on the plan (left to right, or top to bottom).
@@ -54,6 +54,7 @@ function drawElevations(stage,plan,room){
       const offsets=document.createElement('p')
       offsets.textContent=c.fits?'От внутренних углов до ближайшего края проёма: слева '+c.before+' м, справа '+c.after+' м (по развёртке).':'Проём выходит за внутренний угол. Проверьте отступ и толщину примыкающей стены.'
       figure.append(size,offsets)
+      if(c.surveyNote){const note=document.createElement('p');note.textContent=c.surveyNote;figure.append(note)}
     }
     const finish=(plan.materials||[]).filter(m=>m.room===room.id&&m.surface==='walls').map(m=>m.name)
     if(finish.length)caption.append(' · '+finish.join(', '))
