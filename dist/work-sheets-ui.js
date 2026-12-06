@@ -190,7 +190,25 @@ function openWorkSheets() {
       read();placing=true;report('Щёлкните в выбранной комнате. Для настенной точки щёлкните рядом со стеной.')
     })
     if(item){
-      action('Применить свойства',()=>{Object.assign(item,read());report('Свойства обновлены.');render()})
+      let readOffset=()=>({})
+      if(item.to){
+        const key=[item.from,item.to].sort().join('|'),wall=wallInventory(plan).get(key)
+        const face=plannerRoomFaces(room(),plan.wallWidths).find(f=>f.key===key)
+        if(face&&wall){
+          const axis=fixtureWallAxis(wall,face,item)
+          const corner=choice('Внутренний угол на плане',[['start',axis.vertical?'Верхний':'Левый'],['end',axis.vertical?'Нижний':'Правый']],'start')
+          const distance=control('От угла до центра вдоль стены, мм','number',Math.round(axis.before*1000),{min:'0',step:'any'})
+          corner.onchange=()=>{distance.value=Math.round((corner.value==='start'?axis.before:axis.after)*1000)}
+          readOffset=()=>{
+            const previous=corner.value==='start'?axis.before:axis.after
+            if(distance.valueAsNumber===Math.round(previous*1000))return {}
+            const metres=distance.valueAsNumber/1000
+            if(!Number.isFinite(metres)||metres<0||metres>face.length+1e-8)throw Error('Введите расстояние в пределах внутренней грани стены.')
+            return {offset:axis.offsetAt(corner.value==='start'?metres:Math.max(0,face.length-metres))}
+          }
+        }
+      }
+      action('Применить свойства',()=>{Object.assign(item,read(),readOffset());report('Свойства обновлены.');render()})
       action('Удалить предмет',()=>{plan.fixtures=plan.fixtures.filter(v=>v!==item);selected='';render()})
       action('Новый предмет',()=>{selected='';render()})
     }

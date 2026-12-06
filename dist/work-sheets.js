@@ -15,6 +15,20 @@ function roomSurfaceColor(room,surface,fallback=roomColorDefaults[surface]){
   const color=room.finishColors?.[surface]
   return typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)?color:fallback
 }
+function fixtureWallAxis(wall,face,item){
+  const length=length2d(wall.a,wall.b)
+  const along=p=>((p.x-wall.a.x)*(wall.b.x-wall.a.x)+(p.y-wall.a.y)*(wall.b.y-wall.a.y))/length
+  const start=Math.min(along(face.start),along(face.end))
+  const forward=item.from===wall.a.node
+  const before=(forward?item.offset:length-item.offset)-start
+  function offsetAt(distance){
+    const fromStart=start+distance
+    if(!Number.isFinite(distance)||distance<0||distance>face.length+1e-8||fromStart< -1e-8||fromStart>length+1e-8)
+      throw Error('Центр точки должен находиться на стене между внутренними углами.')
+    return Math.max(0,Math.min(length,forward?fromStart:length-fromStart))
+  }
+  return {before,after:face.length-before,offsetAt,vertical:wall.a.x===wall.b.x}
+}
 function fixtureMountingPositions(plan){
   const walls=new Map([...wallInventory(plan)].map(([key,wall],i)=>[key,{...wall,number:i+1}]))
   const roomFaces=new Map()
@@ -24,13 +38,9 @@ function fixtureMountingPositions(plan){
     if(!roomFaces.has(room.id))roomFaces.set(room.id,plannerRoomFaces(room,plan.wallWidths))
     const faces=roomFaces.get(room.id),key=[item.from,item.to].sort().join('|')
     const index=faces.findIndex(f=>f.key===key),face=faces[index],wall=walls.get(key)
-    const length=length2d(wall.a,wall.b)
-    const along=p=>((p.x-wall.a.x)*(wall.b.x-wall.a.x)+(p.y-wall.a.y)*(wall.b.y-wall.a.y))/length
-    const before=along(point)-Math.min(along(face.start),along(face.end))
-    const after=face.length-before
+    const {before,after,vertical}=fixtureWallAxis(wall,face,item)
     const prefix='С'+wall.number+' · '
     if(Math.min(before,after)<-1e-8)return prefix+'точка за внутренним углом, проверьте положение'
-    const vertical=wall.a.x===wall.b.x
     const incomplete=[faces[(index+faces.length-1)%faces.length],face,faces[(index+1)%faces.length]]
       .some(f=>!plan.wallWidths?.[f.key])
     return prefix+'до центра вдоль стены: '+Math.round(Math.max(0,before)*1000)+' мм от '+(vertical?'верхнего':'левого')+
