@@ -15,6 +15,9 @@ function roomSurfaceColor(room,surface,fallback=roomColorDefaults[surface]){
   const color=room.finishColors?.[surface]
   return typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)?color:fallback
 }
+function sheetFixtureRows(plan,id){
+  return (plan.fixtures||[]).flatMap((f,n)=>f.sheet===id?[[n+1,f.name,plan.rooms.find(r=>r.id===f.room)?.name||'—',f.height,f.group,sheetPosition(plan,f)?'На плане':'Требуется привязка']]:[])
+}
 function wallInventory(plan) {
   const walls = new Map()
   for (const room of plan.rooms.filter((r) => r.closed)) {

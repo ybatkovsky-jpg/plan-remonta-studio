@@ -94,7 +94,7 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
       if(['survey','removal','build','layout'].includes(id))add(page,'p','С — номер стены, П — номер проёма. Длины указаны по осям стен. Чистовые площади и периметры приведены в ведомости.')
       if(id==='removal')add(page,'p','Красный пунктир — демонтируемые и изменяемые стены.')
       if(id==='build')add(page,'p','Зелёный цвет — новые и изменённые стены.')
-      const rows=(plan.fixtures||[]).flatMap((f,n)=>f.sheet===id?[[n+1,f.name,plan.rooms.find(r=>r.id===f.room)?.name||'—',f.height,f.group,sheetPosition(plan,f)?'На плане':'Требуется привязка']]:[])
+      const rows=sheetFixtureRows(plan,id)
       if(rows.length)page.append(sheetTable(['№','Предмет','Помещение','Высота, м','Группа','Положение'],rows))
     }
   })

@@ -211,7 +211,7 @@ export async function workspace(request, env) {
     if(path==='plan' && type.startsWith('multipart/form-data')){
       demand(Number(request.headers.get('Content-Length')||0)<=38e6,413,'Слишком большой комплект.')
       const form=await request.formData()
-      b={request:form.get('request'),data:form.get('data'),revisionTitle:form.get('revisionTitle')}
+      b={request:form.get('request'),data:form.get('data'),revisionTitle:form.get('revisionTitle'),fixtureLegend:form.get('fixtureLegend')}
       album=form.get('album')
       demand(album && typeof album.arrayBuffer==='function' && album.size>5 && album.size<=32*1024*1024,400,'Выберите PDF-альбом до 32 МиБ.')
     }else{
@@ -319,13 +319,15 @@ export async function workspace(request, env) {
       )
       const key = 'plans/' + crypto.randomUUID()
       const title = typeof b.revisionTitle === 'string' ? b.revisionTitle.trim().slice(0, 250) : ''
+      const fixtureLegend=b.fixtureLegend??''
+      demand(typeof fixtureLegend==='string' && fixtureLegend.length<=2500000,400,'Проверьте список обозначений.')
       if(album){
         demand(await album.slice(0,5).text()==='%PDF-',400,'Выберите документ PDF.')
         await env.BUCKET.put(key+'.pdf',await album.arrayBuffer())
       }
       try{
         const albumName=album ? String(album.name || 'Альбом.pdf').slice(0,160) : ''
-        await env.BUCKET.put(key, title||album ? JSON.stringify({ data:b.data, revisionTitle:title, hasAlbum:Boolean(album), albumName }) : b.data)
+        await env.BUCKET.put(key, title||album||fixtureLegend ? JSON.stringify({ data:b.data, revisionTitle:title, fixtureLegend, hasAlbum:Boolean(album), albumName }) : b.data)
         const res=await sql('INSERT OR IGNORE INTO request_plans(request_id,blob) VALUES(?,?)',r.id,key).run()
         demand(res.meta.changes,409,'Для этой заявки уже передан план. Откройте его для замечаний.')
       }catch(error){

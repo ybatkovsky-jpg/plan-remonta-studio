@@ -153,6 +153,7 @@ test('полный PDF и страница для замечаний выдаю�
   async function share(bytes){
     const form=new FormData()
     form.set('request',id);form.set('data','data:image/jpeg;base64,/9j/AAAA');form.set('revisionTitle','Ревизия 2')
+    form.set('fixtureLegend','1. Розетка · Кухня · высота 0.3 м · группа К1')
     form.set('album',new Blob([bytes],{type:'application/pdf'}),'album.pdf')
     return worker.fetch(new Request(origin+'/api/work/plan',{method:'POST',headers:{Origin:origin,'oai-authenticated-user-id':'customer'},body:form}),env)
   }
@@ -161,6 +162,7 @@ test('полный PDF и страница для замечаний выдаю�
   assert.equal((await download('m')).status,404)
   assert.equal((await share(pdf)).status,200)
   const metadata=await (await call('work/plan?request='+id,'m')).json()
+  assert.equal(metadata.fixtureLegend,'1. Розетка · Кухня · высота 0.3 м · группа К1')
   assert.equal(metadata.hasAlbum,true)
   assert.equal(metadata.albumName,'album.pdf')
   assert.equal(metadata.revisionTitle,'Ревизия 2')

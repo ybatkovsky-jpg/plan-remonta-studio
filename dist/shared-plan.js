@@ -1,4 +1,4 @@
-function actualMap(r, data, revisionTitle, revisionKey, hasAlbum, albumName) {
+function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend}) {
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (!e.extra.revisionKey || e.extra.revisionKey === revisionKey))
   show(
     'Фото и замечания · ' + r.title,
@@ -22,6 +22,7 @@ function actualMap(r, data, revisionTitle, revisionKey, hasAlbum, albumName) {
         )
         .join('') +
       '</div>' +
+      (fixtureLegend ? '<details><summary>Обозначения на листе</summary><ul>'+fixtureLegend.split('\n').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul></details>' : '') +
       markers
         .map(
           (e) =>
@@ -134,6 +135,12 @@ function selectSharedPlan(r) {
         ctx.drawImage(im, 0, 0, canvas.width, canvas.height)
       }
       const payload={request:r.id,data:canvas.toDataURL('image/jpeg',0.84),revisionTitle}
+      if(!file.size && chosen?.album){
+        const rows=sheetFixtureRows(chosen.album.plan,issuedSheet)
+        if(rows.length)payload.fixtureLegend=rows.map(([n,name,room,height,group,position])=>
+          [n+'. '+name,room,'высота '+height+' м',group?'группа '+group:'',position==='На плане'?'':position].filter(Boolean).join(' · ')
+        ).join('\n')
+      }
       const album=f.get('album')
       if(album?.size){
         if(album.size>32*1024*1024)throw Error('Размер PDF-альбома превышает 32 МиБ.')
