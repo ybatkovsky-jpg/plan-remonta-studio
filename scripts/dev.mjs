@@ -7,12 +7,13 @@
 //
 // Данные лежат в .local/ и не попадают в git. Удалите папку, чтобы начать заново.
 import { createServer } from 'node:http'
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { networkInterfaces } from 'node:os'
 import { openBucket, openDatabase } from './local/bindings.mjs'
+import { workerLoader } from './local/worker-loader.mjs'
 
 const root = process.cwd()
 const dist = join(root, 'dist')
@@ -36,6 +37,15 @@ if (built) {
 const workerUrl = built
   ? pathToFileURL(join(root, '.local', 'server', 'index.mjs')).href
   : new URL('../worker/board.mjs', import.meta.url).href
+// Правки исходников воркера подхватываются без перезапуска; на каждый запрос модуль не пересоздаётся.
+const loadWorker = workerLoader(
+  built
+    ? [join(root, '.local', 'server', 'index.mjs')]
+    : readdirSync(join(root, 'worker'))
+        .filter((name) => name.endsWith('.mjs'))
+        .map((name) => join(root, 'worker', name)),
+  workerUrl,
+)
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -114,7 +124,7 @@ async function statik(url) {
   }
 }
 
-// Воркер импортируется заново на каждый запрос, поэтому его правки действуют без перезапуска.
+// Правки исходников воркера действуют без перезапуска: при изменении файла модуль пересоздаётся.
 async function api(req, res, url) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
@@ -128,7 +138,7 @@ async function api(req, res, url) {
   const account = /(?:^|;\s*)dev_account=([^;]*)/.exec(req.headers.cookie ?? '')
   if (account) headers.set('oai-authenticated-user-id', decodeURIComponent(account[1]))
   console.log('api', req.method, url.pathname + url.search, account ? 'as ' + decodeURIComponent(account[1]) : 'anonymous')
-  const { default: worker } = await import(workerUrl + '?t=' + Date.now())
+  const worker = await loadWorker()
   const init = { method: req.method, headers }
   if (chunks.length) init.body = Buffer.concat(chunks)
   else if (req.method !== 'GET' && req.method !== 'HEAD') init.body = ''
@@ -138,7 +148,7 @@ async function api(req, res, url) {
   res.end(Buffer.from(await response.arrayBuffer()))
 }
 
-createServer((req, res) => {
+const server = createServer((req, res) => {
   const send = ([status, headers, body]) => {
     res.writeHead(status, headers)
     res.end(body)
@@ -150,14 +160,17 @@ createServer((req, res) => {
       send(text(500, 'Internal error', 'text/plain'))
     },
   )
-}).listen(port, () => {
-  console.log(`Локальная площадка: http://localhost:${port}/  (${built ? 'собранный воркер' : 'исходники'})`)
-  console.log(`Кабинет:            http://localhost:${port}/workspace.html`)
-  console.log(`Вход:               http://localhost:${port}/signin-with-chatgpt`)
+})
+server.listen(port, () => {
+  // PORT=0 — любой свободный порт: печатаем тот, что достался площадке.
+  const actual = server.address().port
+  console.log(`Локальная площадка: http://localhost:${actual}/  (${built ? 'собранный воркер' : 'исходники'})`)
+  console.log(`Кабинет:            http://localhost:${actual}/workspace.html`)
+  console.log(`Вход:               http://localhost:${actual}/signin-with-chatgpt`)
   // Площадка слушает все интерфейсы: по адресу в сети кабинет открывается и с телефона.
   const lan = Object.values(networkInterfaces())
     .flat()
     .filter((net) => net?.family === 'IPv4' && !net.internal && net.address.startsWith('192.168.'))
     .map((net) => net.address)[0]
-  if (lan) console.log(`В локальной сети:   http://${lan}:${port}/`)
+  if (lan) console.log(`В локальной сети:   http://${lan}:${actual}/`)
 })
