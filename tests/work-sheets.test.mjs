@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -151,4 +151,17 @@ test('резервная копия сохраняет выбранную отд
   assert.equal(restored.active.plan.rooms[0].finishColors.walls,'#aabbcc')
   backup.active.plan.rooms[0].finishColors.walls='повреждено'
   assert.throws(()=>model.checkPlanBackup(backup))
+})
+
+test('центр розетки привязан к двум внутренним углам независимо от начала стены',()=>{
+  const plan=survey()
+  plan.wallWidths={'n0|n1':100,'n1|n2':400,'n0|n3':200}
+  const item={room:'room',from:'n1',to:'n0',offset:2.5,height:.3,sheet:'power'}
+  plan.fixtures=[item]
+  const position=()=>model.sheetFixtureRows(plan,'power')[0][5]
+  assert.match(position(),/1400 мм от левого и 2300 мм от правого/)
+  plan.rooms[0].points.reverse()
+  assert.match(position(),/1400 мм от левого и 2300 мм от правого/)
+  item.offset=.05
+  assert.match(position(),/за внутренним углом/)
 })

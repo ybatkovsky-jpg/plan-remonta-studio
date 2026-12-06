@@ -15,8 +15,37 @@ function roomSurfaceColor(room,surface,fallback=roomColorDefaults[surface]){
   const color=room.finishColors?.[surface]
   return typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)?color:fallback
 }
+function fixtureMountingPositions(plan){
+  const walls=new Map([...wallInventory(plan)].map(([key,wall],i)=>[key,{...wall,number:i+1}]))
+  const roomFaces=new Map()
+  return (item,room,point)=>{
+    if(!point)return 'Требуется привязка'
+    if(!item.to)return 'На плане'
+    if(!roomFaces.has(room.id))roomFaces.set(room.id,plannerRoomFaces(room,plan.wallWidths))
+    const faces=roomFaces.get(room.id),key=[item.from,item.to].sort().join('|')
+    const index=faces.findIndex(f=>f.key===key),face=faces[index],wall=walls.get(key)
+    const length=length2d(wall.a,wall.b)
+    const along=p=>((p.x-wall.a.x)*(wall.b.x-wall.a.x)+(p.y-wall.a.y)*(wall.b.y-wall.a.y))/length
+    const before=along(point)-Math.min(along(face.start),along(face.end))
+    const after=face.length-before
+    const prefix='С'+wall.number+' · '
+    if(Math.min(before,after)<-1e-8)return prefix+'точка за внутренним углом, проверьте положение'
+    const vertical=wall.a.x===wall.b.x
+    const incomplete=[faces[(index+faces.length-1)%faces.length],face,faces[(index+1)%faces.length]]
+      .some(f=>!plan.wallWidths?.[f.key])
+    return prefix+'до центра вдоль стены: '+Math.round(Math.max(0,before)*1000)+' мм от '+(vertical?'верхнего':'левого')+
+      ' и '+Math.round(Math.max(0,after)*1000)+' мм от '+(vertical?'нижнего':'правого')+
+      ' внутреннего угла на плане'+(incomplete?' (для незаданной толщины принято 0 мм)':'')
+  }
+}
 function sheetFixtureRows(plan,id){
-  return (plan.fixtures||[]).flatMap((f,n)=>f.sheet===id?[[n+1,f.name,plan.rooms.find(r=>r.id===f.room)?.name||'—',f.height,f.group,sheetPosition(plan,f)?'На плане':'Требуется привязка']]:[])
+  const entries=(plan.fixtures||[]).map((item,index)=>({item,index})).filter(({item})=>item.sheet===id)
+  if(!entries.length)return []
+  const mountingPosition=fixtureMountingPositions(plan)
+  return entries.map(({item,index})=>{
+    const room=plan.rooms.find(r=>r.id===item.room)
+    return [index+1,item.name,room?.name||'—',item.height,item.group,mountingPosition(item,room,sheetPosition(plan,item))]
+  })
 }
 function wallInventory(plan) {
   const walls = new Map()

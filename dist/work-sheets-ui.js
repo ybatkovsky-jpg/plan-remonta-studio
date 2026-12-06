@@ -37,6 +37,7 @@ function changedEstimateRows(before,after) {
   return {before:unmatched(before,after),after:unmatched(after,before)}
 }
 function workDataTables(plan, workRows) {
+  const mountingPosition=fixtureMountingPositions(plan)
   const materials=materialLines(plan)
   const walls=[...wallInventory(plan).values()]
   const wallNumbers=new Map(walls.map((w,i)=>[w.key,i+1]))
@@ -80,11 +81,11 @@ function workDataTables(plan, workRows) {
         return roomOpeningOffsets(plan,room,face,wall.a,wall.b).cuts.map(c=>[room.name,'С'+n,'П'+openingNumbers.get(c.id),
           c.kind==='door'?'Дверь':'Окно',c.before,rnd(c.end-c.start),c.after,c.fits?note:'Проём выходит за внутренний угол'])
       }))},
-    {name:'Оснащение',headers:['№','Помещение','Предмет','Стена','От левого (верхнего) конца, м','X, м','Y, м','Высота, м','Ширина × глубина, м','Поворот, °','Группа'],
+    {name:'Оснащение',headers:['№','Помещение','Предмет','Стена','От левого (верхнего) конца, м','X, м','Y, м','Высота, м','Ширина × глубина, м','Поворот, °','Группа','Монтажная привязка'],
       rows:(plan.fixtures||[]).map((f,i)=>{
         const pos=sheetPosition(plan,f),number=f.to?wallNumbers.get([f.from,f.to].sort().join('|')):null
         const wall=number?walls[number-1]:null
-        return [i+1,plan.rooms.find(r=>r.id===f.room)?.name??'Удалено',f.name,pos?number:'Требуется привязка',pos&&wall?rnd(length2d(wall.a,pos)):null,pos?rnd(pos.x):null,pos?rnd(pos.y):null,f.height,f.w+' × '+f.d,f.angle,f.group]
+        return [i+1,plan.rooms.find(r=>r.id===f.room)?.name??'Удалено',f.name,pos?number:'Требуется привязка',pos&&wall?rnd(length2d(wall.a,pos)):null,pos?rnd(pos.x):null,pos?rnd(pos.y):null,f.height,f.w+' × '+f.d,f.angle,f.group,mountingPosition(f,plan.rooms.find(r=>r.id===f.room),pos)]
       })},
     {name:'Работы',headers:['Вид работ','Помещение','Операция','Ед.','Объём','Ставка, ₽','Сумма, ₽','Источник объёма'],rows:workRows},
     {name:'Материалы',headers:['Помещение','Поверхность','Материал','Объём','Расход на ед.','Запас, %','В упаковке','Упаковок','Цена упаковки, ₽','Сумма, ₽'],
