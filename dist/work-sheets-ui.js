@@ -19,6 +19,23 @@ function workRowsForProject(p) {
       [...new Set(measured.filter(r=>!job.rooms.length||job.rooms.includes(r.name)).map(r=>r.source==='apartment-plan'?'План квартиры':'Ручной обмер'))].join(' + ')]
   }))
 }
+// Issued estimates can contain identical operations from separate jobs.
+function changedEstimateRows(before,after) {
+  function unmatched(rows,other) {
+    const counts=new Map()
+    for(const row of other){
+      const key=JSON.stringify(row)
+      counts.set(key,(counts.get(key)||0)+1)
+    }
+    return rows.filter(row=>{
+      const key=JSON.stringify(row),count=counts.get(key)||0
+      if(!count)return true
+      counts.set(key,count-1)
+      return false
+    })
+  }
+  return {before:unmatched(before,after),after:unmatched(after,before)}
+}
 function workDataTables(plan, workRows) {
   const materials=materialLines(plan)
   const walls=[...wallInventory(plan).values()]
@@ -96,6 +113,7 @@ function openWorkSheets() {
   const base=compactSheetPlan(plan.surveyReference||p.surveyPlan||otherBase||plan)
   const archives=[...(p.issuedAlbums||[])]
   let sheet='layout', roomId=plan.rooms.find(r=>r.closed).id, selected='', placing=false, archive=null
+  let comparisonId=''
   const source=()=>archive?.plan||plan
   const reference=()=>archive?.base||base
   const workRows=()=>archive?.workRows||workRowsForProject({...p,apartmentPlan:plan})
@@ -235,7 +253,30 @@ function openWorkSheets() {
     selectOptions(get('[data-archive]'),[['','Текущий черновик'],...archives.map(a=>[a.id,a.title])],archive?.id||'')
     get('[data-issue]').hidden=Boolean(archive)
     if(sheet==='quantities'){
-      for(const t of workDataTables(source(),workRows())){
+      const tables=workDataTables(source(),workRows())
+      const works=tables.find(t=>t.name==='Работы')
+      const candidates=archives.filter(a=>a!==archive && Array.isArray(a.workRows))
+      if(candidates.length){
+        const label=document.createElement('label')
+        label.textContent='Сравнить работы с ревизией'
+        const select=document.createElement('select')
+        selectOptions(select,[['','Без сравнения'],...candidates.map(a=>[a.id,a.title])],comparisonId)
+        label.append(select);stage.append(label)
+        select.onchange=()=>{comparisonId=select.value;render()}
+        const prior=candidates.find(a=>a.id===comparisonId)
+        if(prior){
+          const changes=changedEstimateRows(prior.workRows,works.rows)
+          const heading=document.createElement('h3')
+          heading.textContent=changes.before.length||changes.after.length?'Изменения в работах':'Состав, объёмы и стоимость работ совпадают'
+          stage.append(heading)
+          for(const [title,rows] of [[prior.title,changes.before],[archive?.title||'Текущий черновик',changes.after]]){
+            if(!rows.length)continue
+            const caption=document.createElement('h4');caption.textContent=title
+            stage.append(caption,sheetTable(works.headers,rows))
+          }
+        }
+      }
+      for(const t of tables){
         const h=document.createElement('h3');h.textContent=t.name;stage.append(h,sheetTable(t.headers,t.rows))
       }
       return
@@ -272,7 +313,7 @@ function openWorkSheets() {
   selectOptions(get('[data-sheet]'),[...Object.entries(sheetNames),['3d','3D-просмотр']],sheet)
   get('[data-sheet]').onchange=e=>{sheet=e.target.value;selected='';report('');render()}
   get('[data-sheet-room]').onchange=e=>{roomId=e.target.value;selected='';render()}
-  get('[data-archive]').onchange=e=>{archive=archives.find(a=>a.id===e.target.value)||null;selected='';report('');render()}
+  get('[data-archive]').onchange=e=>{archive=archives.find(a=>a.id===e.target.value)||null;comparisonId='';selected='';report('');render()}
   get('[data-issue]').onclick=()=>{
     const version=archives.length+1
     archives.push({id:uid(),title:'Ревизия '+version+' · '+variantName,date:new Date().toISOString(),plan:compactSheetPlan(plan),base:compactSheetPlan(base),workRows:structuredClone(workRows())})

@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -115,4 +115,14 @@ test('копия переносит план и отклоняет повреж�
   assert.equal(model.checkPlanBackup(backup).active.plan.rooms.length,1)
   backup.active.plan.rooms[0].points[0].x=null
   assert.throws(()=>model.checkPlanBackup(backup))
+})
+
+test('сравнение смет сохраняет повторные позиции и различает нулевую и отсутствующую цену',()=>{
+  const row=['Отделка','Кухня','Окраска','м²',10,null,null,'План квартиры']
+  const priced=[...row];priced[5]=0;priced[6]=0
+  const before=[row,row,priced],after=[priced,priced,row]
+  const changes=model.changedEstimateRows(before,after)
+  assert.deepEqual(Array.from(changes.before),[row])
+  assert.deepEqual(Array.from(changes.after),[priced])
+  assert.equal(model.changedEstimateRows(before,[...before].reverse()).after.length,0)
 })
