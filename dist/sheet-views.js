@@ -61,6 +61,20 @@ function drawElevations(stage,plan,room,selectedWalls){
     if(finish.length)caption.append(' · '+finish.join(', '))
   })
 }
+function room3DGeometry(plan,room){
+  const walls=plannerRoomFaces(room,plan.wallWidths)
+  const ring=walls.flatMap((wall,i)=>wall.cornerReturn
+    ? [walls[(i+walls.length-1)%walls.length].end,wall.start] : [wall.start])
+  const panels=[]
+  walls.forEach((wall,i)=>{
+    const a=room.points[i],b=room.points[(i+1)%walls.length]
+    const offsets=roomOpeningOffsets(plan,room,wall,a,b)
+    const cuts=offsets.cuts.map(c=>({...c,start:c.start-offsets.start,end:c.end-offsets.start}))
+    panels.push({start:wall.start,end:wall.end,cuts})
+    if(wall.cornerReturn)panels.push({start:walls[(i+walls.length-1)%walls.length].end,end:wall.start,cuts:[]})
+  })
+  return {ring,panels}
+}
 function drawSheet3D(stage,plan,roomId){
   const room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
@@ -71,11 +85,12 @@ function drawSheet3D(stage,plan,roomId){
   viewLabel.append(view);stage.append(viewLabel)
   const note=document.createElement('p');note.textContent='Для окон без обмера высота подоконника условная.';stage.append(note)
   const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':'Объёмный вид · '+room.name})
+  const {ring,panels}=room3DGeometry(plan,room)
+  const winding=plannerWinding(ring)
   function draw(){
     svg.replaceChildren()
     const rad=angle.value*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
     const faces=[],interior=view.value==='inside'
-    const ring=room.points
     let camera=ring.reduce((p,a)=>({x:p.x+a.x/ring.length,y:p.y+a.y/ring.length}),{x:0,y:0})
     if(!sheetPointInside(camera,ring)){
       // Midpoint of an interior scan-line interval also works for concave rooms.
@@ -102,20 +117,22 @@ function drawSheet3D(stage,plan,roomId){
       const projected=points.map(([x,y,z])=>[x*cos-y*sin,(x*sin+y*cos)*.52-z*.85,(x*sin+y*cos)*.85+z*.52])
       faces.push({projected,fill,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
     }
-    face(room.points.map(p=>[p.x,p.y,0]),'#d5c6a9')
-    if(interior)face(room.points.map(p=>[p.x,p.y,room.height]),'#f3f1e9')
-    room.points.forEach((a,i)=>{
-      const b=room.points[(i+1)%room.points.length],len=length2d(a,b)
-      const side=plannerWinding(room.points)
-      if(!interior&&((b.y-a.y)*sin-(b.x-a.x)*cos)*side>0)return
+    face(ring.map(p=>[p.x,p.y,0]),'#d5c6a9')
+    if(interior)face(ring.map(p=>[p.x,p.y,room.height]),'#f3f1e9')
+    function wallPanels(a,b,cuts){
+      if(!interior&&((b.y-a.y)*sin-(b.x-a.x)*cos)*winding>0)return
+      const len=length2d(a,b)
       const pt=(d,z)=>[a.x+(b.x-a.x)*d/len,a.y+(b.y-a.y)*d/len,z]
       const panel=(start,end,bot,top)=>{if(end>start&&top>bot)face([pt(start,bot),pt(end,bot),pt(end,top),pt(start,top)],'#e4e6dc')}
       let start=0
-      for(const o of wallApertures(plan,room,a,b)){
-        panel(start,o.start,0,room.height);panel(o.start,o.end,0,o.sill);panel(o.start,o.end,o.head,room.height);start=o.end
+      for(const o of cuts){
+        const left=Math.max(0,o.start),right=Math.min(len,o.end)
+        if(right<=left)continue
+        panel(start,left,0,room.height);panel(left,right,0,o.sill);panel(left,right,o.head,room.height);start=right
       }
       panel(start,len,0,room.height)
-    })
+    }
+    for(const panel of panels)wallPanels(panel.start,panel.end,panel.cuts)
     for(const f of plan.fixtures||[]){
       const p=sheetPosition(plan,f)
       if(!p||f.sheet!=='furniture'||f.room!==room.id)continue

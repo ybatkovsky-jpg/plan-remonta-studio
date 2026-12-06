@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -125,4 +125,20 @@ test('сравнение смет сохраняет повторные пози
   assert.deepEqual(Array.from(changes.before),[row])
   assert.deepEqual(Array.from(changes.after),[priced])
   assert.equal(model.changedEstimateRows(before,[...before].reverse()).after.length,0)
+})
+
+test('3D сохраняет мировое положение окна на внутренней грани при обратном обходе комнаты',()=>{
+  const plan=survey(),room=plan.rooms[0]
+  plan.wallWidths={'n0|n1':200,'n1|n2':200,'n2|n3':200,'n0|n3':200}
+  for(let turn=0;turn<2;turn++){
+    const {panels}=model.room3DGeometry(plan,room)
+    const {start,end,cuts}=panels.find(p=>p.cuts.length)
+    const direction=Math.sign(end.x-start.x)
+    const xs=[cuts[0].start,cuts[0].end].map(x=>Math.round((start.x+direction*x)*1000)).sort((a,b)=>a-b)
+    assert.deepEqual(xs,[400,1600])
+    assert.equal(start.y,.1)
+    assert.equal(cuts[0].sill,1)
+    assert.equal(cuts[0].head,2.3)
+    room.points.reverse()
+  }
 })
