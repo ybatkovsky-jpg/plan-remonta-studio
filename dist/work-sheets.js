@@ -1,0 +1,186 @@
+// Working drawings share the editor's metre coordinates and stable room and wall identifiers.
+const sheetNames = {
+  survey: 'Исходный план', removal: 'Демонтаж', build: 'Монтаж', layout: 'Итоговый план',
+  furniture: 'Мебель', power: 'Электрика и освещение', water: 'Сантехника', finish: 'Отделка',
+  elevation: 'Развёртки стен', quantities: 'Ведомость и смета',
+}
+const sheetCatalog = {
+  furniture: [['Диван', 2, 0.9, 0.85], ['Кровать', 1.6, 2, 0.55], ['Стол', 1.2, 0.7, 0.75], ['Шкаф', 1.2, 0.6, 2.2]],
+  power: [['Розетка', 0.12, 0.1, 0.3], ['Выключатель', 0.1, 0.1, 0.9], ['Светильник', 0.3, 0.3, 2.5], ['Электровывод', 0.12, 0.12, 0.6]],
+  water: [['Раковина', 0.6, 0.45, 0.85], ['Ванна', 1.7, 0.7, 0.6], ['Холодная вода', 0.12, 0.12, 0.5], ['Горячая вода', 0.12, 0.12, 0.5], ['Канализация', 0.16, 0.16, 0.3]],
+}
+const sheetSurfaces = { floor: 'Пол', walls: 'Стены', ceiling: 'Потолок', baseboard: 'Плинтус', threshold:'Порог' }
+function wallInventory(plan) {
+  const walls = new Map()
+  for (const room of plan.rooms.filter((r) => r.closed)) {
+    room.points.forEach((start, index) => {
+      const end = room.points[(index + 1) % room.points.length]
+      const key = plannerWallKey(start, end)
+      if (walls.has(key)) return
+      const [a, b] = (start.x < end.x || start.x === end.x && start.y < end.y) ? [start, end] : [end, start]
+      walls.set(key, { key, a, b, width: (plan.wallWidths?.[key] || 0) / 1000 })
+    })
+  }
+  return walls
+}
+function sameSheetWall(a, b) {
+  return b && a.a.x === b.a.x && a.a.y === b.a.y && a.b.x === b.b.x && a.b.y === b.b.y && a.width === b.width
+}
+function sheetPointInside(point, ring) {
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j]
+    if ((a.y > point.y) !== (b.y > point.y) && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside
+  }
+  return inside
+}
+function sheetPosition(plan, item) {
+  const room = plan.rooms.find((r) => r.id === item.room && r.closed)
+  const a = room?.points.find((p) => p.node === item.from)
+  if (!a || item.height > room.height) return null
+  if (!item.to) {
+    const point = { x: a.x + item.dx, y: a.y + item.dy }
+    return sheetPointInside(point, room.points) ? point : null
+  }
+  const b = room.points.find((p) => p.node === item.to)
+  if (!b || !plannerSharesWall(room, a, b)) return null
+  const length = length2d(a, b)
+  if (item.offset > length || item.height > room.height) return null
+  return { x: a.x + (b.x - a.x) * item.offset / length, y: a.y + (b.y - a.y) * item.offset / length }
+}
+function locateSheetItem(room, point, wallBound) {
+  if (!wallBound) {
+    if (!sheetPointInside(point, room.points)) throw Error('Выберите место внутри выбранной комнаты.')
+    const a = room.points[0]
+    return { room: room.id, from: a.node, to: null, dx: point.x - a.x, dy: point.y - a.y }
+  }
+  let best
+  room.points.forEach((a, i) => {
+    const b = room.points[(i + 1) % room.points.length]
+    const len = length2d(a, b)
+    const offset = Math.max(0, Math.min(len, ((point.x-a.x)*(b.x-a.x)+(point.y-a.y)*(b.y-a.y))/len))
+    const distance = Math.hypot(point.x-a.x-(b.x-a.x)*offset/len, point.y-a.y-(b.y-a.y)*offset/len)
+    if (!best || distance < best.distance) best = { distance, room: room.id, from: a.node, to: b.node, offset: rnd(offset) }
+  })
+  if (!best || best.distance > 0.5) throw Error('Щёлкните рядом со стеной выбранной комнаты.')
+  const { distance, ...anchor } = best
+  return anchor
+}
+function sheetMetrics(plan, room) {
+  const openings = plan.openings.filter((o) => plannerSharesWall(room, {node:o.from}, {node:o.to}))
+    .map((o) => ({ kind:o.kind, w:o.w, h:o.h, count:1 }))
+  return measuredRoom({ ...room, mode:'polygon', points:plannerInsidePoints(room, plan.wallWidths), openings }).metrics
+}
+function sheetAreaBox(room, box, widths) {
+  const origin=room?.points.find(p=>p.node===box.from)
+  if(!origin || !room.closed)return null
+  const x=origin.x+box.dx,y=origin.y+box.dy,right=x+box.w,bottom=y+box.d
+  const ring=plannerInsidePoints(room,widths)
+  const corners=[{x,y},{x:right,y},{x:right,y:bottom},{x,y:bottom}]
+  const cross=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x)
+  const edges=ring.map((a,i)=>[a,ring[(i+1)%ring.length]])
+  const inside=p=>sheetPointInside(p,ring)||edges.some(([a,b])=>Math.abs(cross(a,b,p))<1e-8 && (p.x-a.x)*(p.x-b.x)+(p.y-a.y)*(p.y-b.y)<=1e-8)
+  if(!corners.every(inside)||!inside({x:(x+right)/2,y:(y+bottom)/2}))return null
+  if(ring.some(p=>p.x>x && p.x<right && p.y>y && p.y<bottom))return null
+  for(const [a,b] of edges){
+    if(corners.some((p,i)=>{
+      const q=corners[(i+1)%4]
+      return cross(a,b,p)*cross(a,b,q)<-1e-10 && cross(p,q,a)*cross(p,q,b)<-1e-10
+    }))return null
+  }
+  return {x,y,w:box.w,d:box.d}
+}
+function materialLines(plan) {
+  return (plan.materials || []).map((m) => {
+    const room = plan.rooms.find((r) => r.id === m.room && r.closed)
+    let label = room?.name || 'Удалённое помещение'
+    const box=m.areaBox && sheetAreaBox(room,m.areaBox,plan.wallWidths)
+    const door=m.surface==='threshold' && plan.openings.find(o=>o.id===m.opening && o.kind==='door' && room && plannerSharesWall(room,{node:o.from},{node:o.to}))
+    const lost= !room || (m.areaBox && !box) || (m.surface==='threshold' && !door)
+    if(door)label+=' · П'+(plan.openings.indexOf(door)+1)
+    const qty = lost ? 0 : door ? door.w : box ? rnd(box.w*box.d) : m.zone || sheetMetrics(plan,room)[m.surface]
+    const packs = Math.ceil(Math.max(0, qty*m.usage*(1+m.waste/100)/m.pack - 1e-10))
+    return { ...m, label:lost?label+' · требуется привязка':label, qty, packs, sum:Math.round(packs*m.price*100)/100 }
+  })
+}
+function drawWorkSheet(svg, plan, base, sheet, options = {}) {
+  const source = ['survey','removal'].includes(sheet) ? base : plan
+  const walls = wallInventory(source)
+  const comparison = wallInventory(sheet === 'removal' ? plan : base)
+  const coords = [...walls.values()].flatMap((w) => [w.a,w.b])
+  svg.replaceChildren()
+  if (!coords.length) return
+  const xs = coords.map((v) => v.x), ys = coords.map((v) => v.y)
+  const l = Math.min(...xs), t = Math.min(...ys), w = Math.max(...xs)-l, h = Math.max(...ys)-t
+  const margin = Math.max(0.7, Math.max(w,h)*0.12)
+  svg.setAttribute('viewBox', [l-margin,t-margin,w+2*margin,h+2*margin].join(' '))
+  const font = Math.max(w,h,3)/36
+  const label = (x,y,text,size=font,color='#233f36') => {
+    const node=plannerSvg(svg,'text',{x,y,fill:color,'font-size':size,'text-anchor':'middle','paint-order':'stroke',stroke:'white','stroke-width':size*.18,'pointer-events':'none'})
+    node.textContent=text
+    return node
+  }
+  for(const room of source.rooms.filter((r)=>r.closed)){
+    plannerSvg(svg,'polygon',{ points:room.points.map((p)=>p.x+','+p.y).join(' '),fill:room.id===options.room?'#eff6ef':'#f8faf7' })
+    const center=room.points.reduce((v,p)=>({x:v.x+p.x/room.points.length,y:v.y+p.y/room.points.length}),{x:0,y:0})
+    label(center.x,center.y,room.name)
+    if(sheet==='finish'){
+      for(const m of (plan.materials||[]).filter(m=>m.room===room.id && m.areaBox)){
+        const box=sheetAreaBox(room,m.areaBox,plan.wallWidths)
+        if(!box)continue
+        plannerSvg(svg,'rect',{x:box.x,y:box.y,width:box.w,height:box.d,fill:'#b7d5c1','fill-opacity':.55,stroke:'#557d64','stroke-width':font*.12,'stroke-dasharray':font+' '+font*.35})
+        label(box.x+box.w/2,box.y+box.d/2,m.name+' · '+rnd(box.w*box.d)+' м²',font*.85)
+      }
+      const names=(plan.materials||[]).filter((m)=>m.room===room.id&&!m.areaBox).map((m)=>m.name)
+      names.forEach((name,i)=>label(center.x,center.y+(i+1)*font*1.35,name,font*.85))
+    }
+  }
+  let wallNumber=0
+  for(const wall of walls.values()){
+    wallNumber++
+    const changed=!sameSheetWall(wall,comparison.get(wall.key))
+    const color=sheet==='removal'&&changed?'#b54127':sheet==='build'&&changed?'#176747':'#53645d'
+    plannerSvg(svg,'line',{x1:wall.a.x,y1:wall.a.y,x2:wall.b.x,y2:wall.b.y,stroke:color,
+      'stroke-width':Math.max(wall.width, font*.24), 'stroke-dasharray':sheet==='removal'&&changed?font+' '+font*.6:'none'})
+    if(['layout','survey','build','removal'].includes(sheet)){
+      const vertical=Math.abs(wall.b.y-wall.a.y)>Math.abs(wall.b.x-wall.a.x)
+      const x=(wall.a.x+wall.b.x)/2+(vertical?wall.width/2+font*.45:0)
+      const y=(wall.a.y+wall.b.y)/2-(vertical?0:wall.width/2+font*.65)
+      label(x,y,'С'+wallNumber+' · '+rnd(length2d(wall.a,wall.b))+' м',font*.83,color).setAttribute('text-anchor',vertical?'start':'middle')
+    }
+  }
+  for(const o of source.openings){
+    const wall=walls.get([o.from,o.to].sort().join('|'))
+    if(!wall)continue
+    const [a,b]=wall.a.node===o.from?[wall.a,wall.b]:[wall.b,wall.a]
+    const transform='translate('+a.x+' '+a.y+') rotate('+Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI+') translate('+o.offset+' 0)'
+    const g=plannerSvg(svg,'g',{transform})
+    if(['layout','survey'].includes(sheet)){
+      const length=length2d(a,b),dx=(b.x-a.x)/length,dy=(b.y-a.y)/length
+      label(a.x+dx*(o.offset+o.w/2)-dy*font*2.4,a.y+dy*(o.offset+o.w/2)+dx*font*2.4,'П'+(source.openings.indexOf(o)+1),font*.9)
+    }
+    const depth=Math.max(wall.width,font*.28)
+    plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:'white'})
+    if(o.kind==='door'){
+      if(sheet==='finish' && plan.materials?.some(m=>m.surface==='threshold' && m.opening===o.id)){
+        plannerSvg(g,'line',{x1:0,x2:o.w,y1:0,y2:0,stroke:'#a15e21','stroke-width':Math.max(depth,.08)})
+        const note=plannerSvg(g,'title',{});note.textContent='Порог П'+(source.openings.indexOf(o)+1)+' · '+o.w+' м'
+      }
+      const y=o.w*o.inside*o.swing
+      plannerSvg(g,'path',{d:'M0 0 V'+y+' A'+o.w+' '+o.w+' 0 0 '+(y>0?0:1)+' '+o.w+' 0',fill:'none',stroke:'#58615e','stroke-width':font*.13})
+    }else plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:'#c8ebf3',stroke:'#427583','stroke-width':font*.1})
+  }
+  // A graphic scale remains valid when a PDF is resized or printed to fit.
+  const scaleLength=10**Math.floor(Math.log10(Math.max(w,h)/3))
+  const sx=l,sy=t+h+margin*.72
+  plannerSvg(svg,'path',{d:'M'+sx+' '+(sy-font*.35)+'v'+font*.35+'h'+scaleLength+'v'+(-font*.35),fill:'none',stroke:'#32463c','stroke-width':font*.12})
+  label(sx+scaleLength/2,sy-font*.45,scaleLength+' м',font*.85)
+  for(const [index,item] of (plan.fixtures||[]).entries()){
+    if(item.sheet!==sheet)continue
+    const p=sheetPosition(plan,item)
+    if(!p)continue
+    const g=plannerSvg(svg,'g',{transform:'translate('+p.x+' '+p.y+') rotate('+item.angle+')','data-fixture':item.id})
+    plannerSvg(g,'rect',{x:-item.w/2,y:-item.d/2,width:item.w,height:item.d,rx:Math.min(.05,item.w/6),fill:item.id===options.selected?'#f2cd96':'#d7e9e1',stroke:'#2d6654','stroke-width':font*.17})
+    label(p.x,p.y-font*.35,String(index+1),font,'#78451a')
+  }
+}

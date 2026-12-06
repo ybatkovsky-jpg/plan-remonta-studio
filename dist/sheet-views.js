@@ -1,0 +1,135 @@
+// Old surveys may have no measured sill. Mark the fallback explicitly.
+function wallApertures(plan,room,a,b){
+  const length=length2d(a,b)
+  return plan.openings.filter(o=>plannerWallKey(a,b)===[o.from,o.to].sort().join('|')).map(o=>{
+    const start=o.from===a.node?o.offset:length-o.offset-o.w
+    const sill=o.kind==='window'?(o.sill??Math.min(.9,room.height-o.h)):0
+    return {id:o.id,start,end:start+o.w,sill,head:sill+o.h,kind:o.kind,surveyNote:o.surveyNote||'',estimated:o.kind==='window' && o.sill==null}
+  }).sort((u,v)=>u.start-v.start)
+}
+// a and b follow the wall numbering convention on the plan (left to right, or top to bottom).
+function roomOpeningOffsets(plan,room,face,a,b){
+  const axisLength=length2d(a,b)
+  const project=p=>((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/axisLength
+  const start=Math.min(project(face.start),project(face.end)),end=start+face.length
+  const cuts=wallApertures(plan,room,a,b).map(cut=>{
+    const before=cut.start-start,after=end-cut.end
+    const fits=before>=-1e-8 && after>=-1e-8
+    return {...cut, fits, before:fits?rnd(Math.max(0,before)):null, after:fits?rnd(Math.max(0,after)):null}
+  })
+  return {start,end,cuts}
+}
+function drawElevations(stage,plan,room,selectedWalls){
+  const wallNumbers=new Map([...wallInventory(plan).keys()].map((key,i)=>[key,i+1]))
+  const faces=plannerRoomFaces(room,plan.wallWidths)
+  room.points.forEach((start,i)=>{
+    if(selectedWalls && !selectedWalls.has(faces[i].key))return
+    const end=room.points[(i+1)%room.points.length]
+    const [a,b]=(start.x<end.x || start.x===end.x && start.y<end.y)?[start,end]:[end,start]
+    const length=length2d(a,b),h=room.height
+    const figure=document.createElement('figure'),caption=document.createElement('figcaption')
+    caption.textContent=room.name+' · Стена С'+wallNumbers.get(plannerWallKey(a,b))+' · по оси '+rnd(length)+' м · внутренняя грань '+rnd(faces[i].length)+' м · высота '+h+' м'
+    const adjacent=[faces[(i+faces.length-1)%faces.length],faces[i],faces[(i+1)%faces.length]]
+    const missing=adjacent.filter(face=>!plan.wallWidths?.[face.key]).map(face=>'С'+wallNumbers.get(face.key))
+    if(missing.length)caption.append(' · Для '+missing.join(', ')+' в расчёте принято 0 мм')
+    figure.append(caption);stage.append(figure)
+    const svg=plannerSvg(figure,'svg',{viewBox:[-.2,-.2,length+.4,h+.4].join(' '),'aria-label':caption.textContent,class:'wall-elevation'})
+    const face=faces[i]
+    const {start:x1,end:x2,cuts}=roomOpeningOffsets(plan,room,face,a,b)
+    const left=Math.min(0,x1)-.2,right=Math.max(length,x2)+.2
+    svg.setAttribute('viewBox',[left,-.43,right-left,h+.63].join(' '))
+    plannerSvg(svg,'path',{d:'M'+x1+' -.09v-.12H'+x2+'v.12',fill:'none',stroke:'#416756','stroke-width':.018})
+    plannerSvg(svg,'text',{x:(x1+x2)/2,y:-.25,'font-size':.12,'text-anchor':'middle'}).textContent=rnd(face.length)+' м внутри'
+    plannerSvg(svg,'rect',{width:length,height:h,fill:'#ecebe3',stroke:'#516056','stroke-width':.025})
+    cuts.forEach(c=>plannerSvg(svg,'rect',{x:c.start,y:h-c.head,width:c.end-c.start,height:c.head-c.sill,fill:c.kind==='door'?'white':'#cfe8ed',stroke:'#486167','stroke-width':.025}))
+    for(const [index,f] of (plan.fixtures||[]).entries()){
+      if(f.room!==room.id||!f.to||plannerWallKey(a,b)!==[f.from,f.to].sort().join('|')||!sheetPosition(plan,f))continue
+      const x=f.from===a.node?f.offset:length-f.offset
+      plannerSvg(svg,'circle',{cx:x,cy:h-f.height,r:.07,fill:'#9c5028'})
+      plannerSvg(svg,'text',{x:x+.08,y:h-f.height,'font-size':.12}).textContent=(index+1)+'. '+f.name+' · '+f.height+' м'
+    }
+    for(const c of cuts){
+      const size=document.createElement('p')
+      const number=plan.openings.findIndex(o=>o.id===c.id)+1
+      size.textContent='П'+number+' · '+(c.kind==='door'?'Дверь':'Окно')+' · '+rnd(c.end-c.start)+' × '+rnd(c.head-c.sill)+' м'+(c.kind==='window'?' · подоконник '+rnd(c.sill)+' м'+(c.estimated?' (условно)':''):'')
+      const offsets=document.createElement('p')
+      offsets.textContent=c.fits?'От внутренних углов до ближайшего края проёма: слева '+c.before+' м, справа '+c.after+' м (по развёртке).':'Проём выходит за внутренний угол. Проверьте отступ и толщину примыкающей стены.'
+      figure.append(size,offsets)
+      if(c.surveyNote){const note=document.createElement('p');note.textContent=c.surveyNote;figure.append(note)}
+    }
+    const finish=(plan.materials||[]).filter(m=>m.room===room.id&&m.surface==='walls').map(m=>m.name)
+    if(finish.length)caption.append(' · '+finish.join(', '))
+  })
+}
+function drawSheet3D(stage,plan,roomId){
+  const room=plan.rooms.find(r=>r.id===roomId)
+  const label=document.createElement('label'),angle=document.createElement('input')
+  angle.type='range';angle.min='-180';angle.max='180';angle.value='35'
+  label.textContent='Поворот комнаты';label.append(angle);stage.append(label)
+  const viewLabel=document.createElement('label'),view=document.createElement('select')
+  viewLabel.textContent='Камера';view.add(new Option('Сверху со снятыми стенами','overview'));view.add(new Option('Изнутри помещения','inside'))
+  viewLabel.append(view);stage.append(viewLabel)
+  const note=document.createElement('p');note.textContent='Для окон без обмера высота подоконника условная.';stage.append(note)
+  const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':'Объёмный вид · '+room.name})
+  function draw(){
+    svg.replaceChildren()
+    const rad=angle.value*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
+    const faces=[],interior=view.value==='inside'
+    const ring=room.points
+    let camera=ring.reduce((p,a)=>({x:p.x+a.x/ring.length,y:p.y+a.y/ring.length}),{x:0,y:0})
+    if(!sheetPointInside(camera,ring)){
+      // Midpoint of an interior scan-line interval also works for concave rooms.
+      const ys=[...new Set(ring.map(p=>p.y))].sort((a,b)=>a-b)
+      const y=(ys[0]+ys[1])/2
+      const hits=ring.flatMap((p,i)=>{const q=ring[(i+1)%ring.length];return (p.y>y)!==(q.y>y)?[p.x+(y-p.y)*(q.x-p.x)/(q.y-p.y)]:[]}).sort((a,b)=>a-b)
+      camera={x:(hits[0]+hits[1])/2,y}
+    }
+    const eye=Math.min(1.6,room.height*.65)
+    function face(points,fill){
+      if(interior){
+        const local=points.map(([x,y,z])=>[(x-camera.x)*cos-(y-camera.y)*sin,eye-z,(x-camera.x)*sin+(y-camera.y)*cos])
+        const clipped=[]
+        local.forEach((p,i)=>{
+          const q=local[(i+1)%local.length],near=.06
+          if(p[2]>=near)clipped.push(p)
+          if((p[2]>=near)!==(q[2]>=near)){
+            const t=(near-p[2])/(q[2]-p[2]);clipped.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t,near])
+          }
+        })
+        if(clipped.length>=3)faces.push({projected:clipped.map(([x,y,z])=>[x/z,y/z]),fill,depth:-clipped.reduce((n,p)=>n+p[2],0)/clipped.length})
+        return
+      }
+      const projected=points.map(([x,y,z])=>[x*cos-y*sin,(x*sin+y*cos)*.52-z*.85,(x*sin+y*cos)*.85+z*.52])
+      faces.push({projected,fill,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
+    }
+    face(room.points.map(p=>[p.x,p.y,0]),'#d5c6a9')
+    if(interior)face(room.points.map(p=>[p.x,p.y,room.height]),'#f3f1e9')
+    room.points.forEach((a,i)=>{
+      const b=room.points[(i+1)%room.points.length],len=length2d(a,b)
+      const side=plannerWinding(room.points)
+      if(!interior&&((b.y-a.y)*sin-(b.x-a.x)*cos)*side>0)return
+      const pt=(d,z)=>[a.x+(b.x-a.x)*d/len,a.y+(b.y-a.y)*d/len,z]
+      const panel=(start,end,bot,top)=>{if(end>start&&top>bot)face([pt(start,bot),pt(end,bot),pt(end,top),pt(start,top)],'#e4e6dc')}
+      let start=0
+      for(const o of wallApertures(plan,room,a,b)){
+        panel(start,o.start,0,room.height);panel(o.start,o.end,0,o.sill);panel(o.start,o.end,o.head,room.height);start=o.end
+      }
+      panel(start,len,0,room.height)
+    })
+    for(const f of plan.fixtures||[]){
+      const p=sheetPosition(plan,f)
+      if(!p||f.sheet!=='furniture'||f.room!==room.id)continue
+      const t=f.angle*Math.PI/180
+      const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,j])=>[p.x+i*f.w/2*Math.cos(t)-j*f.d/2*Math.sin(t),p.y+i*f.w/2*Math.sin(t)+j*f.d/2*Math.cos(t)])
+      corners.forEach((a,i)=>{const b=corners[(i+1)%4];face([[...a,0],[...b,0],[...b,f.height],[...a,f.height]],'#8faa98')})
+      face(corners.map(c=>[...c,f.height]),'#bad1be')
+    }
+    const coords=faces.flatMap(f=>f.projected),xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1])
+    const x=Math.min(...xs),y=Math.min(...ys)
+    svg.setAttribute('viewBox',interior?'-1.2 -0.75 2.4 1.5':[x-.3,y-.3,Math.max(...xs)-x+.6,Math.max(...ys)-y+.6].join(' '))
+    // Draw the floor first; the open front exposes furnishings and wall apertures.
+    const floor=faces.shift()
+    for(const f of [floor,...faces.sort((a,b)=>a.depth-b.depth)])plannerSvg(svg,'polygon',{points:f.projected.map(p=>p.slice(0,2).join(',')).join(' '),fill:f.fill,stroke:'#58675c','stroke-width':.016})
+  }
+  angle.oninput=draw;view.onchange=draw;draw()
+}

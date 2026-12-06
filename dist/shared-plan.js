@@ -1,8 +1,10 @@
-function actualMap(r, data) {
-  const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual')
+function actualMap(r, data, revisionTitle, revisionKey, hasAlbum, albumName) {
+  const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (!e.extra.revisionKey || e.extra.revisionKey === revisionKey))
   show(
     'Фото и замечания · ' + r.title,
-    '<p>Нажмите на место на плане, чтобы оставить замечание.</p><div class="actual-plan" tabindex="0" role="button" aria-label="Добавить отметку в центре плана"><img alt="План объекта" src="' +
+    (revisionTitle ? '<p class="shared-plan-file">' + esc(revisionTitle) + '</p>' : '') +
+      (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
+      '<p>Нажмите на место на плане, чтобы оставить замечание.</p><div class="actual-plan" tabindex="0" role="button" aria-label="Добавить отметку в центре плана"><img alt="План объекта" src="' +
       esc(data) +
       '">' +
       markers
@@ -53,6 +55,7 @@ function actualMap(r, data) {
 function selectSharedPlan(r) {
   const p = state.projects.find((x) => x.id === r.project)
   const options = [
+    ...(p?.issuedAlbums || []).map(album => ({ name: album.title + ' · Итоговый план', album })),
     ...(p?.files || []).filter((f) => /^data:(image\/(?:png|jpeg|webp)|application\/pdf);/.test(f.data)),
     ...Object.entries(p?.planImages || {}).map(([id, data]) => ({
       data,
@@ -72,7 +75,8 @@ function selectSharedPlan(r) {
         'Или загрузите план',
         input('attachment', 'type="file" accept="image/jpeg,image/png,image/webp,application/pdf"'),
       ) +
-      field('Страница для PDF', input('sheet', 'type="number" min="1" value="1"')),
+      field('Страница для PDF', input('sheet', 'type="number" min="1" value="1"')) +
+      field('Полный альбом для скачивания мастером (по желанию, PDF до 32 МиБ)',input('album','type="file" accept="application/pdf,.pdf"')),
     async (f) => {
       let data = options[Number(f.get('existing'))]?.data
       if (f.get('existing') === '') data = null
@@ -86,9 +90,12 @@ function selectSharedPlan(r) {
           reader.readAsDataURL(file)
         })
       }
+      const chosen = f.get('existing') === '' ? null : options[Number(f.get('existing'))]
+      if (!file.size && chosen?.album) data = await sharedAlbumImage(p.name, chosen.album)
       if (!data) throw Error('Выберите план.')
       const canvas = document.createElement('canvas'),
         ctx = canvas.getContext('2d')
+      let revisionTitle = file.size ? '' : chosen?.album?.title || ''
       if (data.startsWith('data:application/pdf')) {
         const lib = await import('./vendor/pdf.js')
         lib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf-worker.js', location.href).href
@@ -101,6 +108,8 @@ function selectSharedPlan(r) {
           const n = Number(f.get('sheet'))
           if (n > doc.numPages) throw Error('В файле страниц: ' + doc.numPages)
           const sheet = await doc.getPage(n)
+          const sourceName = file.size ? file.name : chosen?.name
+          revisionTitle = 'Страница ' + n + ' из ' + doc.numPages + (sourceName ? ' · ' + sourceName : '')
           const size = sheet.getViewport({ scale: 1 }),
             view = sheet.getViewport({ scale: 2000 / Math.max(size.width, size.height) })
           canvas.width = view.width
@@ -120,10 +129,18 @@ function selectSharedPlan(r) {
         ctx.fillRect(0, 0, canvas.width, canvas.height)
         ctx.drawImage(im, 0, 0, canvas.width, canvas.height)
       }
-      await cloudRequest('plan', { request: r.id, data: canvas.toDataURL('image/jpeg', 0.84) })
+      const payload={request:r.id,data:canvas.toDataURL('image/jpeg',0.84),revisionTitle}
+      const album=f.get('album')
+      if(album?.size){
+        if(album.size>32*1024*1024)throw Error('Размер PDF-альбома превышает 32 МиБ.')
+        const form=new FormData()
+        for(const [key,value] of Object.entries(payload))form.set(key,value)
+        form.set('album',album)
+        await cloudRequest('plan',null,{method:'POST',body:form})
+      }else await cloudRequest('plan',payload)
       await pinMap(r)
     },
-    'Передать эту страницу',
+    'Передать мастеру',
   )
 }
 document.addEventListener('click', async (e) => {
@@ -140,3 +157,24 @@ document.addEventListener('click', async (e) => {
     toast(err.message)
   }
 })
+
+async function sharedAlbumImage(name, album) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  drawWorkSheet(svg, album.plan, album.base, 'layout')
+  svg.setAttribute('width', '1800')
+  svg.setAttribute('height', '1250')
+  const im = new Image()
+  im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg))
+  await im.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = 1800
+  canvas.height = 1350
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = 'white'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.fillStyle = '#233f36'
+  ctx.font = '32px sans-serif'
+  ctx.fillText(name + ' · ' + album.title, 40, 50, 1720)
+  ctx.drawImage(im, 0, 80)
+  return canvas.toDataURL('image/jpeg', 0.9)
+}

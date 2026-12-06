@@ -734,6 +734,9 @@ function dashboard(p) {
     details +
     '</dl></div><div class="cover-photo" role="img" aria-label="Иллюстрация жилого интерьера"></div></section>' +
     '<div class="project-desk"><section class="plan-sheet"><div class="sheet-heading"><div class="kicker-small">Планировка</div><h2>План объекта</h2>' +
+    btn('План квартиры', 'data-apartment-plan') +
+    btn('Копия плана', 'data-plan-backup') +
+    (p.apartmentPlan?.rooms?.some(room => room.closed) ? btn('Рабочие листы', 'data-work-sheets') : '') +
     btn('Обмеры помещений', 'data-measure="list"') +
     '<p>Выберите помещение, чтобы добавить работы.</p></div><div class="drawing">' +
     iso() +

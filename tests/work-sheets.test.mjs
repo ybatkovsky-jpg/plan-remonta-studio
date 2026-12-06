@@ -1,0 +1,104 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+
+const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
+const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
+  '\n;({wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  {structuredClone,document:{addEventListener(){}}})
+function survey(){
+  const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
+  return {version:3,rooms:[{id:'room',name:'Кухня',points,closed:true,height:2.7}],
+    openings:[{id:'window',from:'n0',to:'n1',offset:.4,w:1.2,h:1.3,sill:1,kind:'window',inside:1,swing:1}]}
+}
+test('грани и уступ дают внутренний периметр при обоих направлениях обхода',()=>{
+  const plan=survey(),room=plan.rooms[0]
+  room.points.splice(1,0,{x:2,y:0,node:'mid'})
+  plan.openings=[]
+  plan.wallWidths={'mid|n0':200,'mid|n1':400,'n1|n2':200,'n2|n3':200,'n0|n3':200}
+  for(let turn=0;turn<2;turn++){
+    const rows=model.workDataTables(plan,[]).find(t=>t.name==='Грани по комнатам').rows
+    assert.deepEqual(Array.from(rows,r=>r[3]).sort(),[1.9,1.9,2.7,2.8,3.8])
+    assert.equal(rows.reduce((n,r)=>n+r[4],0),.1)
+    assert.ok(Math.abs(rows.reduce((n,r)=>n+r[3]+r[4],0)-model.sheetMetrics(plan,room).perimeter)<1e-8)
+    room.points.reverse()
+  }
+})
+
+test('развёртки обеих сторон используют обмеренный подоконник и правильный отступ',()=>{
+  const plan=survey(),room=plan.rooms[0],[a,b]=room.points
+  assert.equal(model.wallApertures(plan,room,a,b)[0].start,.4)
+  const cut=model.wallApertures(plan,room,b,a)[0]
+  assert.ok(Math.abs(cut.start-2.4)<1e-8)
+  assert.equal(cut.head,2.3);assert.equal(cut.estimated,false)
+  plan.openings[0].sill=1.5
+  assert.throws(()=>model.plannerCheckOpenings(plan.rooms,plan.openings))
+})
+test('привязки окна учитывают обе примыкающие стены и обратное направление замера',()=>{
+  const plan=survey()
+  plan.wallWidths={'n0|n3':200,'n1|n2':400,'n0|n1':100}
+  const row=()=>model.workDataTables(plan,[]).find(t=>t.name==='Привязки проёмов').rows[0]
+  assert.deepEqual(Array.from(row().slice(4,7)),[.3,1.2,2.2])
+  Object.assign(plan.openings[0],{from:'n1',to:'n0',offset:2.4})
+  assert.deepEqual(Array.from(row().slice(4,7)),[.3,1.2,2.2])
+  plan.openings[0].offset=.05
+  assert.equal(row()[4],null)
+  assert.match(row()[7],/выходит за внутренний угол/)
+})
+test('сверка площади выводит подписанную величину, геометрию и замечание отдельно',()=>{
+  const plan=survey(),room=plan.rooms[0]
+  assert.ok(!model.workDataTables(plan,[]).some(t=>t.name==='Сверка обмеров'))
+  room.surveyArea=12.02
+  room.surveyNote='Уточнить нишу'
+  const rows=model.workDataTables(plan,[]).find(t=>t.name==='Сверка обмеров').rows
+  assert.deepEqual(Array.from(rows[0]),['Кухня',12.02,12,-.02,'Уточнить нишу'])
+})
+test('замечание к окну сохраняется в копии, развёртке и строке ведомости',()=>{
+  const plan=survey(),room=plan.rooms[0],[a,b]=room.points
+  const note='Высоту подоконника проверить на объекте'
+  Object.assign(plan.openings[0],{sill:null,surveyNote:note})
+  const saved=model.checkPlanBackup(model.makePlanBackup({name:'Проверка',apartmentPlan:plan})).active.plan
+  assert.equal(model.wallApertures(saved,room,a,b)[0].surveyNote,note)
+  const row=model.workDataTables(saved,[]).find(t=>t.name==='Проёмы').rows[0]
+  assert.deepEqual(Array.from(row.slice(-2)),['Не измерен',note])
+})
+test('порог следует ширине двери и исключается из закупки при потере привязки',()=>{
+  const plan=survey(),door=plan.openings[0]
+  Object.assign(door,{kind:'door',w:.9})
+  const threshold={id:'t',room:'room',opening:door.id,surface:'threshold',name:'Профиль',zone:0,usage:1,waste:0,pack:1,price:480}
+  plan.materials=[threshold]
+  const row=()=>model.materialLines(plan)[0]
+  assert.equal(row().qty,.9)
+  door.w=1.1
+  assert.equal(row().sum,960)
+  const backup=model.makePlanBackup({name:'Контроль',apartmentPlan:plan})
+  model.checkPlanBackup(backup)
+  backup.active.plan.materials.push({...threshold,id:'dup'})
+  assert.throws(()=>model.checkPlanBackup(backup))
+  plan.openings=[]
+  assert.equal(row().sum,0)
+  assert.match(row().label,/требуется привязка/)
+})
+test('чистовая ведомость вычитает проём и округляет закупку до упаковок',()=>{
+  const plan=survey(),room=plan.rooms[0]
+  assert.equal(model.sheetMetrics(plan,room).walls,36.24)
+  plan.materials=[{room:'room',surface:'floor',name:'Плитка',usage:1,waste:10,pack:1.5,price:800}]
+  const [row]=model.materialLines(plan)
+  assert.equal(row.qty,12);assert.equal(row.packs,9);assert.equal(row.sum,7200)
+})
+test('смещение стены переносит инженерную точку, демонтаж разрывает связь',()=>{
+  const plan=survey(),room=plan.rooms[0],base=structuredClone(plan)
+  const item={...model.locateSheetItem(room,{x:2,y:.1},true),height:.3}
+  room.points[0].y=room.points[1].y=1
+  assert.equal(model.sheetPosition(plan,item).y,1)
+  assert.equal(model.sameSheetWall(model.wallInventory(plan).get('n0|n1'),model.wallInventory(base).get('n0|n1')),false)
+  room.points.splice(1,1)
+  assert.equal(model.sheetPosition(plan,item),null)
+})
+test('копия переносит план и отклоняет повреждённую геометрию до импорта',()=>{
+  const backup=model.makePlanBackup({name:'Проект',apartmentPlan:survey()})
+  assert.equal(model.checkPlanBackup(backup).active.plan.rooms.length,1)
+  backup.active.plan.rooms[0].points[0].x=null
+  assert.throws(()=>model.checkPlanBackup(backup))
+})

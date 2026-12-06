@@ -177,9 +177,16 @@ async function syncCloud(initialIndex) {
         const incoming = server.deleted
           ? { version: server.version, data: null }
           : await cloudRequest('record?id=' + encodeURIComponent(id))
-        const localNow = currentRecord(id),
-          nowHash = await fingerprint(localNow),
-          remoteHash = await fingerprint(incoming.data)
+        const remoteHash = await fingerprint(incoming.data)
+        const localNow = currentRecord(id)
+        const snapshot = JSON.stringify(localNow)
+        const nowHash = await fingerprint(localNow)
+        // A form can open or save while the remote request or digest is pending.
+        // Only replace the same local contents that were checked for conflicts.
+        if ((!initialIndex && dialog.open) || JSON.stringify(currentRecord(id)) !== snapshot) {
+          retry = true
+          continue
+        }
         let profile = null
         if (
           nowHash !== remoteHash &&

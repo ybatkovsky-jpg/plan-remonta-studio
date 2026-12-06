@@ -674,7 +674,14 @@ async function threadAction(path, b, user, sql) {
       'Метка не найдена.',
     )
   }
-  if (kind === 'pin') extra.map = b.map === 'actual' ? 'actual' : 'typical'
+  if (kind === 'pin') {
+    extra.map = b.map === 'actual' ? 'actual' : 'typical'
+    if (extra.map === 'actual') {
+      const issued = await sql('SELECT blob FROM request_plans WHERE request_id=?', r.id).first()
+      requireValue(issued, 'Для заявки ещё не передан план.')
+      extra.revisionKey = issued.blob.split('/').pop()
+    }
+  }
   const files = b.files || []
   requireValue(
     Array.isArray(files) && files.length <= 6 && new Set(files).size === files.length,

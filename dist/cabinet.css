@@ -854,6 +854,9 @@ dialog #trace {
 .tl-line {
   flex-wrap: wrap;
 }
+.shared-plan-file {
+  overflow-wrap: anywhere;
+}
 .actual-plan {
   position: relative;
   width: 100%;

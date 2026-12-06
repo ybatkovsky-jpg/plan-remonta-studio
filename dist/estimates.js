@@ -1,5 +1,21 @@
+function projectMeasurements(p) {
+  const manual = p.measures || []
+  if (!p.apartmentPlan) return manual
+  const plan = plannerDocument(p.apartmentPlan)
+  const names = new Set(manual.map((room) => room.name.trim().toLowerCase()))
+  const result = [...manual]
+  for (const room of plan.rooms) {
+    if (!room.closed || names.has(room.name.trim().toLowerCase())) continue
+    const openings = plan.openings.filter((item) => plannerSharesWall(room, { node: item.from }, { node: item.to }))
+      .map(({ kind, w, h }) => ({ kind, w, h, count: 1 }))
+    const measured = repairGeometry.measuredRoom({ ...room, points: plannerInsidePoints(room, plan.wallWidths), mode: 'polygon', openings })
+    result.push({ ...measured, source: 'apartment-plan' })
+  }
+  return result
+}
+
 function jobQuantities(p, j) {
-  const rooms = (p.measures || []).filter((r) => !j.rooms.length || j.rooms.includes(r.name))
+  const rooms = projectMeasurements(p).filter((r) => !j.rooms.length || j.rooms.includes(r.name))
   const complete = rooms.length && (!j.rooms.length || j.rooms.every((name) => rooms.some((r) => r.name === name)))
   return [
     ...operationSets[j.trade],
@@ -21,9 +37,9 @@ function volumesForm(jid) {
     'Состав и объёмы · ' + trades[j.trade][1],
     '<p class="muted">Расчёт по обмеренным комнатам: ' +
       esc(
-        (p.measures || [])
+        projectMeasurements(p)
           .filter((r) => !j.rooms.length || j.rooms.includes(r.name))
-          .map((r) => r.name)
+          .map((r) => r.name + (r.source === 'apartment-plan' ? ' (план)' : ' (ручной обмер)'))
           .join(', ') || 'ещё нет обмеров',
       ) +
       '. Поля без исходных данных заполните после замера. Чтобы вернуть расчёт по плану, очистите ручное значение.</p>' +

@@ -130,14 +130,24 @@ export async function workspace(request, env) {
           },
         )
       }
-      if (path === 'plan') {
+      if (path === 'plan' || path === 'plan-album') {
         const { r } = await access(rid)
         demand(r.owner === user || r.selected === user, 403, 'План доступен назначенному мастеру.')
         const rec = await get('SELECT blob FROM request_plans WHERE request_id=?', rid)
-        if (!rec) return send({ available: false })
+        if (!rec) return path === 'plan' ? send({ available: false }) : send({error:'Альбом отсутствует.'},404)
+        if(path==='plan-album'){
+          const pdf=await env.BUCKET.get(rec.blob+'.pdf')
+          demand(pdf,404,'К плану не приложен PDF-альбом.')
+          return new Response(pdf.body || await pdf.arrayBuffer(),{headers:{
+            'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="album.pdf"',
+            'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'
+          }})
+        }
         const file = await env.BUCKET.get(rec.blob)
         demand(file, 404, 'Файл отсутствует.')
-        return send({ available: true, data: new TextDecoder().decode(await file.arrayBuffer()) })
+        const content = new TextDecoder().decode(await file.arrayBuffer())
+        const sheet = content.startsWith('{') ? JSON.parse(content) : { data: content }
+        return send({ available: true, ...sheet, revisionKey: rec.blob.split('/').pop() })
       }
       if (path === 'attachment') {
         const f = await get(
@@ -196,17 +206,20 @@ export async function workspace(request, env) {
       }
       return send({ id: key, name })
     }
-    demand(request.headers.get('Content-Type')?.startsWith('application/json'), 415, 'Ожидается JSON.')
-    const raw = await request.text()
-    demand(
-      raw.length <= (path === 'record' || path === 'card' ? 8e6 : path === 'plan' ? 4e6 : 32000),
-      413,
-      'Слишком большой файл.',
-    )
-    let b
-    try {
-      b = JSON.parse(raw)
-    } catch {}
+    let b, album
+    const type=request.headers.get('Content-Type')||''
+    if(path==='plan' && type.startsWith('multipart/form-data')){
+      demand(Number(request.headers.get('Content-Length')||0)<=38e6,413,'Слишком большой комплект.')
+      const form=await request.formData()
+      b={request:form.get('request'),data:form.get('data'),revisionTitle:form.get('revisionTitle')}
+      album=form.get('album')
+      demand(album && typeof album.arrayBuffer==='function' && album.size>5 && album.size<=32*1024*1024,400,'Выберите PDF-альбом до 32 МиБ.')
+    }else{
+      demand(type.startsWith('application/json'),415,'Ожидается JSON.')
+      const raw=await request.text()
+      demand(raw.length <= (path === 'record' || path === 'card' ? 8e6 : path === 'plan' ? 4e6 : 32000),413,'Слишком большой файл.')
+      try { b=JSON.parse(raw) } catch {}
+    }
     demand(b && typeof b === 'object', 400, 'Проверьте данные.')
     if (path === 'card') {
       const profile = await get('SELECT public_id,skills FROM board_profiles WHERE account=?', user)
@@ -300,14 +313,26 @@ export async function workspace(request, env) {
       const { r } = await access(b.request)
       demand(r.owner === user && r.selected, 403, 'План передаёт заказчик после назначения.')
       demand(
-        typeof b.data === 'string' && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(b.data),
+        typeof b.data === 'string' && b.data.length<=4e6 && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(b.data),
         400,
         'Выберите страницу плана.',
       )
       const key = 'plans/' + crypto.randomUUID()
-      await env.BUCKET.put(key, b.data)
-      const res = await sql('INSERT OR IGNORE INTO request_plans(request_id,blob) VALUES(?,?)', r.id, key).run()
-      if (!res.meta.changes) await env.BUCKET.delete(key)
+      const title = typeof b.revisionTitle === 'string' ? b.revisionTitle.trim().slice(0, 250) : ''
+      if(album){
+        demand(await album.slice(0,5).text()==='%PDF-',400,'Выберите документ PDF.')
+        await env.BUCKET.put(key+'.pdf',await album.arrayBuffer())
+      }
+      try{
+        const albumName=album ? String(album.name || 'Альбом.pdf').slice(0,160) : ''
+        await env.BUCKET.put(key, title||album ? JSON.stringify({ data:b.data, revisionTitle:title, hasAlbum:Boolean(album), albumName }) : b.data)
+        const res=await sql('INSERT OR IGNORE INTO request_plans(request_id,blob) VALUES(?,?)',r.id,key).run()
+        demand(res.meta.changes,409,'Для этой заявки уже передан план. Откройте его для замечаний.')
+      }catch(error){
+        await env.BUCKET.delete(key)
+        if(album)await env.BUCKET.delete(key+'.pdf')
+        throw error
+      }
       return send({ ok: true })
     }
     if (path === 'checkout' || path === 'verify') {
