@@ -9,7 +9,7 @@ const sheetCatalog = {
   power: [['Розетка', 0.12, 0.1, 0.3], ['Выключатель', 0.1, 0.1, 0.9], ['Светильник', 0.3, 0.3, 2.5], ['Электровывод', 0.12, 0.12, 0.6]],
   water: [['Раковина', 0.6, 0.45, 0.85], ['Ванна', 1.7, 0.7, 0.6], ['Холодная вода', 0.12, 0.12, 0.5], ['Горячая вода', 0.12, 0.12, 0.5], ['Канализация', 0.16, 0.16, 0.3]],
 }
-const sheetSurfaces = { floor: 'Пол', walls: 'Стены', ceiling: 'Потолок', baseboard: 'Плинтус' }
+const sheetSurfaces = { floor: 'Пол', walls: 'Стены', ceiling: 'Потолок', baseboard: 'Плинтус', threshold:'Порог' }
 function wallInventory(plan) {
   const walls = new Map()
   for (const room of plan.rooms.filter((r) => r.closed)) {
@@ -93,10 +93,12 @@ function sheetAreaBox(room, box, widths) {
 function materialLines(plan) {
   return (plan.materials || []).map((m) => {
     const room = plan.rooms.find((r) => r.id === m.room && r.closed)
-    const label = room?.name || 'Удалённое помещение'
+    let label = room?.name || 'Удалённое помещение'
     const box=m.areaBox && sheetAreaBox(room,m.areaBox,plan.wallWidths)
-    const lost= !room || (m.areaBox && !box)
-    const qty = lost ? 0 : box ? rnd(box.w*box.d) : m.zone || sheetMetrics(plan,room)[m.surface]
+    const door=m.surface==='threshold' && plan.openings.find(o=>o.id===m.opening && o.kind==='door' && room && plannerSharesWall(room,{node:o.from},{node:o.to}))
+    const lost= !room || (m.areaBox && !box) || (m.surface==='threshold' && !door)
+    if(door)label+=' · П'+(plan.openings.indexOf(door)+1)
+    const qty = lost ? 0 : door ? door.w : box ? rnd(box.w*box.d) : m.zone || sheetMetrics(plan,room)[m.surface]
     const packs = Math.ceil(Math.max(0, qty*m.usage*(1+m.waste/100)/m.pack - 1e-10))
     return { ...m, label:lost?label+' · требуется привязка':label, qty, packs, sum:Math.round(packs*m.price*100)/100 }
   })
@@ -160,6 +162,10 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
     const depth=Math.max(wall.width,font*.28)
     plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:'white'})
     if(o.kind==='door'){
+      if(sheet==='finish' && plan.materials?.some(m=>m.surface==='threshold' && m.opening===o.id)){
+        plannerSvg(g,'line',{x1:0,x2:o.w,y1:0,y2:0,stroke:'#a15e21','stroke-width':Math.max(depth,.08)})
+        const note=plannerSvg(g,'title',{});note.textContent='Порог П'+(source.openings.indexOf(o)+1)+' · '+o.w+' м'
+      }
       const y=o.w*o.inside*o.swing
       plannerSvg(g,'path',{d:'M0 0 V'+y+' A'+o.w+' '+o.w+' 0 0 '+(y>0?0:1)+' '+o.w+' 0',fill:'none',stroke:'#58615e','stroke-width':font*.13})
     }else plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:'#c8ebf3',stroke:'#427583','stroke-width':font*.1})

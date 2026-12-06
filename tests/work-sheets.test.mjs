@@ -63,6 +63,23 @@ test('замечание к окну сохраняется в копии, ра�
   const row=model.workDataTables(saved,[]).find(t=>t.name==='Проёмы').rows[0]
   assert.deepEqual(Array.from(row.slice(-2)),['Не измерен',note])
 })
+test('порог следует ширине двери и исключается из закупки при потере привязки',()=>{
+  const plan=survey(),door=plan.openings[0]
+  Object.assign(door,{kind:'door',w:.9})
+  const threshold={id:'t',room:'room',opening:door.id,surface:'threshold',name:'Профиль',zone:0,usage:1,waste:0,pack:1,price:480}
+  plan.materials=[threshold]
+  const row=()=>model.materialLines(plan)[0]
+  assert.equal(row().qty,.9)
+  door.w=1.1
+  assert.equal(row().sum,960)
+  const backup=model.makePlanBackup({name:'Контроль',apartmentPlan:plan})
+  model.checkPlanBackup(backup)
+  backup.active.plan.materials.push({...threshold,id:'dup'})
+  assert.throws(()=>model.checkPlanBackup(backup))
+  plan.openings=[]
+  assert.equal(row().sum,0)
+  assert.match(row().label,/требуется привязка/)
+})
 test('чистовая ведомость вычитает проём и округляет закупку до упаковок',()=>{
   const plan=survey(),room=plan.rooms[0]
   assert.equal(model.sheetMetrics(plan,room).walls,36.24)

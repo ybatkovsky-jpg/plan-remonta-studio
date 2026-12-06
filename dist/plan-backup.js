@@ -36,6 +36,11 @@ function checkPlanBackup(data) {
     }
     ensure(list(plan.fixtures||[],10000)&&list(plan.materials||[],10000))
     for(const f of plan.fixtures||[])ensure(id(f.id)&&id(f.room)&&id(f.from)&&Object.hasOwn(sheetCatalog,f.sheet)&&sheetCatalog[f.sheet].some(row=>row[0]===f.name)&&num(f.height,0,20)&&num(f.w,.001,20)&&num(f.d,.001,20)&&num(f.angle,-360,360)&&text(f.group,60)&&(f.to?id(f.to)&&num(f.offset,0,1e5):num(f.dx,-1e5,1e5)&&num(f.dy,-1e5,1e5)))
+    const thresholds=new Set()
+    for(const m of plan.materials||[])if(m.surface==='threshold'){
+      ensure(id(m.opening)&&!thresholds.has(m.opening)&&!m.areaBox&&!m.zone)
+      thresholds.add(m.opening)
+    }
     for(const m of plan.materials||[])if(m.areaBox){
       const b=m.areaBox
       ensure(id(b.from)&&num(b.dx,-1e5,1e5)&&num(b.dy,-1e5,1e5)&&num(b.w,.000001,1e5)&&num(b.d,.000001,1e5)&&['floor','ceiling'].includes(m.surface))
