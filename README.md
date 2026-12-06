@@ -8,6 +8,8 @@
 |---|---|---|
 | Лендинг | `dist/index.html`, `dist/home.css` | Офер и тарифы |
 | Кабинет | `dist/workspace.html`, `dist/app.js`, `dist/market.js`, `dist/timeline.js`, `dist/contracts.js`, `dist/style.css`, `dist/cabinet.css` | Проекты, работы, специалисты, заявки, таймлайн, документы |
+| Планировщик квартиры | `dist/planner.js`, `dist/planner.css`, `dist/work-sheets.js`, `dist/work-sheets-ui.js`, `dist/sheet-views.js`, `dist/sheet-export.js`, `dist/plan-backup.js` | Редактор стен и проёмов, варианты планировки, рабочие листы, «Альбом / PDF», «Ведомости XLSX». План развития — [PLAN-EDITOR.md](PLAN-EDITOR.md) |
+| Чтение PDF | `dist/vendor/pdf.js`, `dist/vendor/pdf-worker.js` | Библиотека `pdf.js`, грузится при выборе страницы PDF в планировщике |
 | Генерация DOCX | `dist/vendor/word.js` | Библиотека `docx` (MIT), грузится при формировании документа |
 | Бэкенд | `worker/board.mjs` | Раздача статики и API доски `/api/board` |
 | Сборка воркера | `worker/build.mjs` | Вшивает `dist/` в `dist/server/index.js` |
@@ -75,8 +77,10 @@ npx prettier@3 --write "dist/*.js" "dist/*.css" "worker/*.mjs" "scripts/**/*.mjs
 - `tests/measurements.test.mjs` — обязательные обмеры для заявки и расчёт объёмов по комнатам.
 - `tests/timeline.test.mjs` — подбор заявок на свободное окно мастера.
 - `tests/completion.test.mjs` — завершение работы, приёмка заказчиком и отзыв.
-- `tests/sync.test.mjs` — синхронизация кабинета на клиенте (`dist/cloud.js` в `vm` с фейковым сервером): конфликт проекта и профиля на двух устройствах, повторная отправка записи, которой нет на сервере.
+- `tests/sync.test.mjs` — синхронизация кабинета на клиенте (`dist/cloud.js` в `vm` с фейковым сервером): конфликт проекта и профиля на двух устройствах, повторная отправка записи, которой нет на сервере, правка планировки при одновременной синхронизации.
 - `tests/local-platform.test.mjs` — двойник хостинга: модуль воркера пересоздаётся только при изменении исходников.
+- `tests/planner.test.mjs` — геометрия планировщика: контрольные планы, общие узлы стен, проверка проёмов.
+- `tests/work-sheets.test.mjs` — рабочие листы: развёртки, пороги, ведомости, ревизии и копия плана.
 
 Помощники лежат в `tests/helpers.mjs`: `api(env)` оборачивает методы доски, `publishJob` публикует заявку и возвращает её идентификатор. Тест с пометкой `todo` описывает известный дефект и не роняет сборку.
 
