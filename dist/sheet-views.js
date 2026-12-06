@@ -40,7 +40,7 @@ function drawElevations(stage,plan,room,selectedWalls){
     svg.setAttribute('viewBox',[left,-.43,right-left,h+.63].join(' '))
     plannerSvg(svg,'path',{d:'M'+x1+' -.09v-.12H'+x2+'v.12',fill:'none',stroke:'#416756','stroke-width':.018})
     plannerSvg(svg,'text',{x:(x1+x2)/2,y:-.25,'font-size':.12,'text-anchor':'middle'}).textContent=rnd(face.length)+' м внутри'
-    plannerSvg(svg,'rect',{width:length,height:h,fill:'#ecebe3',stroke:'#516056','stroke-width':.025})
+    plannerSvg(svg,'rect',{width:length,height:h,fill:roomSurfaceColor(room,'walls','#ecebe3'),stroke:'#516056','stroke-width':.025})
     cuts.forEach(c=>plannerSvg(svg,'rect',{x:c.start,y:h-c.head,width:c.end-c.start,height:c.head-c.sill,fill:c.kind==='door'?'white':'#cfe8ed',stroke:'#486167','stroke-width':.025}))
     for(const [index,f] of (plan.fixtures||[]).entries()){
       if(f.room!==room.id||!f.to||plannerWallKey(a,b)!==[f.from,f.to].sort().join('|')||!sheetPosition(plan,f))continue
@@ -75,7 +75,7 @@ function room3DGeometry(plan,room){
   })
   return {ring,panels}
 }
-function drawSheet3D(stage,plan,roomId){
+function drawSheet3D(stage,plan,roomId,editable=false){
   const room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
   angle.type='range';angle.min='-180';angle.max='180';angle.value='35'
@@ -83,6 +83,17 @@ function drawSheet3D(stage,plan,roomId){
   const viewLabel=document.createElement('label'),view=document.createElement('select')
   viewLabel.textContent='Камера';view.add(new Option('Сверху со снятыми стенами','overview'));view.add(new Option('Изнутри помещения','inside'))
   viewLabel.append(view);stage.append(viewLabel)
+  if(editable){
+    const settings=document.createElement('details'),summary=document.createElement('summary')
+    summary.textContent='Цвет отделки комнаты';settings.append(summary)
+    for(const surface of Object.keys(roomColorDefaults)){
+      const label=document.createElement('label'),input=document.createElement('input')
+      label.textContent=sheetSurfaces[surface];input.type='color';input.value=roomSurfaceColor(room,surface)
+      input.oninput=()=>{room.finishColors={...room.finishColors,[surface]:input.value};draw()}
+      label.append(input);settings.append(label)
+    }
+    stage.append(settings)
+  }
   const note=document.createElement('p');note.textContent='Для окон без обмера высота подоконника условная.';stage.append(note)
   const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':'Объёмный вид · '+room.name})
   const {ring,panels}=room3DGeometry(plan,room)
@@ -117,13 +128,13 @@ function drawSheet3D(stage,plan,roomId){
       const projected=points.map(([x,y,z])=>[x*cos-y*sin,(x*sin+y*cos)*.52-z*.85,(x*sin+y*cos)*.85+z*.52])
       faces.push({projected,fill,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
     }
-    face(ring.map(p=>[p.x,p.y,0]),'#d5c6a9')
-    if(interior)face(ring.map(p=>[p.x,p.y,room.height]),'#f3f1e9')
+    face(ring.map(p=>[p.x,p.y,0]),roomSurfaceColor(room,'floor'))
+    if(interior)face(ring.map(p=>[p.x,p.y,room.height]),roomSurfaceColor(room,'ceiling'))
     function wallPanels(a,b,cuts){
       if(!interior&&((b.y-a.y)*sin-(b.x-a.x)*cos)*winding>0)return
       const len=length2d(a,b)
       const pt=(d,z)=>[a.x+(b.x-a.x)*d/len,a.y+(b.y-a.y)*d/len,z]
-      const panel=(start,end,bot,top)=>{if(end>start&&top>bot)face([pt(start,bot),pt(end,bot),pt(end,top),pt(start,top)],'#e4e6dc')}
+      const panel=(start,end,bot,top)=>{if(end>start&&top>bot)face([pt(start,bot),pt(end,bot),pt(end,top),pt(start,top)],roomSurfaceColor(room,'walls'))}
       let start=0
       for(const o of cuts){
         const left=Math.max(0,o.start),right=Math.min(len,o.end)

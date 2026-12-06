@@ -18,6 +18,9 @@ function checkPlanBackup(data) {
       ensure(id(r.id)&&!roomIds.has(r.id)&&text(r.name,70)&&r.name.trim()&&typeof r.closed==='boolean'&&num(r.height,.001,20)&&list(r.points,100))
       roomIds.add(r.id)
       ensure(r.surveyArea==null || Number.isFinite(r.surveyArea) && r.surveyArea>=.001)
+      if(r.finishColors!=null)ensure(typeof r.finishColors==='object' && !Array.isArray(r.finishColors) &&
+        Object.entries(r.finishColors).every(([surface,color])=>Object.hasOwn(roomColorDefaults,surface) &&
+          typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)))
       ensure(r.surveyNote==null || text(r.surveyNote,250))
       for(const p of r.points){
         ensure(point(p)&&id(p.node));const last=nodes.get(p.node)

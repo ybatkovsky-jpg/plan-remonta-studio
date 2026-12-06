@@ -10,6 +10,11 @@ const sheetCatalog = {
   water: [['Раковина', 0.6, 0.45, 0.85], ['Ванна', 1.7, 0.7, 0.6], ['Холодная вода', 0.12, 0.12, 0.5], ['Горячая вода', 0.12, 0.12, 0.5], ['Канализация', 0.16, 0.16, 0.3]],
 }
 const sheetSurfaces = { floor: 'Пол', walls: 'Стены', ceiling: 'Потолок', baseboard: 'Плинтус', threshold:'Порог' }
+const roomColorDefaults={floor:'#d5c6a9',walls:'#e4e6dc',ceiling:'#f3f1e9'}
+function roomSurfaceColor(room,surface,fallback=roomColorDefaults[surface]){
+  const color=room.finishColors?.[surface]
+  return typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)?color:fallback
+}
 function wallInventory(plan) {
   const walls = new Map()
   for (const room of plan.rooms.filter((r) => r.closed)) {
@@ -121,7 +126,8 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
     return node
   }
   for(const room of source.rooms.filter((r)=>r.closed)){
-    plannerSvg(svg,'polygon',{ points:room.points.map((p)=>p.x+','+p.y).join(' '),fill:room.id===options.room?'#eff6ef':'#f8faf7' })
+    const fill=room.id===options.room?'#eff6ef':'#f8faf7'
+    plannerSvg(svg,'polygon',{ points:room.points.map((p)=>p.x+','+p.y).join(' '),fill:sheet==='finish'?roomSurfaceColor(room,'floor',fill):fill })
     const center=room.points.reduce((v,p)=>({x:v.x+p.x/room.points.length,y:v.y+p.y/room.points.length}),{x:0,y:0})
     label(center.x,center.y,room.name)
     if(sheet==='finish'){

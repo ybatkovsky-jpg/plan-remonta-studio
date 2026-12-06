@@ -142,3 +142,13 @@ test('3D сохраняет мировое положение окна на вн
     room.points.reverse()
   }
 })
+
+test('резервная копия сохраняет выбранную отделку и проверяет формат цвета',()=>{
+  const plan=survey()
+  plan.rooms[0].finishColors={walls:'#aabbcc'}
+  const backup=model.makePlanBackup({name:'Проект',apartmentPlan:plan})
+  const restored=model.checkPlanBackup(JSON.parse(JSON.stringify(backup)))
+  assert.equal(restored.active.plan.rooms[0].finishColors.walls,'#aabbcc')
+  backup.active.plan.rooms[0].finishColors.walls='повреждено'
+  assert.throws(()=>model.checkPlanBackup(backup))
+})
