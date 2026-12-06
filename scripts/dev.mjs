@@ -96,9 +96,11 @@ function signin(url) {
 
 function signInAs(url) {
   const as = (url.searchParams.get('as') ?? '').slice(0, 80)
+  // Выбор аккаунта запоминаем на 30 дней: без срока cookie живёт до закрытия браузера, и после
+  // перезапуска все вкладки показывают «Локальный кабинет».
   return text(302, '', 'text/plain', {
     Location: safeReturn(url),
-    'Set-Cookie': `dev_account=${encodeURIComponent(as)}; Path=/; HttpOnly; SameSite=Lax`,
+    'Set-Cookie': `dev_account=${encodeURIComponent(as)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`,
   })
 }
 
