@@ -1,8 +1,10 @@
-function actualMap(r, data, revisionTitle, revisionKey) {
+function actualMap(r, data, revisionTitle, revisionKey, hasAlbum, albumName) {
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (!e.extra.revisionKey || e.extra.revisionKey === revisionKey))
   show(
     'Фото и замечания · ' + r.title,
-    (revisionTitle ? '<p>' + esc(revisionTitle) + '</p>' : '') + '<p>Нажмите на место на плане, чтобы оставить замечание.</p><div class="actual-plan" tabindex="0" role="button" aria-label="Добавить отметку в центре плана"><img alt="План объекта" src="' +
+    (revisionTitle ? '<p>' + esc(revisionTitle) + '</p>' : '') +
+      (hasAlbum ? '<p><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
+      '<p>Нажмите на место на плане, чтобы оставить замечание.</p><div class="actual-plan" tabindex="0" role="button" aria-label="Добавить отметку в центре плана"><img alt="План объекта" src="' +
       esc(data) +
       '">' +
       markers
@@ -73,7 +75,8 @@ function selectSharedPlan(r) {
         'Или загрузите план',
         input('attachment', 'type="file" accept="image/jpeg,image/png,image/webp,application/pdf"'),
       ) +
-      field('Страница для PDF', input('sheet', 'type="number" min="1" value="1"')),
+      field('Страница для PDF', input('sheet', 'type="number" min="1" value="1"')) +
+      field('Полный альбом для скачивания мастером (по желанию, PDF до 32 МиБ)',input('album','type="file" accept="application/pdf,.pdf"')),
     async (f) => {
       let data = options[Number(f.get('existing'))]?.data
       if (f.get('existing') === '') data = null
@@ -123,10 +126,18 @@ function selectSharedPlan(r) {
         ctx.fillRect(0, 0, canvas.width, canvas.height)
         ctx.drawImage(im, 0, 0, canvas.width, canvas.height)
       }
-      await cloudRequest('plan', { request: r.id, data: canvas.toDataURL('image/jpeg', 0.84), revisionTitle: !file.size ? chosen?.album?.title : '' })
+      const payload={request:r.id,data:canvas.toDataURL('image/jpeg',0.84),revisionTitle:!file.size ? chosen?.album?.title || '' : ''}
+      const album=f.get('album')
+      if(album?.size){
+        if(album.size>32*1024*1024)throw Error('Размер PDF-альбома превышает 32 МиБ.')
+        const form=new FormData()
+        for(const [key,value] of Object.entries(payload))form.set(key,value)
+        form.set('album',album)
+        await cloudRequest('plan',null,{method:'POST',body:form})
+      }else await cloudRequest('plan',payload)
       await pinMap(r)
     },
-    'Передать эту страницу',
+    'Передать мастеру',
   )
 }
 document.addEventListener('click', async (e) => {

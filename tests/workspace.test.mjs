@@ -142,6 +142,40 @@ test('план и вложения доступны участникам наз�
   assert.equal(JSON.parse(pin.extra).revisionKey, shared.revisionKey)
   assert.equal((await call('work/plan?request=' + r, 'other')).status, 403)
 })
+test('полный PDF и страница для замечаний выдаются единым неизменяемым комплектом',async()=>{
+  const {env,call}=setup(),a=api(env)
+  await a.profile('m',profileData())
+  await a.publish('customer',requestData())
+  const id=(await board(a,'m')).available[0].id
+  await a.offer('m',offerData({request:id}))
+  await a.accept('customer',{request:id,offer:(await board(a,'m')).sent[0].offer_id})
+  const pdf='%PDF-1.6\noriginal bytes\n%%EOF'
+  async function share(bytes){
+    const form=new FormData()
+    form.set('request',id);form.set('data','data:image/jpeg;base64,/9j/AAAA');form.set('revisionTitle','Ревизия 2')
+    form.set('album',new Blob([bytes],{type:'application/pdf'}),'album.pdf')
+    return worker.fetch(new Request(origin+'/api/work/plan',{method:'POST',headers:{Origin:origin,'oai-authenticated-user-id':'customer'},body:form}),env)
+  }
+  const download=user=>call('work/plan-album?request='+id,user)
+  assert.equal((await share('invalid pdf')).status,400)
+  assert.equal((await download('m')).status,404)
+  assert.equal((await share(pdf)).status,200)
+  const metadata=await (await call('work/plan?request='+id,'m')).json()
+  assert.equal(metadata.hasAlbum,true)
+  assert.equal(metadata.albumName,'album.pdf')
+  assert.equal(metadata.revisionTitle,'Ревизия 2')
+  assert.equal((await share('%PDF-different')).status,409)
+  for(const user of ['m','customer']){
+    const response=await download(user)
+    assert.equal(response.status,200)
+    assert.equal(response.headers.get('Content-Type'),'application/pdf')
+    assert.equal(await response.text(),pdf)
+  }
+  assert.equal((await download('other')).status,403)
+  assert.equal((await download(null)).status,401)
+  await env.DB.prepare('UPDATE board_requests SET chosen=NULL WHERE id=?').bind(id).run()
+  assert.equal((await download('m')).status,403)
+})
 test('суточные лимиты переписки действуют при параллельной отправке', async () => {
   const { env, call } = setup(),
     a = api(env)
