@@ -433,10 +433,21 @@ function openApartmentPlanner() {
     plannerSvg(layer, 'text', { x: position.x, y: position.y, class: className }).textContent = text
   }
 
-  function draw() {
-    if (!view) return
+  function updateViewport(gridPath) {
     board.setAttribute('viewBox', [view.x, view.y, view.width, view.height].join(' '))
     const scale = Math.max(view.width, view.height * 1.5)
+    const { x: left, y: top, width, height: depth } = view
+    const right = left + width
+    const bottom = top + depth
+    const grid = scale >= 45 ? 5 : scale > 5 ? 1 : 0.25
+    let lines = ''
+    for (let i = Math.ceil(left / grid) * grid; i <= right; i += grid) lines += 'M' + i + ',' + top + 'V' + bottom
+    for (let i = Math.ceil(top / grid) * grid; i <= bottom; i += grid) lines += 'M' + left + ',' + i + 'H' + right
+    gridPath.setAttribute('d', lines)
+  }
+
+  function draw() {
+    if (!view) return
     const pixelsPerMetre = Math.max(0.01, Math.min(board.clientWidth / view.width, board.clientHeight / view.height))
     const pixel = 1 / pixelsPerMetre
     board.style.setProperty('--planner-unit', 12 * pixel + 'px')
@@ -445,14 +456,7 @@ function openApartmentPlanner() {
       : 'Поле ' + number(view.width) + ' × ' + number(view.height) + ' м'
     layer.replaceChildren()
     preview.setAttribute('visibility', 'hidden')
-    const { x: left, y: top, width, height: depth } = view
-    const right = left + width
-    const bottom = top + depth
-    const grid = scale >= 45 ? 5 : scale > 5 ? 1 : 0.25
-    let lines = ''
-    for (let i = Math.ceil(left / grid) * grid; i <= right; i += grid) lines += 'M' + i + ',' + top + 'V' + bottom
-    for (let i = Math.ceil(top / grid) * grid; i <= bottom; i += grid) lines += 'M' + left + ',' + i + 'H' + right
-    plannerSvg(layer, 'path', { d: lines, class: 'planner-grid-line' })
+    updateViewport(plannerSvg(layer, 'path', { class: 'planner-grid-line' }))
     const image = draft.underlay
     if (image && !hideUnderlay) plannerSvg(layer, 'image', {
       href: image.data, x: image.x, y: image.y, width: image.width, height: image.width / image.ratio,
@@ -783,6 +787,7 @@ function openApartmentPlanner() {
       const matrix = board.getScreenCTM()
       panGesture = { pointer: event.pointerId, x: event.clientX, y: event.clientY, view: { ...view }, scale: matrix.a }
       board.setPointerCapture(event.pointerId)
+      preview.setAttribute('visibility', 'hidden')
       board.classList.add('is-pan-dragging')
       return
     }
@@ -867,7 +872,7 @@ function openApartmentPlanner() {
         x: panGesture.view.x - (event.clientX - panGesture.x) / panGesture.scale,
         y: panGesture.view.y - (event.clientY - panGesture.y) / panGesture.scale,
       }
-      draw()
+      updateViewport(layer.querySelector('.planner-grid-line'))
       return
     }
     if (panMode) return
