@@ -1621,14 +1621,15 @@ function job(id) {
         '</div>',
     )
     .join('')
+  // Без подписки прямые запросы недоступны: «0 / 0» ничего не объясняет.
+  const limit = cloud.owner ? (cloud.subscription ? limits[cloud.subscription.tier] : 0) : limits[state.tier]
   const details =
     (isCustomer() ? btn('Опубликовать для мастеров города', 'data-board="publish" data-for-job="' + j.id + '"') : '') +
     '<p class="muted">' +
     esc(p.city) +
     ' · Запросы КП ' +
     j.req.length +
-    ' / ' +
-    (cloud.owner ? (cloud.subscription ? limits[cloud.subscription.tier] : 0) : limits[state.tier]) +
+    (limit ? ' / ' + limit : ' · прямые запросы — по подписке') +
     '</p>' +
     entries
   if (!matches.length)
@@ -1678,6 +1679,12 @@ async function requestOffer(value, confirmed = false) {
     j = p.jobs.find((x) => x.id === jid)
   if (!j || !candidates(p, j.trade).some((m) => m.id === mid)) return
   if (mid.startsWith('board-')) {
+    // Без действующего тарифа сервер откажет — говорим до подтверждения обмеров, а не после.
+    if (cloud.owner && !cloud.subscription)
+      return show(
+        'Требуется подписка',
+        '<p>Для прямого запроса необходим действующий тариф.</p>' + btn('Тарифы', 'data-open-tariffs'),
+      )
     if (!confirmed) {
       show(
         'Прямой запрос КП',
