@@ -55,7 +55,7 @@ function actualMap(r, data, revisionTitle, revisionKey, hasAlbum, albumName) {
 function selectSharedPlan(r) {
   const p = state.projects.find((x) => x.id === r.project)
   const options = [
-    ...(p?.issuedAlbums || []).map(album => ({ name: album.title + ' · Итоговый план', album })),
+    ...(p?.issuedAlbums || []).map(album => ({ name: album.title, album })),
     ...(p?.files || []).filter((f) => /^data:(image\/(?:png|jpeg|webp)|application\/pdf);/.test(f.data)),
     ...Object.entries(p?.planImages || {}).map(([id, data]) => ({
       data,
@@ -71,6 +71,9 @@ function selectSharedPlan(r) {
           options.map((f, i) => '<option value="' + i + '">' + esc(f.name) + '</option>').join('') +
           '</select>',
       ) +
+      '<label data-issued-sheet hidden>Рабочий лист ревизии<select name="issuedSheet">' +
+        ['layout','survey','removal','build','furniture','power','water','finish'].map(key =>
+          '<option value="'+key+'">'+esc(sheetNames[key])+'</option>').join('') + '</select></label>' +
       field(
         'Или загрузите план',
         input('attachment', 'type="file" accept="image/jpeg,image/png,image/webp,application/pdf"'),
@@ -91,11 +94,12 @@ function selectSharedPlan(r) {
         })
       }
       const chosen = f.get('existing') === '' ? null : options[Number(f.get('existing'))]
-      if (!file.size && chosen?.album) data = await sharedAlbumImage(p.name, chosen.album)
+      const issuedSheet=f.get('issuedSheet') || 'layout'
+      if (!file.size && chosen?.album) data = await sharedAlbumImage(p.name, chosen.album,issuedSheet)
       if (!data) throw Error('Выберите план.')
       const canvas = document.createElement('canvas'),
         ctx = canvas.getContext('2d')
-      let revisionTitle = file.size ? '' : chosen?.album?.title || ''
+      let revisionTitle = !file.size && chosen?.album ? chosen.album.title+' · '+sheetNames[issuedSheet] : ''
       if (data.startsWith('data:application/pdf')) {
         const lib = await import('./vendor/pdf.js')
         lib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf-worker.js', location.href).href
@@ -142,6 +146,13 @@ function selectSharedPlan(r) {
     },
     'Передать мастеру',
   )
+  const existing=dialog.querySelector('[name=existing]'),attachment=dialog.querySelector('[name=attachment]')
+  const updateSheet=()=>{
+    const issued=existing.value!=='' && options[Number(existing.value)]?.album && !attachment.files.length
+    dialog.querySelector('[data-issued-sheet]').hidden=!issued
+    dialog.querySelector('[name=sheet]').closest('label').hidden=Boolean(issued)
+  }
+  existing.onchange=attachment.onchange=updateSheet
 }
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-share-plan],[data-typical],[data-open-tariffs]')
@@ -158,9 +169,9 @@ document.addEventListener('click', async (e) => {
   }
 })
 
-async function sharedAlbumImage(name, album) {
+async function sharedAlbumImage(name, album, sheet='layout') {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  drawWorkSheet(svg, album.plan, album.base, 'layout')
+  drawWorkSheet(svg, album.plan, album.base, sheet)
   svg.setAttribute('width', '1800')
   svg.setAttribute('height', '1250')
   const im = new Image()
@@ -174,7 +185,7 @@ async function sharedAlbumImage(name, album) {
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.fillStyle = '#233f36'
   ctx.font = '32px sans-serif'
-  ctx.fillText(name + ' · ' + album.title, 40, 50, 1720)
+  ctx.fillText(name + ' · ' + album.title + ' · ' + sheetNames[sheet], 40, 50, 1720)
   ctx.drawImage(im, 0, 80)
   return canvas.toDataURL('image/jpeg', 0.9)
 }
