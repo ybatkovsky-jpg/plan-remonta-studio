@@ -2,8 +2,8 @@ function actualMap(r, data, revisionTitle, revisionKey, hasAlbum, albumName) {
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (!e.extra.revisionKey || e.extra.revisionKey === revisionKey))
   show(
     'Фото и замечания · ' + r.title,
-    (revisionTitle ? '<p>' + esc(revisionTitle) + '</p>' : '') +
-      (hasAlbum ? '<p><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
+    (revisionTitle ? '<p class="shared-plan-file">' + esc(revisionTitle) + '</p>' : '') +
+      (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
       '<p>Нажмите на место на плане, чтобы оставить замечание.</p><div class="actual-plan" tabindex="0" role="button" aria-label="Добавить отметку в центре плана"><img alt="План объекта" src="' +
       esc(data) +
       '">' +
@@ -95,6 +95,7 @@ function selectSharedPlan(r) {
       if (!data) throw Error('Выберите план.')
       const canvas = document.createElement('canvas'),
         ctx = canvas.getContext('2d')
+      let revisionTitle = file.size ? '' : chosen?.album?.title || ''
       if (data.startsWith('data:application/pdf')) {
         const lib = await import('./vendor/pdf.js')
         lib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf-worker.js', location.href).href
@@ -107,6 +108,8 @@ function selectSharedPlan(r) {
           const n = Number(f.get('sheet'))
           if (n > doc.numPages) throw Error('В файле страниц: ' + doc.numPages)
           const sheet = await doc.getPage(n)
+          const sourceName = file.size ? file.name : chosen?.name
+          revisionTitle = 'Страница ' + n + ' из ' + doc.numPages + (sourceName ? ' · ' + sourceName : '')
           const size = sheet.getViewport({ scale: 1 }),
             view = sheet.getViewport({ scale: 2000 / Math.max(size.width, size.height) })
           canvas.width = view.width
@@ -126,7 +129,7 @@ function selectSharedPlan(r) {
         ctx.fillRect(0, 0, canvas.width, canvas.height)
         ctx.drawImage(im, 0, 0, canvas.width, canvas.height)
       }
-      const payload={request:r.id,data:canvas.toDataURL('image/jpeg',0.84),revisionTitle:!file.size ? chosen?.album?.title || '' : ''}
+      const payload={request:r.id,data:canvas.toDataURL('image/jpeg',0.84),revisionTitle}
       const album=f.get('album')
       if(album?.size){
         if(album.size>32*1024*1024)throw Error('Размер PDF-альбома превышает 32 МиБ.')
