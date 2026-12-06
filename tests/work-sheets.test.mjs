@@ -26,6 +26,20 @@ test('грани и уступ дают внутренний периметр п
   }
 })
 
+test('общая дверь учтена по одному разу на каждой стороне перегородки',()=>{
+  const plan=survey(),[kitchen]=plan.rooms
+  const [a,b]=kitchen.points
+  plan.rooms.push({id:'hall',name:'Холл',height:3,closed:true,points:[b,a,{x:0,y:-3,node:'ha'},{x:4,y:-3,node:'hb'}]})
+  Object.assign(plan.openings[0],{kind:'door',w:.9,h:2.1})
+  const tables=()=>model.workDataTables(plan,[])
+  const faces=()=>tables().find(t=>t.name==='Грани по комнатам').rows.filter(r=>r[1]==='С1')
+  assert.equal(tables().find(t=>t.name==='Стены').rows.length,7)
+  assert.deepEqual(Array.from(faces(),r=>Array.from(r.slice(6))),[[8.91,3.1],[10.11,3.1]])
+  plan.wallWidths={'n0|n3':1000}
+  assert.equal(faces()[0][6],null)
+  assert.equal(faces()[1][6],10.11)
+})
+
 test('развёртки обеих сторон используют обмеренный подоконник и правильный отступ',()=>{
   const plan=survey(),room=plan.rooms[0],[a,b]=room.points
   assert.equal(model.wallApertures(plan,room,a,b)[0].start,.4)

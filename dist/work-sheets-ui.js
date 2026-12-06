@@ -35,13 +35,18 @@ function workDataTables(plan, workRows) {
       })}]:[]),
     {name:'Стены',headers:['Стена','Помещения','Длина по оси, м','Толщина, мм'],
       rows:walls.map((wall,i)=>[i+1,plan.rooms.filter(r=>plannerSharesWall(r,wall.a,wall.b)).map(r=>r.name).join(' / '),rnd(length2d(wall.a,wall.b)),wall.width?Math.round(wall.width*1000):'Не задана'])},
-    {name:'Грани по комнатам', headers:['Помещение','Стена','По оси, м','Внутренняя грань, м','Уступ у начального угла комнаты, м','Учёт толщины'],
+    {name:'Грани по комнатам', headers:['Помещение','Стена','По оси, м','Внутренняя грань, м','Уступ у начального угла комнаты, м','Учёт толщины','Отделка за вычетом проёмов, м²','Плинтус за вычетом дверей, м'],
       rows:plan.rooms.filter(room=>room.closed).flatMap(room=>plannerRoomFaces(room,plan.wallWidths).map((face,i,faces)=>{
         const number=wallNumbers.get(face.key), wall=walls[number-1]
         const adjacent=[faces[(i+faces.length-1)%faces.length],face,faces[(i+1)%faces.length]]
         const missing=adjacent.filter(f=>!plan.wallWidths?.[f.key]).map(f=>'С'+wallNumbers.get(f.key))
+        const {cuts}=roomOpeningOffsets(plan,room,face,wall.a,wall.b)
+        const fits=cuts.every(cut=>cut.fits)
+        const metrics=fits ? roomMetrics(0,face.length+face.cornerReturn,room.height,
+          cuts.map(cut=>({kind:cut.kind,w:cut.end-cut.start,h:cut.head-cut.sill,count:1}))) : null
         return [room.name,'С'+number,rnd(length2d(wall.a,wall.b)),rnd(face.length),rnd(face.cornerReturn),
-          missing.length?'Принято 0 мм: '+missing.join(', '):'Толщина задана']
+          fits ? (missing.length?'Принято 0 мм: '+missing.join(', '):'Толщина задана') : 'Проверьте проём у внутреннего угла',
+          metrics?.walls??null,metrics?.baseboard??null]
       }))},
     {name:'Проёмы',headers:['Проём','Тип','Стена','Ширина, м','Высота, м','От левого (для вертикальной — верхнего) конца, м','Подоконник, м','Примечание к проёму'],
       rows:plan.openings.map((o,i)=>{
