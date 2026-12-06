@@ -120,6 +120,41 @@ test('проект правили на двух устройствах: серв
   assert.equal(cab.context.server.records.get('p:copy')[0], 1)
 })
 
+test('сохранение стены во время загрузки чужой ревизии сохраняет обе геометрии', async () => {
+  const cab=cabinet(),device=cab.context.state.projects[0]
+  device.apartmentPlan={version:3,wallWidths:{'a|b':100}}
+  await cab.sync()
+  elsewhere(cab,'p:x',p=>({...p,apartmentPlan:{version:3,wallWidths:{'a|b':200}}}))
+  vm.runInContext(`
+    const originalFingerprint=fingerprint
+    let editedDuringDownload=false
+    fingerprint=async data=>{
+      if(!editedDuringDownload && data?.apartmentPlan?.wallWidths['a|b']===200){
+        editedDuringDownload=true
+        state.projects[0].apartmentPlan.wallWidths['a|b']=150
+      }
+      return originalFingerprint(data)
+    }`,cab.context)
+  await cab.sync()
+  await cab.retry()
+  assert.equal(cab.context.server.records.get('p:x')[1].apartmentPlan.wallWidths['a|b'],200)
+  assert.equal(cab.context.server.records.get('p:copy')?.[1].apartmentPlan.wallWidths['a|b'],150)
+})
+
+test('удаление на другом устройстве сохраняет изменённую локальную планировку отдельным проектом',async()=>{
+  const cab=cabinet(),device=cab.context.state.projects[0]
+  device.apartmentPlan={version:3,wallWidths:{'a|b':100}}
+  await cab.sync()
+  elsewhere(cab,'p:x',()=>null)
+  device.apartmentPlan.wallWidths['a|b']=150
+  await cab.sync()
+  await cab.retry()
+  assert.equal(cab.context.state.projects.length,1)
+  assert.equal(cab.context.state.projects[0].id,'copy')
+  assert.equal(cab.context.server.records.get('p:x')[1],null)
+  assert.equal(cab.context.server.records.get('p:copy')[1].apartmentPlan.wallWidths['a|b'],150)
+})
+
 test('без локальных правок серверная версия принимается тихо', async () => {
   const cab = cabinet()
   await cab.sync()
