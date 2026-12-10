@@ -35,7 +35,7 @@ function fixtureMountingPositions(plan){
   return (item,room,point)=>{
     if(!point)return 'Требуется привязка'
     if(!item.to)return 'На плане'
-    if(!roomFaces.has(room.id))roomFaces.set(room.id,plannerRoomFaces(room,plan.wallWidths))
+    if(!roomFaces.has(room.id))roomFaces.set(room.id,plannerRoomFaces(room,plan.wallWidths,plan.wallSides))
     const faces=roomFaces.get(room.id),key=[item.from,item.to].sort().join('|')
     const index=faces.findIndex(f=>f.key===key),face=faces[index],wall=walls.get(key)
     const {before,after,vertical}=fixtureWallAxis(wall,face,item)
@@ -65,13 +65,14 @@ function wallInventory(plan) {
       const key = plannerWallKey(start, end)
       if (walls.has(key)) return
       const [a, b] = (start.x < end.x || start.x === end.x && start.y < end.y) ? [start, end] : [end, start]
-      walls.set(key, { key, a, b, width: (plan.wallWidths?.[key] || 0) / 1000 })
+      const width = (plan.wallWidths?.[key] || 0) / 1000
+      walls.set(key, { key, a, b, width, offset: wallCenterOffset(a, b, width, plan.wallSides) })
     })
   }
   return walls
 }
 function sameSheetWall(a, b) {
-  return b && a.a.x === b.a.x && a.a.y === b.a.y && a.b.x === b.b.x && a.b.y === b.b.y && a.width === b.width
+  return b && a.a.x === b.a.x && a.a.y === b.a.y && a.b.x === b.b.x && a.b.y === b.b.y && a.width === b.width && a.offset === b.offset
 }
 // A junction can split one physical wall into several drawing segments.
 function comparisonSegments(wall, comparison) {
@@ -84,7 +85,7 @@ function comparisonSegments(wall, comparison) {
   const epsilon = 1e-7
   const matches = []
   for (const other of comparison.values()) {
-    if (other.width !== wall.width || across(other.a) > epsilon || across(other.b) > epsilon) continue
+    if (other.width !== wall.width || other.offset !== wall.offset || across(other.a) > epsilon || across(other.b) > epsilon) continue
     const first = along(other.a), last = along(other.b)
     const left = Math.max(0, Math.min(first, last)), right = Math.min(length, Math.max(first, last))
     if (right - left > epsilon) matches.push([left, right])
@@ -144,13 +145,13 @@ function locateSheetItem(room, point, wallBound) {
 function sheetMetrics(plan, room) {
   const openings = plan.openings.filter((o) => plannerSharesWall(room, {node:o.from}, {node:o.to}))
     .map((o) => ({ kind:o.kind, w:o.w, h:o.h, count:1 }))
-  return measuredRoom({ ...room, mode:'polygon', points:plannerInsidePoints(room, plan.wallWidths), openings }).metrics
+  return measuredRoom({ ...room, mode:'polygon', points:plannerInsidePoints(room, plan.wallWidths, plan.wallSides), openings }).metrics
 }
-function sheetAreaBox(room, box, widths) {
+function sheetAreaBox(room, box, widths, sides) {
   const origin=room?.points.find(p=>p.node===box.from)
   if(!origin || !room.closed)return null
   const x=origin.x+box.dx,y=origin.y+box.dy,right=x+box.w,bottom=y+box.d
-  const ring=plannerInsidePoints(room,widths)
+  const ring=plannerInsidePoints(room,widths,sides)
   const corners=[{x,y},{x:right,y},{x:right,y:bottom},{x,y:bottom}]
   const cross=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x)
   const edges=ring.map((a,i)=>[a,ring[(i+1)%ring.length]])
@@ -169,7 +170,7 @@ function materialLines(plan) {
   return (plan.materials || []).map((m) => {
     const room = plan.rooms.find((r) => r.id === m.room && r.closed)
     let label = room?.name || 'Удалённое помещение'
-    const box=m.areaBox && sheetAreaBox(room,m.areaBox,plan.wallWidths)
+    const box=m.areaBox && sheetAreaBox(room,m.areaBox,plan.wallWidths,plan.wallSides)
     const door=m.surface==='threshold' && plan.openings.find(o=>o.id===m.opening && o.kind==='door' && room && plannerSharesWall(room,{node:o.from},{node:o.to}))
     const lost= !room || (m.areaBox && !box) || (m.surface==='threshold' && !door)
     if(door)label+=' · П'+(plan.openings.indexOf(door)+1)
@@ -185,6 +186,9 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
   const coords = [...walls.values()].flatMap((w) => [w.a,w.b])
   svg.replaceChildren()
   if (!coords.length) return
+  for (const room of source.rooms.filter(r=>r.closed)) {
+    coords.push(...plannerWallCorners(room,source.wallWidths,source.wallSides,true).flat())
+  }
   const xs = coords.map((v) => v.x), ys = coords.map((v) => v.y)
   const l = Math.min(...xs), t = Math.min(...ys), w = Math.max(...xs)-l, h = Math.max(...ys)-t
   const margin = Math.max(0.7, Math.max(w,h)*0.12)
@@ -202,7 +206,7 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
     label(center.x,center.y,room.name)
     if(sheet==='finish'){
       for(const m of (plan.materials||[]).filter(m=>m.room===room.id && m.areaBox)){
-        const box=sheetAreaBox(room,m.areaBox,plan.wallWidths)
+        const box=sheetAreaBox(room,m.areaBox,plan.wallWidths,plan.wallSides)
         if(!box)continue
         plannerSvg(svg,'rect',{x:box.x,y:box.y,width:box.w,height:box.d,fill:'#b7d5c1','fill-opacity':.55,stroke:'#557d64','stroke-width':font*.12,'stroke-dasharray':font+' '+font*.35})
         label(box.x+box.w/2,box.y+box.d/2,m.name+' · '+rnd(box.w*box.d)+' м²',font*.85)
@@ -211,14 +215,24 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
       names.forEach((name,i)=>label(center.x,center.y+(i+1)*font*1.35,name,font*.85))
     }
   }
+  const bands = new Map()
+  for (const room of source.rooms.filter(r=>r.closed)) {
+    const polygons = plannerWallBands(room,source)
+    room.points.forEach((a,i)=>{
+      const key=plannerWallKey(a,room.points[(i+1)%room.points.length])
+      if(!bands.has(key))bands.set(key,polygons[i])
+    })
+  }
   let wallNumber=0
   for(const wall of walls.values()){
     wallNumber++
     const pieces = sheet==='removal'||sheet==='build' ? comparisonSegments(wall,comparison) : [wall]
     const highlight = sheet==='removal' ? '#b54127' : '#176747'
     const color = pieces.every(p=>p.changed) ? highlight : '#53645d'
-    for (const {a,b,changed} of pieces) {
-      plannerSvg(svg,'line',{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:changed?highlight:'#53645d',
+    if (wall.width && sheet!=='removal' && sheet!=='build') {
+      plannerSvg(svg,'polygon',{points:bands.get(wall.key),fill:color})
+    } else for (const {a,b,changed} of pieces) {
+      plannerSvg(svg,'line',{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:changed?highlight:'#53645d',transform:wallTranslation(a,b,wall.offset),
         'stroke-width':Math.max(wall.width, font*.24), 'stroke-dasharray':sheet==='removal'&&changed?font+' '+font*.6:'none'})
     }
     if(['layout','survey','build','removal'].includes(sheet)){
@@ -232,7 +246,7 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
     const wall=walls.get([o.from,o.to].sort().join('|'))
     if(!wall)continue
     const [a,b]=wall.a.node===o.from?[wall.a,wall.b]:[wall.b,wall.a]
-    const transform='translate('+a.x+' '+a.y+') rotate('+Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI+') translate('+o.offset+' 0)'
+    const transform='translate('+a.x+' '+a.y+') rotate('+Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI+') translate('+o.offset+' '+wallCenterOffset(a,b,wall.width,source.wallSides)+')'
     const g=plannerSvg(svg,'g',{transform})
     if(['layout','survey'].includes(sheet)){
       const length=length2d(a,b),dx=(b.x-a.x)/length,dy=(b.y-a.y)/length

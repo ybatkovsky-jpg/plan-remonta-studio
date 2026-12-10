@@ -51,10 +51,10 @@ function workDataTables(plan, workRows) {
         const area=sheetMetrics(plan,room).floor
         return [room.name,room.surveyArea??null,area,room.surveyArea==null?null:rnd(area-room.surveyArea),room.surveyNote||'']
       })}]:[]),
-    {name:'Стены',headers:['Стена','Помещения','Длина по оси, м','Толщина, мм'],
+    {name:'Стены',headers:['Стена','Помещения','Длина по контуру, м','Толщина, мм'],
       rows:walls.map((wall,i)=>[i+1,plan.rooms.filter(r=>plannerSharesWall(r,wall.a,wall.b)).map(r=>r.name).join(' / '),rnd(length2d(wall.a,wall.b)),wall.width?Math.round(wall.width*1000):'Не задана'])},
-    {name:'Грани по комнатам', headers:['Помещение','Стена','По оси, м','Внутренняя грань, м','Уступ у начального угла комнаты, м','Учёт толщины','Отделка за вычетом проёмов, м²','Плинтус за вычетом дверей, м'],
-      rows:plan.rooms.filter(room=>room.closed).flatMap(room=>plannerRoomFaces(room,plan.wallWidths).map((face,i,faces)=>{
+    {name:'Грани по комнатам', headers:['Помещение','Стена','По контуру, м','Внутренняя грань, м','Уступ у начального угла комнаты, м','Учёт толщины','Отделка за вычетом проёмов, м²','Плинтус за вычетом дверей, м'],
+      rows:plan.rooms.filter(room=>room.closed).flatMap(room=>plannerRoomFaces(room,plan.wallWidths,plan.wallSides).map((face,i,faces)=>{
         const number=wallNumbers.get(face.key), wall=walls[number-1]
         const adjacent=[faces[(i+faces.length-1)%faces.length],face,faces[(i+1)%faces.length]]
         const missing=adjacent.filter(f=>!plan.wallWidths?.[f.key]).map(f=>'С'+wallNumbers.get(f.key))
@@ -62,8 +62,10 @@ function workDataTables(plan, workRows) {
         const fits=cuts.every(cut=>cut.fits)
         const metrics=fits ? roomMetrics(0,face.length+face.cornerReturn,room.height,
           cuts.map(cut=>({kind:cut.kind,w:cut.end-cut.start,h:cut.head-cut.sill,count:1}))) : null
+        const placement=wallPlacement(room,room.points[i],room.points[(i+1)%room.points.length],plan)
+        const placementNote=!wall.width?'':({outside:'Наружу',center:'По центру',inside:'Внутрь'})[placement]
         return [room.name,'С'+number,rnd(length2d(wall.a,wall.b)),rnd(face.length),rnd(face.cornerReturn),
-          fits ? (missing.length?'Принято 0 мм: '+missing.join(', '):'Толщина задана') : 'Проверьте проём у внутреннего угла',
+          fits ? [placementNote,missing.length?'Принято 0 мм: '+missing.join(', '):''].filter(Boolean).join(' · ') : 'Проверьте проём у внутреннего угла',
           metrics?.walls??null,metrics?.baseboard??null]
       }))},
     {name:'Проёмы',headers:['Проём','Тип','Стена','Ширина, м','Высота, м','От левого (для вертикальной — верхнего) конца, м','Подоконник, м','Примечание к проёму'],
@@ -73,7 +75,7 @@ function workDataTables(plan, workRows) {
         return [i+1,o.kind==='door'?'Дверь':'Окно',index+1,o.w,o.h,w?rnd(w.a.node===o.from?o.offset:length2d(w.a,w.b)-o.offset-o.w):null,o.kind==='window'?o.sill??'Не измерен':'—',o.surveyNote||'']
       })},
     {name:'Привязки проёмов',headers:['Помещение','Стена','Проём','Тип','От левого угла до проёма, м','Ширина проёма, м','От проёма до правого угла, м','Примечание'],
-      rows:plan.rooms.filter(room=>room.closed).flatMap(room=>plannerRoomFaces(room,plan.wallWidths).flatMap((face,i,faces)=>{
+      rows:plan.rooms.filter(room=>room.closed).flatMap(room=>plannerRoomFaces(room,plan.wallWidths,plan.wallSides).flatMap((face,i,faces)=>{
         const n=wallNumbers.get(face.key),wall=walls[n-1]
         const adjacent=[faces[(i+faces.length-1)%faces.length],face,faces[(i+1)%faces.length]]
         const missing=adjacent.filter(f=>!plan.wallWidths?.[f.key]).map(f=>'С'+wallNumbers.get(f.key))
@@ -193,7 +195,7 @@ function openWorkSheets() {
       let readOffset=()=>({})
       if(item.to){
         const key=[item.from,item.to].sort().join('|'),wall=wallInventory(plan).get(key)
-        const face=plannerRoomFaces(room(),plan.wallWidths).find(f=>f.key===key)
+        const face=plannerRoomFaces(room(),plan.wallWidths,plan.wallSides).find(f=>f.key===key)
         if(face&&wall){
           const axis=fixtureWallAxis(wall,face,item)
           const corner=choice('Внутренний угол на плане',[['start',axis.vertical?'Верхний':'Левый'],['end',axis.vertical?'Нижний':'Правый']],'start')
@@ -247,7 +249,7 @@ function openWorkSheets() {
       if(!first){first=p;plannerSvg(svg,'circle',{cx:p.x,cy:p.y,r:.045,fill:'#407257','data-zone-preview':''});report('Выберите противоположный угол зоны.');return}
       const origin=room().points[0],x=Math.min(first.x,p.x),y=Math.min(first.y,p.y)
       const box={from:origin.node,dx:x-origin.x,dy:y-origin.y,w:Math.abs(first.x-p.x),d:Math.abs(first.y-p.y)}
-      if(box.w*box.d<.001 || !sheetAreaBox(room(),box,plan.wallWidths)){resetBox();report('Зона должна целиком помещаться внутри чистового контура. Отметьте углы заново.');return}
+      if(box.w*box.d<.001 || !sheetAreaBox(room(),box,plan.wallWidths,plan.wallSides)){resetBox();report('Зона должна целиком помещаться внутри чистового контура. Отметьте углы заново.');return}
       resetBox();areaBox=box;zone.value=rnd(box.w*box.d);zone.readOnly=true
       plannerSvg(svg,'rect',{x,y,width:box.w,height:box.d,fill:'#b7d5c1','fill-opacity':.6,stroke:'#557d64','stroke-width':.025,'data-zone-preview':''})
       report('Зона измерена. Укажите материал и нажмите «Добавить материал».')

@@ -91,7 +91,7 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
       if(!drawing.hasAttribute('viewBox'))add(page,'p','На этом листе пока нет замкнутых помещений.')
       else if(scale)add(page,'p','Масштаб 1:'+scale+' · Печать на A4 в альбомной ориентации при 100 %. Контроль: 1 м на плане = '+(1000/scale)+' мм на бумаге.')
       else add(page,'p','Подгонка под лист · Размеры указаны в метрах.')
-      if(['survey','removal','build','layout'].includes(id))add(page,'p','С — номер стены, П — номер проёма. Длины указаны по осям стен. Чистовые площади и периметры приведены в ведомости.')
+      if(['survey','removal','build','layout'].includes(id))add(page,'p','С — номер стены, П — номер проёма. Длины указаны по линиям обводки. Чистовые площади и периметры приведены в ведомости.')
       if(id==='removal')add(page,'p','Красный пунктир — демонтируемые и изменяемые стены.')
       if(id==='build')add(page,'p','Зелёный цвет — новые и изменённые стены.')
       const rows=sheetFixtureRows(plan,id)

@@ -73,9 +73,29 @@ function plannerWallKey(a, b) {
   return [a.node, b.node].sort().join('|')
 }
 
+// The stored node fixes the direction of the wall normal, even when the adjacent
+// room traverses the same line backwards. Legacy walls straddle their reference line.
+function wallCenterOffset(a, b, width, sides) {
+  const origin = sides?.[plannerWallKey(a, b)]
+  if (!origin) return 0
+  return origin === a.node ? width / 2 : -width / 2
+}
+
+function wallPlacement(room, a, b, plan) {
+  const key = plannerWallKey(a, b)
+  if (!plan.wallWidths?.[key]) return 'outside'
+  const offset = wallCenterOffset(a, b, 1, plan.wallSides) * plannerWinding(room.points)
+  return offset === 0 ? 'center' : offset < 0 ? 'outside' : 'inside'
+}
+
+function wallTranslation(a, b, offset) {
+  const ratio = offset / (length2d(a, b) || 1)
+  return 'translate(' + (a.y - b.y) * ratio + ' ' + (b.x - a.x) * ratio + ')'
+}
+
 // Intersect the inward faces of consecutive walls. A thickness change on a
 // straight run adds a return between the two parallel faces.
-function plannerInsideCorners(room, widths = {}) {
+function plannerWallCorners(room, widths = {}, sides, outer = false) {
   const ring = room.points
   if (!ring.some((a, i) => widths[plannerWallKey(a, ring[(i + 1) % ring.length])])) return ring.map(p => [p])
   const side = plannerWinding(ring)
@@ -83,8 +103,9 @@ function plannerInsideCorners(room, widths = {}) {
     const b = ring[(i + 1) % ring.length]
     const len = length2d(a, b)
     const dx = (b.x - a.x) / len, dy = (b.y - a.y) / len
-    const half = (widths[plannerWallKey(a, b)] || 0) / 2000
-    return { dx, dy, x: -dy * side * half, y: dx * side * half }
+    const width = (widths[plannerWallKey(a, b)] || 0) / 1000
+    const shift = (outer ? -1 : 1) * side * width / 2 + wallCenterOffset(a, b, width, sides)
+    return { dx, dy, x: -dy * shift, y: dx * shift }
   })
   const corners = ring.map((p, i) => {
     const prev = edges[(i + edges.length - 1) % edges.length], next = edges[i]
@@ -95,6 +116,7 @@ function plannerInsideCorners(room, widths = {}) {
     const t = ((b.x - a.x) * next.dy - (b.y - a.y) * next.dx) / cross
     return [{ x: a.x + t * prev.dx, y: a.y + t * prev.dy }]
   })
+  if (outer) return corners
   for (const [i, edge] of edges.entries()) {
     const a = corners[i].at(-1), b = corners[(i + 1) % corners.length][0]
     if ((b.x - a.x) * edge.dx + (b.y - a.y) * edge.dy < 0.001) {
@@ -104,12 +126,22 @@ function plannerInsideCorners(room, widths = {}) {
   return corners
 }
 
-function plannerInsidePoints(room, widths) {
-  return plannerInsideCorners(room, widths).flat()
+function plannerWallBands(room, plan) {
+  const inside = plannerWallCorners(room, plan.wallWidths, plan.wallSides)
+  const outside = plannerWallCorners(room, plan.wallWidths, plan.wallSides, true)
+  return room.points.map((a, i) => {
+    const next = (i + 1) % room.points.length
+    const points = [inside[i].at(-1), inside[next][0], outside[next][0], outside[i].at(-1)]
+    return points.map(point => point.x + ',' + point.y).join(' ')
+  })
 }
 
-function plannerRoomFaces(room, widths) {
-  const corners = plannerInsideCorners(room, widths)
+function plannerInsidePoints(room, widths, sides) {
+  return plannerWallCorners(room, widths, sides).flat()
+}
+
+function plannerRoomFaces(room, widths, sides) {
+  const corners = plannerWallCorners(room, widths, sides)
   return room.points.map((a, i) => {
     const next = (i + 1) % corners.length
     const start = corners[i].at(-1), end = corners[next][0]
@@ -125,6 +157,13 @@ function splitPlannerWall(plan, a, b, distance, node) {
   }
   const key = plannerWallKey(a, b)
   const point = { node, x: a.x + (b.x - a.x) * distance / length, y: a.y + (b.y - a.y) * distance / length }
+  const wallSides = { ...plan.wallSides }
+  if (wallSides[key]) {
+    const forward = wallSides[key] === a.node
+    wallSides[plannerWallKey(a, point)] = forward ? a.node : node
+    wallSides[plannerWallKey(point, b)] = forward ? node : b.node
+    delete wallSides[key]
+  }
   const wallWidths = { ...plan.wallWidths }
   if (Object.hasOwn(wallWidths, key)) {
     wallWidths[plannerWallKey(a, point)] = wallWidths[key]
@@ -138,7 +177,7 @@ function splitPlannerWall(plan, a, b, distance, node) {
     const index = points.findIndex((p, i) => plannerWallKey(p, points[(i + 1) % points.length]) === key)
     points.splice(index + 1, 0, { ...point })
     const updated = { ...room, points }
-    polygonStats(plannerInsidePoints(updated, wallWidths), 1)
+    polygonStats(plannerInsidePoints(updated, wallWidths, wallSides), 1)
     return updated
   })
   function reanchor(item, span) {
@@ -151,7 +190,7 @@ function splitPlannerWall(plan, a, b, distance, node) {
   const openings = plan.openings.map(o => reanchor(o, o.w))
   plannerCheckOpenings(rooms, openings)
   const fixtures = (plan.fixtures || []).map(f => reanchor(f, 0))
-  return { ...plan, rooms, openings, fixtures, wallWidths }
+  return { ...plan, rooms, openings, fixtures, wallWidths, wallSides }
 }
 
 function plannerMoveNodes(rooms, changes) {
@@ -278,10 +317,12 @@ function openApartmentPlanner() {
     '<h3 data-plan-title></h3><p id="planner-hint" data-plan-hint></p></div>' +
     '<div class="planner-step-actions">' +
     '<button type="button" class="button primary" data-add-room>Добавить комнату</button>' +
-    '<label data-wall-length-field hidden>Длина по оси, м<input name="wall-length" type="number" step="any" min="0.02"></label>' +
+    '<label data-wall-length-field hidden>Длина по контуру, м<input name="wall-length" type="number" step="any" min="0.02"></label>' +
     '<label data-wall-anchor-field hidden>Неподвижный конец<select name="wall-anchor"><option value="start"></option><option value="end"></option></select></label>' +
     '<button type="button" class="button" data-apply-length hidden>Применить длину</button>' +
     '<label data-wall-width-field hidden>Толщина, мм<input name="wall-width" type="number" step="1" min="0" max="2000"></label>' +
+    '<label data-wall-side-field hidden>От контура комнаты<select name="wall-side">' +
+    '<option value="outside">Наружу</option><option value="center">По центру</option><option value="inside">Внутрь</option></select></label>' +
     '<button type="button" class="button primary" data-apply-width hidden>Применить толщину</button>' +
     '<label data-split-field hidden><span></span><input name="split-mm" type="number" min="20" step="any" disabled></label>' +
     '<button type="button" class="button" data-split-wall hidden>Разделить стену</button>' +
@@ -318,6 +359,8 @@ function openApartmentPlanner() {
 
     '<div class="planner-room-list" data-room-list></div><output data-plan-metrics aria-live="polite"></output>' +
     '<div class="planner-room-fields" data-room-fields hidden>' +
+    '<div data-inner-room hidden><button class="button" type="button" data-align-room>Все стены наружу</button>' +
+    '<small>Контур станет внутренней границей комнаты. Общие стены займут место в соседних комнатах.</small></div>' +
     '<label>Название<input name="planner-name" maxlength="70"></label>' +
     '<label>Высота стен, м<input name="planner-height" type="number" min="0.01" max="20" step="any"></label>' +
     '<label>Площадь по исходному чертежу, м²<input name="survey-area" type="number" min="0.001" step="any" placeholder="Если указана"></label>' +
@@ -351,9 +394,11 @@ function openApartmentPlanner() {
   function validatedPlan() {
       if (loading || calibration || drag) throw Error('Завершите текущее действие перед сохранением.')
       if (selectedWall !== null && !calibration) {
+        const pendingSide = get('[name=wall-side]').value
         const pendingWidth = widthInput.value
         applyWallLength()
         widthInput.value = pendingWidth
+        get('[name=wall-side]').value = pendingSide
         applyWallWidth()
       }
       if (project()?.id !== active.id) throw Error('Снова откройте план выбранного объекта.')
@@ -391,7 +436,7 @@ function openApartmentPlanner() {
   const openingSwing = get('[name=opening-swing]')
   const opening = () => draft.openings.find((item) => item.id === selectedOpening)
   const measure = (entry) => repairGeometry.measuredRoom({
-    name: entry.name, height: entry.height, mode: 'polygon', points: plannerInsidePoints(entry, draft.wallWidths),
+    name: entry.name, height: entry.height, mode: 'polygon', points: plannerInsidePoints(entry, draft.wallWidths, draft.wallSides),
     openings: draft.openings.filter((item) => plannerSharesWall(entry, { node: item.from }, { node: item.to }))
       .map((item) => ({ kind: item.kind, w: item.w, h: item.h, count: 1 })),
   }).metrics
@@ -563,7 +608,7 @@ function openApartmentPlanner() {
   function remember() {
     saveDraft()
     actions.push({
-      rooms: structuredClone(draft.rooms), openings: draft.openings, fixtures: draft.fixtures, wallWidths: draft.wallWidths,
+      rooms: structuredClone(draft.rooms), openings: draft.openings, fixtures: draft.fixtures, wallWidths: draft.wallWidths, wallSides: draft.wallSides,
       underlay: draft.underlay, activeRoom, selected, selectedWall, selectedOpening,
     })
     if (actions.length > 40) actions.shift()
@@ -585,7 +630,8 @@ function openApartmentPlanner() {
   }
 
   function fit() {
-    const points = draft.rooms.flatMap((entry) => entry.points)
+    const points = draft.rooms.flatMap((entry) => entry.closed
+      ? [...entry.points, ...plannerWallCorners(entry, draft.wallWidths, draft.wallSides, true).flat()] : entry.points)
     const image = draft.underlay
     if (image && !hideUnderlay) points.push(
       { x: image.x, y: image.y },
@@ -652,15 +698,20 @@ function openApartmentPlanner() {
       href: image.data, x: image.x, y: image.y, width: image.width, height: image.width / image.ratio,
     })
     const drawnWalls = new Set()
+    const wallBands = new Map()
     for (const entry of draft.rooms.filter((r) => r.closed)) {
+      let bands
+      // Transient drag positions can collapse a wall before release validates it.
+      try { bands = plannerWallBands(entry, draft) } catch { continue }
+      wallBands.set(entry.id, bands)
       entry.points.forEach((a, i) => {
         const b = entry.points[(i + 1) % entry.points.length]
         const key = plannerWallKey(a, b)
         const width = draft.wallWidths?.[key]
         if (!width || drawnWalls.has(key)) return
         drawnWalls.add(key)
-        plannerSvg(layer, 'line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-          stroke: '#647a70', 'stroke-width': width / 1000, 'pointer-events': 'none', 'data-solid-wall': width })
+        plannerSvg(layer, 'polygon', { points: bands[i], fill: '#647a70',
+          'pointer-events': 'none', 'data-solid-wall': width })
       })
     }
     for (const entry of [...draft.rooms.filter((item) => item !== room()), ...draft.rooms.filter((item) => item === room())]) {
@@ -685,6 +736,11 @@ function openApartmentPlanner() {
       if (entry.closed && room()?.closed) for (const [index, point] of points.entries()) {
         const next = points[(index + 1) % points.length]
         const coordinates = { x1: point.x, y1: point.y, x2: next.x, y2: next.y }
+        const band = wallBands.get(entry.id)?.[index]
+        if (band && draft.wallWidths?.[plannerWallKey(point, next)]) {
+          plannerSvg(layer, 'polygon', { points: band, fill: 'transparent', cursor: 'pointer',
+            class: 'planner-wall-hit-area', 'data-wall': index, 'data-wall-room': entry.id })
+        }
         plannerSvg(layer, 'line', {
           ...coordinates, class: 'planner-wall-target' + (isActive && selectedWall === index ? ' is-selected' : ''),
           'data-wall': index, 'data-wall-room': entry.id,
@@ -715,12 +771,13 @@ function openApartmentPlanner() {
         const to = nodes.get(item.to)
         if (!from || !to) continue
         const angle = Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI
+        const depth = (draft.wallWidths?.[plannerWallKey(from, to)] || 0) / 1000
+        const shift = wallCenterOffset(from, to, depth, draft.wallSides)
         const graphic = plannerSvg(layer, 'g', {
-          transform: 'translate(' + from.x + ' ' + from.y + ') rotate(' + angle + ') translate(' + item.offset + ' 0)',
+          transform: 'translate(' + from.x + ' ' + from.y + ') rotate(' + angle + ') translate(' + item.offset + ' ' + shift + ')',
           class: 'planner-opening' + (item.id === selectedOpening ? ' is-selected' : ''),
           'data-opening-id': item.id,
         })
-        const depth = (draft.wallWidths?.[plannerWallKey(from, to)] || 0) / 1000
         if (depth) plannerSvg(graphic, 'rect', { x: 0, y: -depth / 2, width: item.w, height: depth, fill: '#f5faf7' })
         plannerSvg(graphic, 'line', { x1: 0, x2: item.w, class: 'planner-opening-gap' })
         if (item.kind === 'window') {
@@ -750,6 +807,29 @@ function openApartmentPlanner() {
     }
   }
 
+  function describeWall(current, start, end) {
+    const shared = draft.rooms.filter(entry => entry !== current && plannerSharesWall(entry, start, end))
+    const thickness = draft.wallWidths?.[plannerWallKey(start, end)] || 0
+    get('[data-plan-title]').textContent = (shared.length ? 'Общая перегородка' : 'Стена') + ' · ' + thickness + ' мм'
+    const neighbor = shared.map(r => r.name).join(' / ')
+    const descriptions = {
+      outside: 'Толщина откладывается за контур комнаты «' + current.name + '».' +
+        (shared.length ? ' Толщина уйдёт в соседнее помещение «' + neighbor + '».' : ''),
+      center: shared.length ? 'В каждой комнате учитывается половина толщины перегородки.' :
+        'Контур проходит по оси. Половина толщины вычитается из комнаты.',
+      inside: 'Вся толщина вычитается из комнаты «' + current.name + '».' +
+        (shared.length ? ' Со стороны «' + neighbor + '» стена проходит по границе комнаты.' : ''),
+    }
+    get('[data-plan-hint]').textContent = descriptions[get('[name=wall-side]').value]
+  }
+  get('[name=wall-side]').onchange = () => {
+    const current = room()
+    if (selectedWall !== null && current?.closed) {
+      widthInput.setCustomValidity('')
+      describeWall(current, current.points[selectedWall], current.points[(selectedWall + 1) % current.points.length])
+    }
+  }
+
   function render() {
     const current = room()
     const point = current?.points[selected]
@@ -770,6 +850,7 @@ function openApartmentPlanner() {
     }
     const showWidth = selectedWall !== null && current?.closed && !calibration
     get('[data-wall-width-field]').hidden = !showWidth
+    get('[data-wall-side-field]').hidden = !showWidth
     get('[data-apply-width]').hidden = !showWidth
     get('[name=wall-width]').disabled = !showWidth
     get('[data-wall-length-field]').hidden = !showWidth
@@ -783,12 +864,13 @@ function openApartmentPlanner() {
       const next = (selectedWall + 1) % current.points.length
       lengthInput.value = rnd(length2d(current.points[selectedWall], current.points[next]))
       lengthInput.defaultValue = lengthInput.value
-      get('[data-split-field] span').textContent = 'От точки ' + (selectedWall + 1) + ' по оси, мм'
+      get('[data-split-field] span').textContent = 'От точки ' + (selectedWall + 1) + ' по контуру, мм'
       splitInput.value = Math.round(lengthInput.valueAsNumber * 500)
       const anchor = get('[name=wall-anchor]')
       anchor.options[0].textContent = 'Точка ' + (selectedWall + 1)
       anchor.options[1].textContent = 'Точка ' + (next + 1)
       const key = plannerWallKey(current.points[selectedWall], current.points[(selectedWall + 1) % current.points.length])
+      get('[name=wall-side]').value = wallPlacement(current, current.points[selectedWall], current.points[next], draft)
       get('[name=wall-width]').setCustomValidity('')
       get('[name=wall-width]').value = draft.wallWidths?.[key] || 0
     }
@@ -797,6 +879,10 @@ function openApartmentPlanner() {
     }
     get('[data-done-opening]').hidden = !currentOpening || Boolean(calibration)
     fields.hidden = !current || Boolean(currentOpening)
+    get('[data-inner-room]').hidden = !current?.closed || !current.points.some((a, i) => {
+      const b = current.points[(i + 1) % current.points.length]
+      return wallPlacement(current, a, b, draft) !== 'outside'
+    })
     pointPanel.hidden = !point || Boolean(calibration)
     if (point) {
       get('[data-point-title]').textContent = 'Точка ' + (selected + 1)
@@ -865,12 +951,7 @@ function openApartmentPlanner() {
       } else if (current && selectedWall !== null) {
         const start = current.points[selectedWall]
         const end = current.points[(selectedWall + 1) % current.points.length]
-        const shared = draft.rooms.filter((entry) => entry !== current && plannerSharesWall(entry, start, end))
-        const thickness = draft.wallWidths?.[plannerWallKey(start, end)] || 0
-        title.textContent = (shared.length ? 'Общая перегородка' : 'Стена') + ' · ' + thickness + ' мм'
-        hint.textContent = shared.length
-          ? [current, ...shared].map((r) => r.name).join(' / ') + '. Половина толщины учитывается в каждой комнате.'
-          : 'Перетащите стену поперёк её линии или добавьте дверь либо окно.'
+        describeWall(current, start, end)
       } else {
         title.textContent = selected === null ? current?.name || 'Добавьте комнату' : 'Выбрана точка ' + (selected + 1)
         hint.textContent = current
@@ -1283,9 +1364,10 @@ function openApartmentPlanner() {
     const heading = doc.createElement('h1')
     heading.textContent = doc.title
     const note = doc.createElement('p')
-    note.textContent = new Date().toLocaleDateString('ru-RU') + ' · Размеры по осям в метрах · Площади по внутреннему контуру · Подгонка под лист'
+    note.textContent = new Date().toLocaleDateString('ru-RU') + ' · Размеры по линиям обводки в метрах · Площади по внутреннему контуру · Подгонка под лист'
     const previous = view
-    const points = rooms.flatMap((entry) => entry.points)
+    const points = rooms.flatMap(entry =>
+      [...entry.points, ...plannerWallCorners(entry, draft.wallWidths, draft.wallSides, true).flat()])
     const xs = points.map((point) => point.x)
     const ys = points.map((point) => point.y)
     const left = Math.min(...xs), top = Math.min(...ys)
@@ -1297,7 +1379,7 @@ function openApartmentPlanner() {
     view = previous
     draw()
     drawing.removeAttribute('tabindex')
-    drawing.querySelectorAll('[data-join-node],.planner-marker,.planner-wall-target,.planner-wall-highlight,.planner-reference,.planner-reference-mark,.planner-calibration-label,.planner-preview,.planner-grid-line,polyline.planner-outline,image').forEach((node) => node.remove())
+    drawing.querySelectorAll('[data-join-node],.planner-marker,.planner-wall-hit-area,.planner-wall-target,.planner-wall-highlight,.planner-reference,.planner-reference-mark,.planner-calibration-label,.planner-preview,.planner-grid-line,polyline.planner-outline,image').forEach((node) => node.remove())
     drawing.querySelectorAll('.planner-dimension').forEach((node) => node.remove())
     const printedWalls = new Set()
     for (const room of rooms) {
@@ -1328,6 +1410,34 @@ function openApartmentPlanner() {
     css.onload = () => { print.disabled = false }
     doc.head.append(css)
   }
+  function commitWallLayout(next, sides) {
+    for (const r of draft.rooms.filter((r) => r.closed)) {
+      const points = plannerInsidePoints(r, next, sides)
+      const stats = polygonStats(points, 1)
+      const openings = draft.openings.filter((o) => plannerSharesWall(r, { node: o.from }, { node: o.to }))
+      roomMetrics(stats.floor, stats.perimeter, r.height, openings.map((o) => ({ ...o, count: 1 })))
+    }
+    remember()
+    draft.wallWidths = next
+    draft.wallSides = sides
+    message()
+  }
+  get('[data-align-room]').onclick = () => {
+    const current = room()
+    if (!current?.closed) return
+    const sides = { ...draft.wallSides }
+    const winding = plannerWinding(current.points)
+    current.points.forEach((a, index) => {
+      const b = current.points[(index + 1) % current.points.length]
+      const key = plannerWallKey(a, b)
+      if (draft.wallWidths?.[key]) sides[key] = winding > 0 ? b.node : a.node
+    })
+    try {
+      commitWallLayout(draft.wallWidths, sides)
+      render()
+      message('Площадь комнаты рассчитана по обведённому контуру.')
+    } catch (error) { message(error.message) }
+  }
   function applyWallWidth() {
     const entry = room()
     if (!entry?.closed || selectedWall === null) return
@@ -1337,17 +1447,17 @@ function openApartmentPlanner() {
     const old = draft.wallWidths || {}
     try {
       if (!Number.isInteger(value) || value < 0 || value > 2000) throw Error('Введите толщину от 0 до 2000 мм.')
-      if (value === (old[key] || 0)) return
-      const next = { ...old, [key]: value }
-      for (const r of draft.rooms.filter((r) => r.closed)) {
-        const points = plannerInsidePoints(r, next)
-        const stats = polygonStats(points, 1)
-        const openings = draft.openings.filter((o) => plannerSharesWall(r, { node: o.from }, { node: o.to }))
-        roomMetrics(stats.floor, stats.perimeter, r.height, openings.map((o) => ({ ...o, count: 1 })))
+      const a = entry.points[selectedWall], b = entry.points[(selectedWall + 1) % entry.points.length]
+      const placement = get('[name=wall-side]').value
+      if (value === (old[key] || 0) && (!value || placement === wallPlacement(entry, a, b, draft))) return
+      const sides = { ...draft.wallSides }
+      if (!value || placement === 'center') delete sides[key]
+      else {
+        const direction = plannerWinding(entry.points) * (placement === 'outside' ? -1 : 1)
+        sides[key] = direction > 0 ? a.node : b.node
       }
-      remember()
-      draft.wallWidths = next
-      message()
+      const next = { ...old, [key]: value }
+      commitWallLayout(next, sides)
     } catch (error) {
       input.setCustomValidity(error.message)
       input.reportValidity()
@@ -1369,8 +1479,10 @@ function openApartmentPlanner() {
   }
   get('[data-apply-length]').onclick = () => {
     const pendingWidth = widthInput.value
+    const pendingSide = get('[name=wall-side]').value
     try { applyWallLength() } catch (error) { message(error.message) }
     widthInput.value = pendingWidth
+    get('[name=wall-side]').value = pendingSide
   }
   lengthInput.onkeydown = event => {
     if (event.key === 'Enter') { event.preventDefault(); get('[data-apply-length]').click() }
@@ -1503,6 +1615,7 @@ function openApartmentPlanner() {
     saveDraft()
     const imageChanged = draft.underlay !== last.underlay
     draft.wallWidths = last.wallWidths
+    draft.wallSides = last.wallSides
     draft.rooms = last.rooms
     draft.openings = last.openings
     draft.fixtures = last.fixtures

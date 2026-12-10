@@ -21,14 +21,14 @@ function roomOpeningOffsets(plan,room,face,a,b){
 }
 function drawElevations(stage,plan,room,selectedWalls){
   const wallNumbers=new Map([...wallInventory(plan).keys()].map((key,i)=>[key,i+1]))
-  const faces=plannerRoomFaces(room,plan.wallWidths)
+  const faces=plannerRoomFaces(room,plan.wallWidths,plan.wallSides)
   room.points.forEach((start,i)=>{
     if(selectedWalls && !selectedWalls.has(faces[i].key))return
     const end=room.points[(i+1)%room.points.length]
     const [a,b]=(start.x<end.x || start.x===end.x && start.y<end.y)?[start,end]:[end,start]
     const length=length2d(a,b),h=room.height
     const figure=document.createElement('figure'),caption=document.createElement('figcaption')
-    caption.textContent=room.name+' · Стена С'+wallNumbers.get(plannerWallKey(a,b))+' · по оси '+rnd(length)+' м · внутренняя грань '+rnd(faces[i].length)+' м · высота '+h+' м'
+    caption.textContent=room.name+' · Стена С'+wallNumbers.get(plannerWallKey(a,b))+' · по контуру '+rnd(length)+' м · внутренняя грань '+rnd(faces[i].length)+' м · высота '+h+' м'
     const adjacent=[faces[(i+faces.length-1)%faces.length],faces[i],faces[(i+1)%faces.length]]
     const missing=adjacent.filter(face=>!plan.wallWidths?.[face.key]).map(face=>'С'+wallNumbers.get(face.key))
     if(missing.length)caption.append(' · Для '+missing.join(', ')+' в расчёте принято 0 мм')
@@ -62,7 +62,7 @@ function drawElevations(stage,plan,room,selectedWalls){
   })
 }
 function room3DGeometry(plan,room){
-  const walls=plannerRoomFaces(room,plan.wallWidths)
+  const walls=plannerRoomFaces(room,plan.wallWidths,plan.wallSides)
   const ring=walls.flatMap((wall,i)=>wall.cornerReturn
     ? [walls[(i+walls.length-1)%walls.length].end,wall.start] : [wall.start])
   const panels=[]

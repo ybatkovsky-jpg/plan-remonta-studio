@@ -8,7 +8,7 @@ function projectMeasurements(p) {
     if (!room.closed || names.has(room.name.trim().toLowerCase())) continue
     const openings = plan.openings.filter((item) => plannerSharesWall(room, { node: item.from }, { node: item.to }))
       .map(({ kind, w, h }) => ({ kind, w, h, count: 1 }))
-    const measured = repairGeometry.measuredRoom({ ...room, points: plannerInsidePoints(room, plan.wallWidths), mode: 'polygon', openings })
+    const measured = repairGeometry.measuredRoom({ ...room, points: plannerInsidePoints(room, plan.wallWidths, plan.wallSides), mode: 'polygon', openings })
     result.push({ ...measured, source: 'apartment-plan' })
   }
   return result

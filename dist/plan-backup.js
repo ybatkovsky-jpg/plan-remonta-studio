@@ -28,6 +28,7 @@ function checkPlanBackup(data) {
       }
     }
     for(const [key,v] of Object.entries(plan.wallWidths||{}))ensure(key.split('|').length===2&&key.split('|').every(id)&&Number.isInteger(v)&&num(v,0,2000))
+    for(const [key,origin] of Object.entries(plan.wallSides||{}))ensure(plan.wallWidths?.[key]>0 && key.split('|').includes(origin))
     for(const o of plan.openings)ensure(id(o.id)&&id(o.from)&&id(o.to)&&['door','window'].includes(o.kind)&&[-1,1].includes(o.inside)&&[-1,1].includes(o.swing)&&(o.surveyNote==null||text(o.surveyNote,250)))
     plannerCheckOpenings(plan.rooms,plan.openings)
     for(const r of plan.rooms.filter(r=>r.closed))sheetMetrics(plan,r)

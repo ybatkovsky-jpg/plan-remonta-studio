@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -195,4 +195,38 @@ test('Т-образное примыкание не означает демон�
   for(const piece of model.wallInventory(split).values())assert.ok(model.comparisonSegments(piece,old).every(s=>!s.changed))
   split.wallWidths['mid|n1']=150
   assert.deepEqual(Array.from(removal(),s=>[s.a.x,s.b.x]),[[2.5,4]])
+})
+
+test('обводка по внутренним граням сохраняет площадь при любой ориентации и после разделения',()=>{
+  const plan=survey(),[room]=plan.rooms
+  plan.wallWidths={'n0|n1':200,'n1|n2':200,'n2|n3':200,'n0|n3':200}
+  assert.equal(model.sheetMetrics(plan,room).floor,10.64)
+  plan.wallSides={'n0|n1':'n1','n1|n2':'n2','n2|n3':'n3','n0|n3':'n0'}
+  for(let turn=0;turn<2;turn++){
+    const m=model.sheetMetrics(plan,room)
+    assert.deepEqual([m.floor,m.perimeter,m.walls],[12,14,36.24])
+    assert.equal(model.wallPlacement(room,room.points[0],room.points[1],plan),'outside')
+    const split=model.splitPlannerWall(plan,room.points[0],room.points[1],2,'mid')
+    assert.equal(model.sheetMetrics(split,split.rooms[0]).floor,12)
+    room.points.reverse()
+  }
+  const saved=model.checkPlanBackup(model.makePlanBackup({name:'Обмер',apartmentPlan:plan})).active.plan
+  assert.equal(model.sheetMetrics(saved,saved.rooms[0]).floor,12)
+  room.points[2].x=3
+  assert.equal(model.sheetMetrics(plan,room).floor,10.5)
+})
+
+test('толщина общей стены учитывается в соседней комнате один раз',()=>{
+  const plan=survey(),[room]=plan.rooms,[a,b]=room.points
+  const hall={id:'hall',name:'Холл',height:3,closed:true,points:[b,a,{x:0,y:-3,node:'ha'},{x:4,y:-3,node:'hb'}]}
+  plan.rooms.push(hall)
+  plan.wallWidths={'n0|n1':200}
+  plan.wallSides={'n0|n1':'n1'}
+  assert.equal(model.wallPlacement(hall,b,a,plan),'inside')
+  assert.equal(model.sheetMetrics(plan,room).floor,12)
+  assert.equal(model.sheetMetrics(plan,hall).floor,11.2)
+  assert.equal(model.wallInventory(plan).size,7)
+  delete plan.wallSides
+  assert.equal(model.sheetMetrics(plan,hall).floor,11.6)
+  assert.equal(model.sheetMetrics(plan,room).floor,11.6)
 })
