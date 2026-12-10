@@ -150,6 +150,47 @@ function plannerRoomFaces(room, widths, sides) {
   })
 }
 
+// Clip each existing edge against the open rectangle in wall-local coordinates.
+// Contact along a boundary is allowed, including the shared wall itself.
+function plannerRectangleOverlap(ring, width, depth) {
+  const eps = 1e-8
+  return ring.some((a, i) => {
+    const b = ring[(i + 1) % ring.length]
+    let low = 0, high = 1
+    for (const [axis, limit] of [['x', width], ['y', depth]]) {
+      const delta = b[axis] - a[axis]
+      if (Math.abs(delta) < eps) {
+        if (a[axis] <= eps || a[axis] >= limit - eps) return false
+        continue
+      }
+      const first = (eps - a[axis]) / delta, last = (limit - eps - a[axis]) / delta
+      low = Math.max(low, Math.min(first, last))
+      high = Math.min(high, Math.max(first, last))
+    }
+    return low < high
+  }) || sheetPointInside({ x: width / 2, y: depth / 2 }, ring)
+}
+
+function plannerNeighborPoints(plan, room, index, depth, newId) {
+  if (!Number.isFinite(depth) || depth < 0.02 || depth > 100) throw Error('Введите глубину комнаты от 0,02 до 100 м.')
+  const a = room.points[index], b = room.points[(index + 1) % room.points.length]
+  const width = length2d(a, b), side = plannerWinding(room.points)
+  const dx = (b.x - a.x) / width, dy = (b.y - a.y) / width
+  const nx = dy * side, ny = -dx * side
+  const thickness = (plan.wallWidths?.[plannerWallKey(a, b)] || 0) / 1000
+  const span = depth + thickness / 2 - side * wallCenterOffset(a, b, thickness, plan.wallSides)
+  for (const other of plan.rooms.filter(entry => entry.closed)) {
+    if (other !== room && plannerSharesWall(other, a, b)) throw Error('У этой стены уже есть соседняя комната.')
+    const local = other.points.map(p => ({
+      x: (p.x - a.x) * dx + (p.y - a.y) * dy,
+      y: (p.x - a.x) * nx + (p.y - a.y) * ny,
+    }))
+    if (plannerRectangleOverlap(local, width, span)) throw Error('Новая комната пересекает помещение «' + other.name + '». Уменьшите глубину или разделите стену.')
+  }
+  const far = p => ({ node: newId(), x: p.x + nx * span, y: p.y + ny * span })
+  return [{ ...b }, { ...a }, far(a), far(b)]
+}
+
 function splitPlannerWall(plan, a, b, distance, node) {
   const length = length2d(a, b)
   if (!Number.isFinite(distance) || distance < 0.02 || length - distance < 0.02 - 1e-8) {
@@ -359,6 +400,9 @@ function openApartmentPlanner() {
 
     '<div class="planner-room-list" data-room-list></div><output data-plan-metrics aria-live="polite"></output>' +
     '<div class="planner-room-fields" data-room-fields hidden>' +
+    '<div data-neighbor hidden><strong>Смежная комната</strong><small data-neighbor-info></small>' +
+    '<label>Глубина внутри, м<input name="neighbor-depth" type="number" step="any" placeholder="Например, 4" disabled></label>' +
+    '<button class="button" type="button" data-add-neighbor>Пристроить комнату</button></div>' +
     '<div data-inner-room hidden><button class="button" type="button" data-align-room>Все стены наружу</button>' +
     '<small>Контур станет внутренней границей комнаты. Общие стены займут место в соседних комнатах.</small></div>' +
     '<label>Название<input name="planner-name" maxlength="70"></label>' +
@@ -435,8 +479,8 @@ function openApartmentPlanner() {
   const openingOffset = get('[name=opening-offset]')
   const openingSwing = get('[name=opening-swing]')
   const opening = () => draft.openings.find((item) => item.id === selectedOpening)
-  const measure = (entry) => repairGeometry.measuredRoom({
-    name: entry.name, height: entry.height, mode: 'polygon', points: plannerInsidePoints(entry, draft.wallWidths, draft.wallSides),
+  const measure = (entry, layout = draft) => repairGeometry.measuredRoom({
+    name: entry.name, height: entry.height, mode: 'polygon', points: plannerInsidePoints(entry, layout.wallWidths, layout.wallSides),
     openings: draft.openings.filter((item) => plannerSharesWall(entry, { node: item.from }, { node: item.to }))
       .map((item) => ({ kind: item.kind, w: item.w, h: item.h, count: 1 })),
   }).metrics
@@ -747,13 +791,15 @@ function openApartmentPlanner() {
         })
         plannerSvg(layer, 'line', { ...coordinates, class: 'planner-wall-highlight' })
       }
+      const faces = isActive && wallBands.has(entry.id) ? plannerRoomFaces(entry, draft.wallWidths, draft.wallSides) : null
       if (!isActive) continue
       for (const [index, point] of points.entries()) {
         const next = points[index + 1] || (entry.closed ? points[0] : null)
         if (next) caption({
           x: (point.x + next.x) / 2,
           y: (point.y + next.y) / 2 - 10 * pixel,
-        }, number(length2d(point, next)) + ' м', 'planner-dimension')
+        }, faces && rnd(faces[index].length) !== rnd(length2d(point, next))
+          ? rnd(faces[index].length) + ' м внутри' : rnd(length2d(point, next)) + ' м', 'planner-dimension')
         const marker = plannerSvg(layer, 'g', {
           transform: 'translate(' + point.x + ' ' + point.y + ')',
           class: 'planner-marker' + (selected === index ? ' is-selected' : ''),
@@ -853,6 +899,17 @@ function openApartmentPlanner() {
     get('[data-wall-side-field]').hidden = !showWidth
     get('[data-apply-width]').hidden = !showWidth
     get('[name=wall-width]').disabled = !showWidth
+    const adjacent = showWidth && !draft.rooms.some(other => other !== current &&
+      plannerSharesWall(other, current.points[selectedWall], current.points[(selectedWall + 1) % current.points.length]))
+    get('[data-neighbor]').hidden = !adjacent
+    depthInput.disabled = !adjacent
+    if (adjacent) {
+      const a = current.points[selectedWall], b = current.points[(selectedWall + 1) % current.points.length]
+      const key = current.id + ':' + plannerWallKey(a, b)
+      if (depthInput.dataset.key !== key) depthInput.value = ''
+      depthInput.dataset.key = key
+      get('[data-neighbor-info]').textContent = 'Ширина ' + rnd(length2d(a, b)) + ' м. Глубину измерьте от дальней грани перегородки. Её толщину редактор учтёт сам.'
+    }
     get('[data-wall-length-field]').hidden = !showWidth
     get('[data-wall-anchor-field]').hidden = !showWidth
     get('[data-apply-length]').hidden = !showWidth
@@ -955,7 +1012,7 @@ function openApartmentPlanner() {
       } else {
         title.textContent = selected === null ? current?.name || 'Добавьте комнату' : 'Выбрана точка ' + (selected + 1)
         hint.textContent = current
-          ? 'Щёлкните по стене, чтобы добавить дверь или окно. Стены и углы можно перетаскивать.'
+          ? 'Выберите стену, чтобы добавить смежную комнату, дверь или окно. Стены и углы можно перетаскивать.'
           : 'Нажмите «Добавить комнату», чтобы начать обводку.'
       }
     }
@@ -1410,13 +1467,16 @@ function openApartmentPlanner() {
     css.onload = () => { print.disabled = false }
     doc.head.append(css)
   }
-  function commitWallLayout(next, sides) {
+  function validateWallLayout(next, sides) {
     for (const r of draft.rooms.filter((r) => r.closed)) {
       const points = plannerInsidePoints(r, next, sides)
       const stats = polygonStats(points, 1)
       const openings = draft.openings.filter((o) => plannerSharesWall(r, { node: o.from }, { node: o.to }))
       roomMetrics(stats.floor, stats.perimeter, r.height, openings.map((o) => ({ ...o, count: 1 })))
     }
+  }
+  function commitWallLayout(next, sides) {
+    validateWallLayout(next, sides)
     remember()
     draft.wallWidths = next
     draft.wallSides = sides
@@ -1438,7 +1498,7 @@ function openApartmentPlanner() {
       message('Площадь комнаты рассчитана по обведённому контуру.')
     } catch (error) { message(error.message) }
   }
-  function applyWallWidth() {
+  function pendingWallLayout() {
     const entry = room()
     if (!entry?.closed || selectedWall === null) return
     const key = plannerWallKey(entry.points[selectedWall], entry.points[(selectedWall + 1) % entry.points.length])
@@ -1457,10 +1517,21 @@ function openApartmentPlanner() {
         sides[key] = direction > 0 ? a.node : b.node
       }
       const next = { ...old, [key]: value }
-      commitWallLayout(next, sides)
+      return { wallWidths: next, wallSides: sides }
     } catch (error) {
       input.setCustomValidity(error.message)
       input.reportValidity()
+      throw error
+    }
+  }
+  function applyWallWidth() {
+    const layout = pendingWallLayout()
+    if (!layout) return
+    try {
+      commitWallLayout(layout.wallWidths, layout.wallSides)
+    } catch (error) {
+      widthInput.setCustomValidity(error.message)
+      widthInput.reportValidity()
       throw error
     }
     render()
@@ -1574,13 +1645,45 @@ function openApartmentPlanner() {
   get('[data-variant-copy]').onclick = () => changeVariant(true)
   refreshVariants()
 
+  const depthInput = get('[name=neighbor-depth]')
+  depthInput.onkeydown = event => {
+    if (event.key === 'Enter') { event.preventDefault(); get('[data-add-neighbor]').click() }
+  }
+  get('[data-add-neighbor]').onclick = () => {
+    const current = room()
+    if (!current?.closed || selectedWall === null || depthInput.disabled) return
+    if (draft.rooms.length >= 40) return message('На одном плане можно добавить до 40 комнат.')
+    if (lengthInput.value !== lengthInput.defaultValue) return message('Сначала примените длину стены.')
+    const depth = depthInput.valueAsNumber
+    try {
+      if (!Number.isFinite(depth)) throw Error('Введите глубину смежной комнаты в метрах.')
+      const pending = pendingWallLayout()
+      const layout = pending ? { ...draft, ...pending } : draft
+      if (pending) validateWallLayout(layout.wallWidths, layout.wallSides)
+      const points = plannerNeighborPoints(layout, current, selectedWall, depth, uid)
+      const entry = { id: uid(), name: nextRoomName(), height: current.height, points, closed: true }
+      const metrics = measure(entry, layout)
+      plannerCheckOpenings([...draft.rooms, entry], draft.openings)
+      remember()
+      if (pending) Object.assign(draft, pending)
+      draft.rooms.push(entry)
+      depthInput.value = ''
+      setPanMode(false)
+      activate(entry.id)
+      fit()
+      message('Смежная комната добавлена. Внутри ' + rnd(length2d(points[0], points[1])) + ' × ' + depth + ' м, площадь ' + metrics.floor + ' м².')
+    } catch (error) { message(error.message) }
+  }
+  function nextRoomName() {
+    let index = 1
+    while (draft.rooms.some(entry => entry.name.trim().toLowerCase() === 'комната ' + index)) index++
+    return 'Комната ' + index
+  }
   function addRoom() {
     setPanMode(false)
     if (draft.rooms.length >= 40) return message('На одном плане можно добавить до 40 комнат.')
     remember()
-    let index = 1
-    while (draft.rooms.some((entry) => entry.name === 'Комната ' + index)) index++
-    const entry = { id: uid(), name: 'Комната ' + index, height: 2.7, points: [], closed: false }
+    const entry = { id: uid(), name: nextRoomName(), height: 2.7, points: [], closed: false }
     draft.rooms.push(entry)
     activate(entry.id)
     board.focus({ preventScroll: true })

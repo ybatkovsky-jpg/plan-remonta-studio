@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -229,4 +229,41 @@ test('толщина общей стены учитывается в сосед�
   delete plan.wallSides
   assert.equal(model.sheetMetrics(plan,hall).floor,11.6)
   assert.equal(model.sheetMetrics(plan,room).floor,11.6)
+})
+
+test('смежная комната сохраняет заданную глубину при любой привязке перегородки и обходе',()=>{
+  for(const origin of ['n2','n1',null]) for(const reverse of [false,true]){
+    const plan=survey(),[kitchen]=plan.rooms
+    if(reverse) kitchen.points.reverse()
+    plan.wallWidths={'n1|n2':200}
+    if(origin) plan.wallSides={'n1|n2':origin}
+    const before=model.sheetMetrics(plan,kitchen).floor
+    let id=0
+    const points=model.plannerNeighborPoints(plan,kitchen,1,4,()=>String(++id))
+    const bedroom={id:'bed',name:'Спальня',height:2.7,closed:true,points}
+    plan.rooms.push(bedroom)
+    assert.equal(model.sheetMetrics(plan,bedroom).floor,12)
+    assert.equal(model.sheetMetrics(plan,kitchen).floor,before)
+    assert.equal(points[2].x,origin==='n2'?8.2:origin==='n1'?8:8.1)
+    assert.equal(model.workDataTables(plan,[]).find(t=>t.name==='Стены').rows.length,7)
+    assert.throws(()=>model.plannerNeighborPoints(plan,kitchen,1,2,()=>''),/уже есть/)
+  }
+})
+test('пристройка вдоль наклонной стены, касание границы и запрет наложений',()=>{
+  const plan=survey(),[room]=plan.rooms
+  const create=depth=>model.plannerNeighborPoints(plan,room,1,depth,()=> 'node')
+  for(const bad of [0,-1,NaN,101]) assert.throws(()=>create(bad),/глубину/)
+  const obstacle={closed:true,name:'Холл',points:[{x:6,y:-1},{x:7,y:-1},{x:7,y:5},{x:6,y:5}]}
+  plan.rooms.push(obstacle)
+  assert.equal(create(2)[2].x,6)
+  assert.throws(()=>create(4),/Холл/)
+  obstacle.points=[{x:3,y:-1},{x:10,y:-1},{x:10,y:5},{x:3,y:5}]
+  assert.throws(()=>create(4),/Холл/)
+  plan.rooms.pop()
+  for(const p of room.points) [p.x,p.y]=[.8*p.x-.6*p.y,.6*p.x+.8*p.y]
+  plan.wallWidths={'n1|n2':200}
+  plan.wallSides={'n1|n2':'n2'}
+  let n=0
+  const points=model.plannerNeighborPoints(plan,room,1,4,()=>String(++n))
+  assert.equal(model.sheetMetrics(plan,{...room,id:'new',points}).floor,12)
 })
