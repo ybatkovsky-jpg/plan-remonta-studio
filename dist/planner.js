@@ -384,7 +384,7 @@ function openApartmentPlanner() {
   const account = cacheKey
   const prefix = ['planner-draft', account, active.id]
   const session = uid()
-  const savedKeys = new Set()
+  const recoveredDrafts = new Map()
   let finished = false
   let pendingDraft = false
 
@@ -403,6 +403,15 @@ function openApartmentPlanner() {
     })
   }
 
+  // Another tab can keep editing the original draft after recovery.
+  function removeUnchangedDraft(store, previous) {
+    const request = store.get(previous.key)
+    request.onsuccess = () => {
+      const current = request.result
+      if (current && current.time === previous.time && current.revision === previous.revision) store.delete(previous.key)
+    }
+  }
+
   function saveDraft() {
     if (pendingDraft || finished) return
     pendingDraft = true
@@ -410,13 +419,20 @@ function openApartmentPlanner() {
       pendingDraft = false
       if (finished) return
       const key = [...prefix, session, variantId]
-      const entry = { key, variantName, activeRoom, plan: draft, time: Date.now() }
+      const previous = recoveredDrafts.get(variantId)
+      const entry = {
+        key, variantName, activeRoom, plan: draft, time: Date.now(), revision: uid(),
+        calibration: calibration && { ...calibration, distance: distance.value },
+      }
       try {
         await changeDrafts(store => {
           if (!entry.plan.rooms.length && !entry.plan.underlay) store.delete(key)
           else store.put(entry, key)
+          if (previous) removeUnchangedDraft(store, previous)
         })
-        if (!finished) draftNotice('Черновик на этом устройстве · для обновления проекта нажмите «Сохранить план».')
+        if (previous) recoveredDrafts.delete(key[4])
+        if (!finished) draftNotice(calibration ? 'Настройка отрезка сохранена на этом устройстве.' :
+          'Черновик на этом устройстве · для обновления проекта нажмите «Сохранить план».')
       } catch {
         draftNotice('Черновик недоступен. Сохраните план перед закрытием вкладки.')
       }
@@ -433,7 +449,7 @@ function openApartmentPlanner() {
       }
       await changeDrafts(store => {
         store.delete(IDBKeyRange.bound([...prefix, session], [...prefix, session, []]))
-        for (const key of savedKeys) store.delete(key)
+        for (const previous of recoveredDrafts.values()) removeUnchangedDraft(store, previous)
       })
     } catch {
       toast('План сохранён. Локальная копия черновика могла остаться на устройстве.')
@@ -446,6 +462,10 @@ function openApartmentPlanner() {
     const label = document.createElement('span')
     const count = entry.plan.rooms.reduce((n, r) => n + r.points.length, 0)
     label.textContent = entry.variantName + ' · ' + new Date(entry.time).toLocaleString('ru-RU') + ' · точек: ' + count
+    if (entry.calibration) {
+      const mode = entry.calibration.verify ? 'Проверка размера' : 'Масштаб'
+      label.textContent += ' · ' + mode + ' · ' + entry.calibration.points.length + ' из 2 точек'
+    }
     const restore = document.createElement('button'), discard = document.createElement('button')
     restore.type = discard.type = 'button'
     restore.className = discard.className = 'button'
@@ -457,7 +477,7 @@ function openApartmentPlanner() {
     }
     discard.onclick = async () => {
       try {
-        await changeDrafts(store => store.delete(entry.key))
+        await changeDrafts(store => removeUnchangedDraft(store, entry))
         removeRow()
       } catch { draftNotice('Не удалось удалить черновик.') }
     }
@@ -472,7 +492,9 @@ function openApartmentPlanner() {
           variantName = 'Восстановлено ' + number
         }
         draft = entry.plan
-        savedKeys.add(entry.key)
+        recoveredDrafts.set(variantId, { key: entry.key, revision: entry.revision, time: entry.time })
+        calibration = entry.calibration || null
+        distance.value = calibration?.distance || ''
         actions.length = 0
         hideUnderlay = false
         setPanMode(false)
@@ -480,7 +502,8 @@ function openApartmentPlanner() {
         fit()
         refreshVariants()
         removeRow()
-        draftNotice('Черновик восстановлен. Для обновления проекта нажмите «Сохранить план».')
+        draftNotice(calibration ? 'Восстановлен отрезок. Продолжите настройку по подсказке.' :
+          'Черновик восстановлен. Для обновления проекта нажмите «Сохранить план».')
       } catch (error) { message(error.message) }
     }
     row.append(label, restore, discard)
@@ -946,6 +969,7 @@ function openApartmentPlanner() {
         return message('Второй конец слишком близко. Выберите более длинный отрезок или приблизьте план.')
       }
       calibration.points.push({ x: point.x, y: point.y })
+      saveDraft()
       message()
       render()
       if (calibration.points.length === 2) distance.focus()
@@ -1470,6 +1494,7 @@ function openApartmentPlanner() {
     hideUnderlay = false
     calibration = { points: [],verify:verify===true }
     distance.value = calibration.verify?'':draft.underlay.reference?.length || ''
+    saveDraft()
     message()
     fit()
     render()
@@ -1477,8 +1502,10 @@ function openApartmentPlanner() {
   }
   get('[data-scale]').onclick = startCalibration
   get('[data-check-scale]').onclick = ()=>startCalibration(true)
+  distance.oninput = saveDraft
   get('[data-cancel-scale]').onclick = () => {
     calibration = null
+    saveDraft()
     message()
     render()
   }
