@@ -227,6 +227,7 @@ function openApartmentPlanner() {
 
   show('План квартиры',
     '<section class="apartment-planner">' +
+    '<div data-recovery hidden><strong>Незавершённые планы на этом устройстве</strong></div>' +
     '<input name="planner-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" hidden>' +
     '<div class="planner-start" data-plan-start hidden><h3>С чего начнём?</h3>' +
     '<p>Загрузите план, чтобы обвести комнаты поверх него. Если плана нет, начните с пустого листа.</p>' +
@@ -299,11 +300,13 @@ function openApartmentPlanner() {
     '<button type="button" class="button" data-update-opening>Применить размеры</button>' +
     '<p class="planner-feedback" data-opening-status role="status" hidden></p>' +
     '<button type="button" class="button planner-danger" data-delete-opening>Удалить проём</button></fieldset></aside></div>' +
+    '<small data-draft-status role="status" hidden></small>' +
     '<p class="planner-feedback" data-plan-status role="status" hidden></p></section>',
     () => {
       const plan = validatedPlan()
       savePlanVariants(project(), { id: variantId, name: variantName, plan }, alternatives)
       finish('План сохранён')
+      clearSavedDrafts()
     },
     'Сохранить план',
   )
@@ -376,7 +379,128 @@ function openApartmentPlanner() {
     openingStatus.hidden = !atOpening || !text
   }
 
+  const recovery = get('[data-recovery]')
+  const draftStatus = get('[data-draft-status]')
+  const account = cacheKey
+  const prefix = ['planner-draft', account, active.id]
+  const session = uid()
+  const savedKeys = new Set()
+  let finished = false
+  let pendingDraft = false
+
+  function draftNotice(text) {
+    draftStatus.hidden = false
+    draftStatus.textContent = text
+  }
+
+  async function changeDrafts(change) {
+    const db = await cabinetDatabase()
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('accounts', 'readwrite')
+      change(tx.objectStore('accounts'))
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error)
+    })
+  }
+
+  function saveDraft() {
+    if (pendingDraft || finished) return
+    pendingDraft = true
+    queueMicrotask(async () => {
+      pendingDraft = false
+      if (finished) return
+      const key = [...prefix, session, variantId]
+      const entry = { key, variantName, activeRoom, plan: draft, time: Date.now() }
+      try {
+        await changeDrafts(store => {
+          if (!entry.plan.rooms.length && !entry.plan.underlay) store.delete(key)
+          else store.put(entry, key)
+        })
+        if (!finished) draftNotice('Черновик на этом устройстве · для обновления проекта нажмите «Сохранить план».')
+      } catch {
+        draftNotice('Черновик недоступен. Сохраните план перед закрытием вкладки.')
+      }
+    })
+  }
+
+  async function clearSavedDrafts() {
+    finished = true
+    try {
+      if (cloud.owner) {
+        const cached = await readCabinet(account)
+        const stored = cached?.state?.projects.find(p => p.id === active.id)
+        if (JSON.stringify(stored?.apartmentPlan) !== JSON.stringify(active.apartmentPlan)) return
+      }
+      await changeDrafts(store => {
+        store.delete(IDBKeyRange.bound([...prefix, session], [...prefix, session, []]))
+        for (const key of savedKeys) store.delete(key)
+      })
+    } catch {
+      toast('План сохранён. Локальная копия черновика могла остаться на устройстве.')
+    }
+  }
+
+  function offerDraft(entry) {
+    const row = document.createElement('div')
+    row.className = 'planner-start-actions'
+    const label = document.createElement('span')
+    const count = entry.plan.rooms.reduce((n, r) => n + r.points.length, 0)
+    label.textContent = entry.variantName + ' · ' + new Date(entry.time).toLocaleString('ru-RU') + ' · точек: ' + count
+    const restore = document.createElement('button'), discard = document.createElement('button')
+    restore.type = discard.type = 'button'
+    restore.className = discard.className = 'button'
+    restore.textContent = 'Восстановить'
+    discard.textContent = 'Удалить черновик'
+    const removeRow = () => {
+      row.remove()
+      recovery.hidden = !recovery.querySelector('button')
+    }
+    discard.onclick = async () => {
+      try {
+        await changeDrafts(store => store.delete(entry.key))
+        removeRow()
+      } catch { draftNotice('Не удалось удалить черновик.') }
+    }
+    restore.onclick = () => {
+      try {
+        if (draft.rooms.length || draft.underlay) {
+          const current = validatedPlan()
+          alternatives.push({ id: variantId, name: variantName, plan: current })
+          variantId = uid()
+          let number = 1
+          while (alternatives.some(v => v.name === 'Восстановлено ' + number)) number++
+          variantName = 'Восстановлено ' + number
+        }
+        draft = entry.plan
+        savedKeys.add(entry.key)
+        actions.length = 0
+        hideUnderlay = false
+        setPanMode(false)
+        activate(entry.activeRoom || draft.rooms[0]?.id)
+        fit()
+        refreshVariants()
+        removeRow()
+        draftNotice('Черновик восстановлен. Для обновления проекта нажмите «Сохранить план».')
+      } catch (error) { message(error.message) }
+    }
+    row.append(label, restore, discard)
+    recovery.append(row)
+    recovery.hidden = false
+  }
+
+  async function findDrafts() {
+    const db = await cabinetDatabase()
+    const range = IDBKeyRange.bound(prefix, [...prefix, []])
+    const request = db.transaction('accounts').objectStore('accounts').getAll(range)
+    request.onsuccess = () => {
+      if (finished || !panel.isConnected) return
+      request.result.filter(entry => entry.key[3] !== session).sort((a,b) => b.time - a.time).forEach(offerDraft)
+    }
+    request.onerror = () => draftNotice('Не удалось проверить локальные черновики.')
+  }
+
   function remember() {
+    saveDraft()
     actions.push({
       rooms: structuredClone(draft.rooms), openings: draft.openings, wallWidths: draft.wallWidths,
       underlay: draft.underlay, activeRoom, selected, selectedWall, selectedOpening,
@@ -1209,6 +1333,7 @@ function openApartmentPlanner() {
       return message('Укажите уникальное название варианта.')
     }
     variantName = value
+    saveDraft()
     refreshVariants()
   }
   function changeVariant(copy) {
@@ -1230,6 +1355,7 @@ function openApartmentPlanner() {
       draft = next.plan
       variantId = next.id
       variantName = next.name
+      if (copy) saveDraft()
       actions.length = 0
       hideUnderlay = false
       activate(draft.rooms[0]?.id)
@@ -1283,6 +1409,7 @@ function openApartmentPlanner() {
   get('[data-undo]').onclick = () => {
     const last = actions.pop()
     if (!last) return
+    saveDraft()
     const imageChanged = draft.underlay !== last.underlay
     draft.wallWidths = last.wallWidths
     draft.rooms = last.rooms
@@ -1458,6 +1585,7 @@ function openApartmentPlanner() {
 
   fit()
   activate(activeRoom)
+  findDrafts().catch(() => draftNotice('На этом устройстве недоступно восстановление черновиков.'))
   const resize = new ResizeObserver(draw)
   resize.observe(board)
   dialog.addEventListener('close', () => resize.disconnect(), { once: true })
