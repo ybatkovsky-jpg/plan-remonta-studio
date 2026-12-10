@@ -118,6 +118,42 @@ function plannerRoomFaces(room, widths) {
   })
 }
 
+function splitPlannerWall(plan, a, b, distance, node) {
+  const length = length2d(a, b)
+  if (!Number.isFinite(distance) || distance < 0.02 || length - distance < 0.02 - 1e-8) {
+    throw Error('Оставьте не менее 20 мм от каждого конца стены.')
+  }
+  const key = plannerWallKey(a, b)
+  const point = { node, x: a.x + (b.x - a.x) * distance / length, y: a.y + (b.y - a.y) * distance / length }
+  const wallWidths = { ...plan.wallWidths }
+  if (Object.hasOwn(wallWidths, key)) {
+    wallWidths[plannerWallKey(a, point)] = wallWidths[key]
+    wallWidths[plannerWallKey(point, b)] = wallWidths[key]
+    delete wallWidths[key]
+  }
+  const rooms = plan.rooms.map(room => {
+    if (!plannerSharesWall(room, a, b)) return room
+    if (room.points.length >= maxPlannerCorners) throw Error('Достигнут предел числа углов в комнате «' + room.name + '».')
+    const points = [...room.points]
+    const index = points.findIndex((p, i) => plannerWallKey(p, points[(i + 1) % points.length]) === key)
+    points.splice(index + 1, 0, { ...point })
+    const updated = { ...room, points }
+    polygonStats(plannerInsidePoints(updated, wallWidths), 1)
+    return updated
+  })
+  function reanchor(item, span) {
+    if (!item.to || [item.from, item.to].sort().join('|') !== key) return item
+    const cut = item.from === a.node ? distance : length - distance
+    if (item.offset + span <= cut + 1e-8) return { ...item, to: node }
+    if (item.offset < cut - 1e-8) throw Error('Точка попадает в проём. Выберите место за его краем.')
+    return { ...item, from: node, offset: Math.max(0, item.offset - cut) }
+  }
+  const openings = plan.openings.map(o => reanchor(o, o.w))
+  plannerCheckOpenings(rooms, openings)
+  const fixtures = (plan.fixtures || []).map(f => reanchor(f, 0))
+  return { ...plan, rooms, openings, fixtures, wallWidths }
+}
+
 function plannerMoveNodes(rooms, changes) {
   return rooms.map((room) => {
     if (!room.points.some((point) => changes.has(point.node))) return room
@@ -247,6 +283,8 @@ function openApartmentPlanner() {
     '<button type="button" class="button" data-apply-length hidden>Применить длину</button>' +
     '<label data-wall-width-field hidden>Толщина, мм<input name="wall-width" type="number" step="1" min="0" max="2000"></label>' +
     '<button type="button" class="button primary" data-apply-width hidden>Применить толщину</button>' +
+    '<label data-split-field hidden><span></span><input name="split-mm" type="number" min="20" step="any" disabled></label>' +
+    '<button type="button" class="button" data-split-wall hidden>Разделить стену</button>' +
     '<button type="button" class="button" data-new-opening="door" hidden>Добавить дверь</button>' +
     '<button type="button" class="button" data-new-opening="window" hidden>Добавить окно</button>' +
     '<button type="button" class="button" data-done-opening hidden>К комнате</button>' +
@@ -525,7 +563,7 @@ function openApartmentPlanner() {
   function remember() {
     saveDraft()
     actions.push({
-      rooms: structuredClone(draft.rooms), openings: draft.openings, wallWidths: draft.wallWidths,
+      rooms: structuredClone(draft.rooms), openings: draft.openings, fixtures: draft.fixtures, wallWidths: draft.wallWidths,
       underlay: draft.underlay, activeRoom, selected, selectedWall, selectedOpening,
     })
     if (actions.length > 40) actions.shift()
@@ -638,6 +676,12 @@ function openApartmentPlanner() {
         caption(center, entry.name, 'planner-room-label')
       }
       if (calibration) continue
+      if (entry.closed && room() && !room().closed) {
+        for (const point of points) plannerSvg(layer, 'circle', {
+          cx: point.x, cy: point.y, r: 4.5 * pixel, class: 'planner-marker-dot',
+          'pointer-events': 'none', 'data-join-node': point.node,
+        })
+      }
       if (entry.closed && room()?.closed) for (const [index, point] of points.entries()) {
         const next = points[(index + 1) % points.length]
         const coordinates = { x1: point.x, y1: point.y, x2: next.x, y2: next.y }
@@ -731,11 +775,16 @@ function openApartmentPlanner() {
     get('[data-wall-length-field]').hidden = !showWidth
     get('[data-wall-anchor-field]').hidden = !showWidth
     get('[data-apply-length]').hidden = !showWidth
+    get('[data-split-field]').hidden = !showWidth
+    get('[data-split-wall]').hidden = !showWidth
+    splitInput.disabled = !showWidth
     lengthInput.disabled = !showWidth
     if (showWidth) {
       const next = (selectedWall + 1) % current.points.length
       lengthInput.value = rnd(length2d(current.points[selectedWall], current.points[next]))
       lengthInput.defaultValue = lengthInput.value
+      get('[data-split-field] span').textContent = 'От точки ' + (selectedWall + 1) + ' по оси, мм'
+      splitInput.value = Math.round(lengthInput.valueAsNumber * 500)
       const anchor = get('[name=wall-anchor]')
       anchor.options[0].textContent = 'Точка ' + (selectedWall + 1)
       anchor.options[1].textContent = 'Точка ' + (next + 1)
@@ -808,7 +857,7 @@ function openApartmentPlanner() {
       title.textContent = corners ? 'Отметьте следующий угол' : 'Щёлкните по первому углу комнаты'
       hint.textContent = corners >= 3
         ? 'Продолжайте обводить комнату или щёлкните по точке 1, чтобы замкнуть её.'
-        : 'Ставьте точки по внутренним углам комнаты по порядку, как если бы обходили её вдоль стен.'
+        : draft.rooms.some(r => r.closed) ? 'Щёлкните по зелёной точке соседней комнаты для общей границы.' : 'Ставьте точки по внутренним углам комнаты по порядку, как если бы обходили её вдоль стен.'
     } else {
       if (currentOpening) {
         title.textContent = currentOpening.kind === 'door' ? 'Выбрана дверь' : 'Выбрано окно'
@@ -1248,7 +1297,7 @@ function openApartmentPlanner() {
     view = previous
     draw()
     drawing.removeAttribute('tabindex')
-    drawing.querySelectorAll('.planner-marker,.planner-wall-target,.planner-wall-highlight,.planner-reference,.planner-reference-mark,.planner-calibration-label,.planner-preview,.planner-grid-line,polyline.planner-outline,image').forEach((node) => node.remove())
+    drawing.querySelectorAll('[data-join-node],.planner-marker,.planner-wall-target,.planner-wall-highlight,.planner-reference,.planner-reference-mark,.planner-calibration-label,.planner-preview,.planner-grid-line,polyline.planner-outline,image').forEach((node) => node.remove())
     drawing.querySelectorAll('.planner-dimension').forEach((node) => node.remove())
     const printedWalls = new Set()
     for (const room of rooms) {
@@ -1325,6 +1374,24 @@ function openApartmentPlanner() {
   }
   lengthInput.onkeydown = event => {
     if (event.key === 'Enter') { event.preventDefault(); get('[data-apply-length]').click() }
+  }
+  const splitInput = get('[name=split-mm]')
+  get('[data-split-wall]').onclick = () => {
+    const current = room()
+    if (!current?.closed || selectedWall === null) return
+    const a = current.points[selectedWall], b = current.points[(selectedWall + 1) % current.points.length]
+    try {
+      const next = splitPlannerWall(draft, a, b, splitInput.valueAsNumber / 1000, uid())
+      remember()
+      draft = next
+      selected = selectedWall + 1
+      selectedWall = null
+      render()
+      message('Точка ' + (selected + 1) + ' добавлена. Для примыкания начните соседнюю комнату с этой точки.')
+    } catch (error) { message(error.message) }
+  }
+  splitInput.onkeydown = event => {
+    if (event.key === 'Enter') { event.preventDefault(); get('[data-split-wall]').click() }
   }
   const widthInput = get('[name=wall-width]')
   widthInput.oninput = () => widthInput.setCustomValidity('')
@@ -1438,6 +1505,7 @@ function openApartmentPlanner() {
     draft.wallWidths = last.wallWidths
     draft.rooms = last.rooms
     draft.openings = last.openings
+    draft.fixtures = last.fixtures
     draft.underlay = last.underlay
     activate(last.activeRoom)
     selected = last.selected

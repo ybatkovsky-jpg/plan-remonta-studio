@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -164,4 +164,35 @@ test('центр розетки привязан к двум внутренни�
   assert.match(position(),/1400 мм от левого и 2300 мм от правого/)
   item.offset=.05
   assert.match(position(),/за внутренним углом/)
+})
+
+test('разделение общей стены сохраняет направление проёма, розетку и толщину обеих частей',()=>{
+  const plan=survey(),[room]=plan.rooms,[a,b]=room.points
+  plan.rooms.push({id:'hall',name:'Холл',height:3,closed:true,points:[b,a,{x:0,y:-3,node:'ha'},{x:4,y:-3,node:'hb'}]})
+  plan.wallWidths={'n0|n1':200}
+  plan.fixtures=[{room:'room',from:a.node,to:b.node,offset:3.5,height:.3}]
+  Object.assign(plan.openings[0],{from:b.node,to:a.node,offset:2.4})
+  assert.throws(()=>model.splitPlannerWall(plan,a,b,1,'mid'),/проём/)
+  const next=model.splitPlannerWall(plan,a,b,2,'mid')
+  assert.deepEqual(Array.from(next.rooms,r=>r.points[1].node),['mid','mid'])
+  assert.equal(next.openings[0].from,'mid')
+  assert.ok(Math.abs(next.openings[0].offset-.4)<1e-8)
+  assert.equal(model.sheetPosition(next,next.fixtures[0]).x,3.5)
+  assert.equal(next.wallWidths['mid|n0'],200)
+  assert.equal(next.wallWidths['mid|n1'],200)
+  assert.equal(model.wallInventory(next).size,8)
+  assert.equal(model.sheetMetrics(next,next.rooms[0]).floor,model.sheetMetrics(plan,room).floor)
+  assert.equal(plan.rooms[0].points.length,4)
+})
+
+test('Т-образное примыкание не означает демонтаж, изменение толщины выделяется только на участке',()=>{
+  const plan=survey(),[a,b]=plan.rooms[0].points
+  plan.wallWidths={'n0|n1':200}
+  const split=model.splitPlannerWall(plan,a,b,2.5,'mid')
+  const old=model.wallInventory(plan)
+  const removal=()=>model.comparisonSegments(old.get('n0|n1'),model.wallInventory(split)).filter(s=>s.changed)
+  assert.equal(removal().length,0)
+  for(const piece of model.wallInventory(split).values())assert.ok(model.comparisonSegments(piece,old).every(s=>!s.changed))
+  split.wallWidths['mid|n1']=150
+  assert.deepEqual(Array.from(removal(),s=>[s.a.x,s.b.x]),[[2.5,4]])
 })

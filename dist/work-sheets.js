@@ -73,6 +73,34 @@ function wallInventory(plan) {
 function sameSheetWall(a, b) {
   return b && a.a.x === b.a.x && a.a.y === b.a.y && a.b.x === b.b.x && a.b.y === b.b.y && a.width === b.width
 }
+// A junction can split one physical wall into several drawing segments.
+function comparisonSegments(wall, comparison) {
+  if (sameSheetWall(wall, comparison.get(wall.key))) return [wall]
+  const { a, b } = wall
+  const length = length2d(a, b)
+  const dx = (b.x - a.x) / length, dy = (b.y - a.y) / length
+  const along = p => (p.x - a.x) * dx + (p.y - a.y) * dy
+  const across = p => Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx)
+  const epsilon = 1e-7
+  const matches = []
+  for (const other of comparison.values()) {
+    if (other.width !== wall.width || across(other.a) > epsilon || across(other.b) > epsilon) continue
+    const first = along(other.a), last = along(other.b)
+    const left = Math.max(0, Math.min(first, last)), right = Math.min(length, Math.max(first, last))
+    if (right - left > epsilon) matches.push([left, right])
+  }
+  const point = d => ({ x: a.x + dx * d, y: a.y + dy * d })
+  const pieces = []
+  let cursor = 0
+  for (const [left, right] of matches.sort((u, v) => u[0] - v[0])) {
+    if (right <= cursor) continue
+    if (left > cursor + epsilon) pieces.push({ a: point(cursor), b: point(left), changed: true })
+    pieces.push({ a: point(Math.max(left, cursor)), b: point(right) })
+    cursor = right
+  }
+  if (cursor < length - epsilon) pieces.push({ a: point(cursor), b, changed: true })
+  return pieces
+}
 function sheetPointInside(point, ring) {
   let inside = false
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -186,10 +214,13 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
   let wallNumber=0
   for(const wall of walls.values()){
     wallNumber++
-    const changed=!sameSheetWall(wall,comparison.get(wall.key))
-    const color=sheet==='removal'&&changed?'#b54127':sheet==='build'&&changed?'#176747':'#53645d'
-    plannerSvg(svg,'line',{x1:wall.a.x,y1:wall.a.y,x2:wall.b.x,y2:wall.b.y,stroke:color,
-      'stroke-width':Math.max(wall.width, font*.24), 'stroke-dasharray':sheet==='removal'&&changed?font+' '+font*.6:'none'})
+    const pieces = sheet==='removal'||sheet==='build' ? comparisonSegments(wall,comparison) : [wall]
+    const highlight = sheet==='removal' ? '#b54127' : '#176747'
+    const color = pieces.every(p=>p.changed) ? highlight : '#53645d'
+    for (const {a,b,changed} of pieces) {
+      plannerSvg(svg,'line',{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:changed?highlight:'#53645d',
+        'stroke-width':Math.max(wall.width, font*.24), 'stroke-dasharray':sheet==='removal'&&changed?font+' '+font*.6:'none'})
+    }
     if(['layout','survey','build','removal'].includes(sheet)){
       const vertical=Math.abs(wall.b.y-wall.a.y)>Math.abs(wall.b.x-wall.a.x)
       const x=(wall.a.x+wall.b.x)/2+(vertical?wall.width/2+font*.45:0)
