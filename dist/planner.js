@@ -269,7 +269,7 @@ function openApartmentPlanner() {
     '<button type="button" class="button" data-undo>Отменить действие</button></div>' +
     '<div class="planner-workspace">' +
     '<div class="planner-sheet"><svg class="planner-board" tabindex="0" aria-label="Чертёж квартиры" aria-describedby="planner-hint"></svg>' +
-    '<div class="planner-view"><span data-plan-view></span><div>' +
+    '<div class="planner-view"><span data-plan-view></span><span>Перенос плана: тяните фон левой кнопкой или любое место правой.</span><div>' +
     '<button type="button" class="button" data-pan aria-pressed="false">Двигать план</button>' +
     '<button type="button" class="button" data-zoom="out" aria-label="Отдалить">−</button>' +
     '<button type="button" class="button" data-zoom="in" aria-label="Приблизить">+</button>' +
@@ -355,6 +355,7 @@ function openApartmentPlanner() {
       .map((item) => ({ kind: item.kind, w: item.w, h: item.h, count: 1 })),
   }).metrics
   let view
+  let visibleWidth, visibleHeight
   let panMode = false
   let panGesture = null
 
@@ -435,10 +436,12 @@ function openApartmentPlanner() {
 
   function updateViewport(gridPath) {
     board.setAttribute('viewBox', [view.x, view.y, view.width, view.height].join(' '))
-    const scale = Math.max(view.width, view.height * 1.5)
-    const { x: left, y: top, width, height: depth } = view
-    const right = left + width
-    const bottom = top + depth
+    // SVG centres the fitted rectangle and exposes additional drawing space on either side.
+    const scale = Math.max(visibleWidth, visibleHeight * 1.5)
+    const left = view.x + (view.width - visibleWidth) / 2
+    const top = view.y + (view.height - visibleHeight) / 2
+    const right = left + visibleWidth
+    const bottom = top + visibleHeight
     const grid = scale >= 45 ? 5 : scale > 5 ? 1 : 0.25
     let lines = ''
     for (let i = Math.ceil(left / grid) * grid; i <= right; i += grid) lines += 'M' + i + ',' + top + 'V' + bottom
@@ -450,10 +453,12 @@ function openApartmentPlanner() {
     if (!view) return
     const pixelsPerMetre = Math.max(0.01, Math.min(board.clientWidth / view.width, board.clientHeight / view.height))
     const pixel = 1 / pixelsPerMetre
+    visibleWidth = board.clientWidth * pixel || view.width
+    visibleHeight = board.clientHeight * pixel || view.height
     board.style.setProperty('--planner-unit', 12 * pixel + 'px')
     viewLabel.textContent = calibration
       ? 'Настройка масштаба подложки'
-      : 'Поле ' + number(view.width) + ' × ' + number(view.height) + ' м'
+      : 'Поле ' + number(visibleWidth) + ' × ' + number(visibleHeight) + ' м'
     layer.replaceChildren()
     preview.setAttribute('visibility', 'hidden')
     updateViewport(plannerSvg(layer, 'path', { class: 'planner-grid-line' }))
@@ -780,21 +785,31 @@ function openApartmentPlanner() {
 
   board.addEventListener('pointerdown', (event) => {
     if (drag || panGesture) return
-    const background = room()?.closed && !calibration && event.target === board
-    if (event.button === 1 || (event.button === 0 && (panMode || background))) {
-      event.preventDefault()
-      board.focus({ preventScroll: true })
-      const matrix = board.getScreenCTM()
-      panGesture = { pointer: event.pointerId, x: event.clientX, y: event.clientY, view: { ...view }, scale: matrix.a }
-      board.setPointerCapture(event.pointerId)
-      preview.setAttribute('visibility', 'hidden')
-      board.classList.add('is-pan-dragging')
-      return
-    }
-    if (event.button !== 0) return
-    const point = boardPoint(event)
-    if (point.x < view.x || point.x > view.x + view.width || point.y < view.y || point.y > view.y + view.height) return
+    if (![0, 1, 2].includes(event.button)) return
+    event.preventDefault()
     board.focus({ preventScroll: true })
+    const handle = event.target.closest('[data-corner],[data-wall]')
+    if (event.button === 0 && handle && !panMode && !calibration) {
+      return editAt(event)
+    }
+    // Defer a click until release so a pan never adds a corner or calibration point.
+    panGesture = {
+      pointer: event.pointerId, x: event.clientX, y: event.clientY, view: { ...view },
+      scale: board.getScreenCTM().a, press: event, moved: false,
+    }
+    board.setPointerCapture(event.pointerId)
+    preview.setAttribute('visibility', 'hidden')
+  })
+
+  function renderAtPointer() {
+    // The toolbar can grow when a third corner enables closing the room.
+    const top = board.getBoundingClientRect().top
+    render()
+    dialog.scrollTop += board.getBoundingClientRect().top - top
+  }
+
+  function editAt(event) {
+    const point = boardPoint(event)
     if (calibration) {
       if (calibration.points.length === 2) return
       const image = draft.underlay
@@ -841,7 +856,7 @@ function openApartmentPlanner() {
       }
       board.setPointerCapture(event.pointerId)
       message()
-      render()
+      renderAtPointer()
       return
     }
     const drawnRoom = event.target.closest('[data-drawn-room]')
@@ -861,13 +876,16 @@ function openApartmentPlanner() {
     current.points.push(next)
     selected = null
     message()
-    render()
-  })
+    renderAtPointer()
+  }
 
   board.addEventListener('pointerleave', () => preview.setAttribute('visibility', 'hidden'))
   board.addEventListener('pointermove', (event) => {
     if (panGesture) {
       if (panGesture.pointer !== event.pointerId) return
+      if (!panGesture.moved && Math.hypot(event.clientX - panGesture.x, event.clientY - panGesture.y) < 4) return
+      panGesture.moved = true
+      board.classList.add('is-pan-dragging')
       view = { ...panGesture.view,
         x: panGesture.view.x - (event.clientX - panGesture.x) / panGesture.scale,
         y: panGesture.view.y - (event.clientY - panGesture.y) / panGesture.scale,
@@ -906,8 +924,18 @@ function openApartmentPlanner() {
 
   function finishDrag(event, cancelled = false) {
     if (panGesture?.pointer === event.pointerId) {
+      const { press, moved } = panGesture
       panGesture = null
       board.classList.remove('is-pan-dragging')
+      if (cancelled || moved || panMode) return
+      if (press.button === 0) return editAt(press)
+      const marker = press.target.closest('[data-corner]')
+      if (press.button === 2 && marker && !calibration) {
+        selected = Number(marker.dataset.corner)
+        selectedWall = selectedOpening = null
+        render()
+        get('[data-delete-point]').focus({ preventScroll: true })
+      }
       return
     }
     if (drag?.pointer !== event.pointerId) return
@@ -926,15 +954,7 @@ function openApartmentPlanner() {
   board.addEventListener('pointerup', finishDrag)
   board.addEventListener('pointercancel', (event) => finishDrag(event, true))
   board.addEventListener('lostpointercapture', (event) => finishDrag(event, true))
-  board.addEventListener('contextmenu', (event) => {
-    const marker = event.target.closest('[data-corner]')
-    if (!marker || calibration || drag || panMode || panGesture) return
-    event.preventDefault()
-    selected = Number(marker.dataset.corner)
-    selectedWall = selectedOpening = null
-    render()
-    get('[data-delete-point]').focus({ preventScroll: true })
-  })
+  board.addEventListener('contextmenu', (event) => event.preventDefault())
   board.addEventListener('keydown', (event) => {
     if (panMode) return
     if ((event.key === 'Delete' || event.key === 'Backspace') && !drag && !calibration) {
@@ -947,6 +967,7 @@ function openApartmentPlanner() {
   board.addEventListener('wheel', (event) => {
     if (!event.ctrlKey && !event.metaKey) return
     event.preventDefault()
+    if (panGesture || drag) return
     zoom(event.deltaY > 0 ? 1.2 : 1 / 1.2, boardPoint(event))
   }, { passive: false })
 
