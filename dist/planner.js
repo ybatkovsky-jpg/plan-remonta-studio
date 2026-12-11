@@ -140,6 +140,23 @@ function plannerInsidePoints(room, widths, sides) {
   return plannerWallCorners(room, widths, sides).flat()
 }
 
+function plannerCheckRoomOverlap(plan, changed = null) {
+  const rooms = plan.rooms.filter(room => room.closed).map(room => {
+    const points = plannerInsidePoints(room,plan.wallWidths,plan.wallSides)
+    return {room,points, bounds:['x','y'].map(axis => {
+      const coords = points.map(p=>p[axis])
+      return [Math.min(...coords),Math.max(...coords)]
+    })}
+  })
+  for (const [i,a] of rooms.entries()) for (const b of rooms.slice(i+1)) {
+    if (changed && !changed.has(a.room.id) && !changed.has(b.room.id)) continue
+    if (a.bounds.some(([min,max],axis) => max <= b.bounds[axis][0]+1e-8 || b.bounds[axis][1] <= min+1e-8)) continue
+    if (polygonsOverlap(a.points,b.points)) {
+      throw Error('Помещения «'+a.room.name+'» и «'+b.room.name+'» перекрываются. Разведите их внутренние границы.')
+    }
+  }
+}
+
 function plannerRoomFaces(room, widths, sides) {
   const corners = plannerWallCorners(room, widths, sides)
   return room.points.map((a, i) => {
@@ -494,6 +511,7 @@ function openApartmentPlanner() {
       }
       const openings = opening() ? editedOpenings() : draft.openings
       plannerCheckOpenings(draft.rooms, openings, draft)
+      plannerCheckRoomOverlap(draft)
       const names = draft.rooms.filter((room) => room.closed).map((room) => room.name.trim().toLowerCase())
       if (new Set(names).size !== names.length) throw Error('Для сметы у каждой замкнутой комнаты должно быть своё название.')
       return { ...draft, openings }
@@ -1122,7 +1140,9 @@ function openApartmentPlanner() {
     try {
       const closed = { ...current, closed: true }
       measure(closed)
-      plannerCheckOpenings(draft.rooms.map((entry) => entry === current ? closed : entry), draft.openings, draft)
+      const rooms = draft.rooms.map(entry => entry === current ? closed : entry)
+      plannerCheckOpenings(rooms, draft.openings, draft)
+      plannerCheckRoomOverlap({ ...draft, rooms },new Set([closed.id]))
     } catch (error) {
       return message(error.message)
     }
@@ -1147,6 +1167,7 @@ function openApartmentPlanner() {
     const rooms = draft.rooms.map((entry) => entry === current ? candidate : entry)
     try {
       plannerCheckOpenings(rooms, draft.openings, draft)
+      plannerCheckRoomOverlap({ ...draft, rooms },new Set([current.id]))
     } catch (error) {
       return message(error.message)
     }
@@ -1392,6 +1413,7 @@ function openApartmentPlanner() {
           }
         }
       }
+      plannerCheckRoomOverlap({ ...draft, rooms:candidate },new Set(candidate.filter((r,i)=>r!==draft.rooms[i]).map(r=>r.id)))
     } catch (error) {
       return message(error.message)
     }
@@ -1525,6 +1547,11 @@ function openApartmentPlanner() {
       const openings = draft.openings.filter((o) => plannerSharesWall(r, { node: o.from }, { node: o.to }))
       roomMetrics(stats.floor, stats.perimeter, r.height, openings.map((o) => ({ ...o, count: 1 })))
     }
+    const changed = new Set(draft.rooms.filter(room => room.closed && room.points.some((a,i) => {
+      const key = plannerWallKey(a,room.points[(i+1)%room.points.length])
+      return draft.wallWidths?.[key] !== next?.[key] || draft.wallSides?.[key] !== sides?.[key]
+    })).map(room=>room.id))
+    plannerCheckRoomOverlap({ ...draft, wallWidths:next, wallSides:sides },changed)
   }
   function commitWallLayout(next, sides) {
     validateWallLayout(next, sides)
@@ -1715,7 +1742,9 @@ function openApartmentPlanner() {
       const points = plannerNeighborPoints(layout, current, selectedWall, depth, uid)
       const entry = { id: uid(), name: nextRoomName(), height: current.height, points, closed: true }
       const metrics = measure(entry, layout)
-      plannerCheckOpenings([...draft.rooms, entry], draft.openings, layout)
+      const rooms = [...draft.rooms,entry]
+      plannerCheckOpenings(rooms, draft.openings, layout)
+      plannerCheckRoomOverlap({ ...layout, rooms }, new Set([entry.id]))
       remember()
       if (pending) Object.assign(draft, pending)
       draft.rooms.push(entry)

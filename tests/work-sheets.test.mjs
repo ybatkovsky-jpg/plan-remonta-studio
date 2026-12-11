@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -353,4 +353,26 @@ test('обмеры для мастера берутся только с выбр
   assert.match(read('survey'),/Исходная · пол 12 м²/)
   assert.doesNotMatch(read('survey'),/Кухня/)
   assert.equal(read('power'),'')
+})
+
+test('пересечение внутренних площадей отличается от касания стен и углов',()=>{
+  const ring=coords=>coords.map(([x,y])=>({x,y}))
+  const rect=(x,y,w,h)=>ring([[x,y],[x+w,y],[x+w,y+h],[x,y+h]])
+  const first=rect(0,0,4,3)
+  for(const other of [rect(4,0,2,2),rect(4,3,2,2),rect(4.01,0,2,2)])
+    assert.equal(model.polygonsOverlap(first,other),false)
+  for(const other of [rect(3,0,2,3),rect(1,1,1,1),rect(1,-1,1,5),first.slice().reverse(),
+    ring([[2,0],[4,1.5],[2,3],[0,1.5]])]){
+    assert.equal(model.polygonsOverlap(first,other),true)
+    assert.equal(model.polygonsOverlap(other,first),true)
+  }
+  const plan=survey()
+  const [kitchen]=plan.rooms
+  const hall={...kitchen,id:'hall',name:'Холл',points:rect(3.9,0,3,3).map((p,i)=>({...p,node:'h'+i}))}
+  plan.rooms.push(hall)
+  assert.throws(()=>model.plannerCheckRoomOverlap(plan),/Кухня.*Холл/)
+  plan.wallWidths={'n1|n2':200}
+  assert.doesNotThrow(()=>model.plannerCheckRoomOverlap(plan))
+  plan.wallSides={'n1|n2':'n2'}
+  assert.throws(()=>model.plannerCheckRoomOverlap(plan),/Кухня.*Холл/)
 })
