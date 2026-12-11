@@ -16,16 +16,26 @@ export function migrations() {
 // Editing an already applied migration file requires deleting the local database.
 export function applyMigrations(db) {
   db.exec('CREATE TABLE IF NOT EXISTS local_migrations (tag TEXT PRIMARY KEY NOT NULL)')
-  const applied = new Set(
-    db
-      .prepare('SELECT tag FROM local_migrations')
-      .all()
-      .map((row) => row.tag),
-  )
-  for (const migration of migrations()) {
-    if (applied.has(migration.name)) continue
-    for (const part of migration.sql.split('--> statement-breakpoint')) if (part.trim()) db.exec(part)
-    db.prepare('INSERT INTO local_migrations (tag) VALUES (?)').run(migration.name)
+  db.exec('SAVEPOINT local_upgrade')
+  try {
+    const applied = new Set(db.prepare('SELECT tag FROM local_migrations').all().map(row => row.tag))
+    for (const migration of migrations()) {
+      if (applied.has(migration.name)) continue
+      // The original local preview shipped limits before the collaboration tables.
+      if (migration.name === '0004_limits_indexes' && applied.has('0001_limits_indexes')) {
+        db.exec(`SELECT updated FROM board_requests INDEXED BY board_requests_owner LIMIT 0;
+          SELECT updated FROM board_requests INDEXED BY board_requests_open LIMIT 0;
+          SELECT created, updated FROM board_offers INDEXED BY board_offers_maker LIMIT 0;
+          SELECT account, day, kind, count FROM board_limits LIMIT 0;`)
+      } else {
+        for (const part of migration.sql.split('--> statement-breakpoint')) if (part.trim()) db.exec(part)
+      }
+      db.prepare('INSERT INTO local_migrations (tag) VALUES (?)').run(migration.name)
+    }
+    db.exec('RELEASE local_upgrade')
+  } catch (error) {
+    db.exec('ROLLBACK TO local_upgrade; RELEASE local_upgrade')
+    throw error
   }
   return db
 }

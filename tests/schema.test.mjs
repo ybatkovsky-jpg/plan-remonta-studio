@@ -43,3 +43,29 @@ test('на одну работу нельзя иметь две активные
   assert.throws(() => publish('job-2', 'accepted'), /UNIQUE/)
   publish('job-2', 'closed')
 })
+
+test('локальная база со старым номером обновления лимитов сохраняет данные при повторном запуске', () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec('CREATE TABLE local_migrations (tag TEXT PRIMARY KEY NOT NULL)')
+  for (const index of [0, 4, 1, 2, 3]) {
+    const migration = migrations()[index]
+    db.exec(migration.sql)
+    db.prepare('INSERT INTO local_migrations VALUES (?)').run(index === 4 ? '0001_limits_indexes' : migration.name)
+  }
+  db.exec("INSERT INTO board_limits VALUES ('test', '2026-12-11', 'message', 7)")
+  applyMigrations(db)
+  applyMigrations(db)
+  assert.equal(db.prepare('SELECT count FROM board_limits').get().count, 7)
+  assert.ok(db.prepare("SELECT 1 FROM local_migrations WHERE tag='0004_limits_indexes'").get())
+  db.prepare('SELECT seen_at FROM board_offers')
+  db.close()
+})
+
+test('неполное обновление локальной базы откатывается целиком', () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec("CREATE TABLE local_migrations (tag TEXT PRIMARY KEY NOT NULL); INSERT INTO local_migrations VALUES ('0001_limits_indexes')")
+  assert.throws(() => applyMigrations(db), /no such (index|column)/)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='board_requests'").get().n, 0)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM local_migrations').get().n, 1)
+  db.close()
+})
