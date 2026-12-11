@@ -579,7 +579,7 @@ function openApartmentPlanner() {
     '<button type="button" class="button" data-undo>Отменить действие</button></div>' +
     '<div class="planner-workspace">' +
     '<div class="planner-sheet"><svg class="planner-board" tabindex="0" aria-label="Чертёж квартиры" aria-describedby="planner-hint"></svg>' +
-    '<div class="planner-view"><span data-plan-view></span><span>Перенос плана: тяните фон левой кнопкой или любое место правой.</span><div>' +
+    '<div class="planner-view"><span data-plan-view></span><span>Мышь: тяните фон левой кнопкой или любое место правой. На экране: двигайте план и меняйте масштаб двумя пальцами.</span><div>' +
     '<button type="button" class="button" data-pan aria-pressed="false">Двигать план</button>' +
     '<button type="button" class="button" data-zoom="out" aria-label="Отдалить">−</button>' +
     '<button type="button" class="button" data-zoom="in" aria-label="Приблизить">+</button>' +
@@ -696,6 +696,8 @@ function openApartmentPlanner() {
   let visibleWidth, visibleHeight
   let panMode = false
   let panGesture = null
+  const touches = new Map()
+  let pinch = null, suppressTouchEdit = false
 
   function setPanMode(enabled) {
     panMode = enabled
@@ -1346,8 +1348,59 @@ function openApartmentPlanner() {
     return joined
   }
 
+  function touchCenter(a,b){
+    return { clientX:(a.clientX+b.clientX)/2, clientY:(a.clientY+b.clientY)/2 }
+  }
+  function trackTouchStart(event){
+    if(event.pointerType!=='touch')return false
+    touches.set(event.pointerId,event)
+    if(touches.size < 2 && !suppressTouchEdit)return false
+    event.preventDefault()
+    board.setPointerCapture(event.pointerId)
+    if(suppressTouchEdit)return true
+    suppressTouchEdit = true
+    if(drag?.changes)draft.rooms = drag.rooms
+    drag = panGesture = null
+    board.classList.remove('is-pan-dragging')
+    const [[aId,a],[bId,b]] = touches
+    const center = touchCenter(a,b)
+    pinch = { aId,bId,center,anchor:boardPoint(center),view:{...view},scale:board.getScreenCTM().a,
+      distance:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)) }
+    draw()
+    return true
+  }
+  function moveTouch(event){
+    if(event.pointerType!=='touch' || !touches.has(event.pointerId))return false
+    touches.set(event.pointerId,event)
+    if(!suppressTouchEdit)return false
+    if(!pinch)return true
+    const {aId,bId,center,anchor,scale,distance,view:initialView} = pinch
+    const a=touches.get(aId), b=touches.get(bId)
+    const next=touchCenter(a,b)
+    const span=Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))
+    const factor=Math.max(1/initialView.width,Math.min(220/initialView.width,distance/span))
+    view = {
+      x:anchor.x+(initialView.x-anchor.x-(next.clientX-center.clientX)/scale)*factor,
+      y:anchor.y+(initialView.y-anchor.y-(next.clientY-center.clientY)/scale)*factor,
+      width:initialView.width*factor,height:initialView.height*factor,
+    }
+    draw()
+    return true
+  }
+  function finishPointer(event,cancelled=false){
+    if(event.pointerType==='touch'){
+      touches.delete(event.pointerId)
+      if(suppressTouchEdit){
+        if(pinch?.aId===event.pointerId || pinch?.bId===event.pointerId)pinch=null
+        if(!touches.size)suppressTouchEdit=false
+        return
+      }
+    }
+    finishDrag(event,cancelled)
+  }
+
   board.addEventListener('pointerdown', (event) => {
-    if (drag || panGesture) return
+    if (trackTouchStart(event) || drag || panGesture) return
     if (![0, 1, 2].includes(event.button)) return
     event.preventDefault()
     board.focus({ preventScroll: true })
@@ -1449,6 +1502,7 @@ function openApartmentPlanner() {
 
   board.addEventListener('pointerleave', () => preview.setAttribute('visibility', 'hidden'))
   board.addEventListener('pointermove', (event) => {
+    if (moveTouch(event)) return
     if (panGesture) {
       if (panGesture.pointer !== event.pointerId) return
       if (!panGesture.moved && Math.hypot(event.clientX - panGesture.x, event.clientY - panGesture.y) < 4) return
@@ -1519,9 +1573,9 @@ function openApartmentPlanner() {
     }
     render()
   }
-  board.addEventListener('pointerup', finishDrag)
-  board.addEventListener('pointercancel', (event) => finishDrag(event, true))
-  board.addEventListener('lostpointercapture', (event) => finishDrag(event, true))
+  board.addEventListener('pointerup', event=>finishPointer(event))
+  board.addEventListener('pointercancel', event=>finishPointer(event,true))
+  board.addEventListener('lostpointercapture', event=>finishPointer(event,true))
   board.addEventListener('contextmenu', (event) => event.preventDefault())
   board.addEventListener('keydown', (event) => {
     if (panMode) return
