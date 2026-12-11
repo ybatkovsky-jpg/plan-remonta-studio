@@ -1,11 +1,18 @@
 // Start a dedicated Chromium session, then pass its local CDP URL as the first argument.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, mkdtempSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
+import { networkInterfaces, tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { profileData, requestData, offerData } from '../tests/helpers.mjs'
 
+const preview = process.argv.find(arg=>arg.startsWith('--preview='))?.slice('--preview='.length)
+const host = preview || '127.0.0.1'
+if(preview){
+  const local = Object.values(networkInterfaces()).flat().some(info=>info?.family==='IPv4' && info.address===host)
+  const privateAddress = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(host)
+  assert.ok(local && privateAddress,'Choose a local private IPv4 address for the pilot.')
+}
 const endpoint = new URL(process.argv[2] || 'ws://127.0.0.1:9222')
 assert.ok(['127.0.0.1','localhost','[::1]'].includes(endpoint.hostname),'Use a dedicated local Chromium session.')
 const debug = 'http://' + endpoint.host
@@ -46,11 +53,33 @@ const click=selector=>ev('document.querySelector('+JSON.stringify(selector)+').c
 const choose=(selector,value)=>ev('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');e.value='+JSON.stringify(value)+';e.dispatchEvent(new Event("change"))})()')
 const mouse=(type,x,y)=>call('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1})
 const folder=mkdtempSync(join(tmpdir(),'plan-pilot-'))
-symlinkSync(resolve('dist'),join(folder,'dist'),process.platform==='win32'?'junction':'dir')
-const server=spawn(process.execPath,[resolve('scripts/dev.mjs'),'--built'],{
-  cwd:folder,env:{...process.env,PORT:'0',DEV_BIND:'127.0.0.1'},windowsHide:true,
-})
+if(preview)cpSync(resolve('dist'),join(folder,'dist'),{recursive:true})
+else symlinkSync(resolve('dist'),join(folder,'dist'),process.platform==='win32'?'junction':'dir')
+function startServer(bind){
+  return spawn(process.execPath,[resolve('scripts/dev.mjs'),'--built'],{
+    cwd:folder,env:{...process.env,PORT:'0',DEV_BIND:bind},windowsHide:true,
+  })
+}
+function serverAddress(process, bind){
+  return new Promise((ok,fail)=>{
+    let log=''
+    const timeout=setTimeout(()=>fail(Error('Pilot server did not start')),10000)
+    process.stderr.on('data',chunk=>globalThis.process.stderr.write(chunk))
+    process.once('exit',code=>{clearTimeout(timeout);fail(Error('Pilot server exited with code '+code))})
+    process.stdout.on('data',chunk=>{
+      log=(log+chunk).slice(-2000)
+      const port=/localhost:(\d+)\//.exec(log)?.[1]
+      if(port){clearTimeout(timeout);ok('http://'+bind+':'+port)}
+    })
+  })
+}
+function stopServer(child){
+  if(child.exitCode!==null || child.signalCode!==null)return Promise.resolve()
+  return new Promise(resolve=>{child.once('exit',resolve);child.kill()})
+}
+let server=startServer('127.0.0.1')
 let origin
+let previewReady=false
 const api=async(user,path,body)=>{
   const response=await fetch(origin+'/api/'+path,{method:body?'POST':'GET',headers:{Origin:origin,Cookie:'dev_account='+user,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})
   assert.equal(response.status,200,await response.clone().text());return response.json()
@@ -69,17 +98,7 @@ async function signin(user){
   throw Error('Login failed')
 }
 try{
-origin=await new Promise((ok,fail)=>{
-  let log=''
-  const timeout=setTimeout(()=>fail(Error('Pilot server did not start')),10000)
-  server.stderr.on('data',chunk=>process.stderr.write(chunk))
-  server.once('exit',code=>{clearTimeout(timeout);fail(Error('Pilot server exited with code '+code))})
-  server.stdout.on('data',chunk=>{
-    log=(log+chunk).slice(-2000)
-    const port=/localhost:(\d+)\//.exec(log)?.[1]
-    if(port){clearTimeout(timeout);ok('http://127.0.0.1:'+port)}
-  })
-})
+origin=await serverAddress(server,'127.0.0.1')
 await call('Runtime.enable')
 await api('master','board/profile',profileData());await api('owner','board/publish',requestData())
 const id=(await api('master','board')).available[0].id
@@ -188,6 +207,7 @@ await ev('dialog.close(); state.active='+JSON.stringify(projectId)+'; page="proj
 await click('[data-work-sheets]')
 await choose('[data-archive]','rev1')
 await click('[data-album]')
+await ev('document.querySelectorAll("[name=album-page]").forEach(input=>{input.checked=["layout","power"].includes(input.value)})')
 const availableTabs=async()=>await (await fetch(debug+'/json/list')).json()
 const existing=new Set((await availableTabs()).map(tab=>tab.id))
 await click('[data-album-options] button')
@@ -220,6 +240,7 @@ for(const field of ['attachment','album']){
  const {nodeId}=await call('DOM.querySelector',{nodeId:root,selector:'input[name='+field+']'})
  await call('DOM.setFileInputFiles',{nodeId,files:[pdfPath]})
 }
+await choose('input[name=sheet]','2')
 await click('dialog form > button.primary')
 for(let i=0;i<80;i++){await pause(100);if(await ev('!!document.querySelector("[data-plan-history]")'))break}
 assert.equal(await ev('document.querySelectorAll("[data-plan-history] option").length'),2,await ev('document.querySelector("#toast").textContent'))
@@ -227,6 +248,7 @@ await signin('master')
 await ev('refreshMarket()')
 await ev('pinMap('+record+')')
 assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),0)
+assert.match(await ev('dialog.innerText'),/Страница 2 из /)
 const current=await ev('document.querySelector("[data-plan-history]").value')
 assert.notEqual(current,uploaded.revisionKey)
 const download=await ev('document.querySelector("a[href*=plan-album]").href')
@@ -272,9 +294,45 @@ assert.equal(await status('plan?request='+id+'&revision='+uploaded.revisionKey),
 console.log('PASS owner revoked from archive, closed both plans and PDF, restored original links')
 assert.deepEqual(errors,[])
 console.log('PASS mobile master, opt-out='+optOut+', outsider 403, revision only')
+if(preview){
+  const states=await ev('({owner:state, master:{...initial,user:{name:"Мастер пилота",role:"Мастер",id:"pilot-master"}}})')
+  // Seed the two demonstration roles on a fresh phone. The HTTP preview uses only the test data.
+  writeFileSync(join(folder,'dist','pilot-start.html'),
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+    '<title>Пилот планировщика</title><p role="status">Открываем тестовую заявку…</p>'+
+    '<script src="/pilot-start.js" defer></script>')
+  writeFileSync(join(folder,'dist','pilot-start.js'), `
+    const states=${JSON.stringify(states)}
+    const role=new URLSearchParams(location.search).get('role')
+    async function enter(){
+      const response=await fetch('/api/work/index',{cache:'no-store'})
+      if(!response.ok || !Object.hasOwn(states,role))throw Error('Сначала откройте ссылку входа для участника пилота.')
+      const {owner}=await response.json()
+      const key='remont-cloud:'+owner
+      if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(states[role]))
+      location.replace('/workspace.html?open=board')
+    }
+    enter().catch(error=>{document.querySelector('[role=status]').textContent=error.message})
+  `)
+}
+previewReady=Boolean(preview)
 }finally{
   ws.close()
-  server.kill()
-  await fetch(debug+'/json/close/'+page.id)
-  console.log('Pilot files kept in '+folder)
+  await stopServer(server)
+  try { await fetch(debug+'/json/close/'+page.id) }
+  finally { console.log('Pilot files kept in '+folder) }
+}
+if(previewReady){
+  server=startServer(host)
+  try {
+    origin=await serverAddress(server,host)
+    console.log('Мастер · '+origin+'/__signin?as=master&return_to=%2Fpilot-start.html%3Frole%3Dmaster')
+    console.log('Заказчик · '+origin+'/__signin?as=owner&return_to=%2Fpilot-start.html%3Frole%3Downer')
+    console.log('Для остановки нажмите Ctrl+C.')
+    await new Promise(resolve=>{
+      process.once('SIGINT',()=>server.kill())
+      process.once('SIGTERM',()=>server.kill())
+      server.once('exit',resolve)
+    })
+  } finally { await stopServer(server) }
 }
