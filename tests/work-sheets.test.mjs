@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -297,4 +297,43 @@ test('обмерный лист и итоговый план показываю�
   assert.equal(labels().length,4)
   model.drawWorkSheet(svg,plan,survey(),'build')
   assert.equal(labels().length,0)
+})
+
+test('новая дверь учитывает углы обеих комнат, обратное направление и занятые участки',()=>{
+  const plan=survey(), [kitchen]=plan.rooms,[a,b]=kitchen.points
+  const hall={id:'hall',name:'Прихожая',closed:true,height:2.7,
+    points:[b,a,{x:0,y:-2,node:'h0'},{x:4,y:-2,node:'h1'}]}
+  plan.rooms.push(hall)
+  plan.wallWidths={'h0|n0':300,'n1|n2':400}
+  plan.wallSides={'h0|n0':'n0','n1|n2':'n1'}
+  const bounds=model.plannerOpeningBounds(plan,plan.rooms,a,b)
+  assert.equal(bounds.start,.3)
+  assert.equal(bounds.end,3.6)
+  assert.ok(Math.abs(model.plannerFreeOpening(bounds,[],.9)-.45)<1e-8)
+  assert.equal(model.plannerFreeOpening(bounds,[[.3,2.7]],.9),2.7)
+  assert.equal(model.plannerFreeOpening(bounds,[[.3,2.71]],.9),null)
+  const check=()=>model.plannerCheckOpenings(plan.rooms,plan.openings,plan)
+  const door=plan.openings[0]
+  Object.assign(door,{kind:'door',offset:.25,w:.9})
+  assert.throws(check,/Дверь П1.*Прихожая.*50 мм/)
+  door.offset=.3
+  check()
+  Object.assign(door,{from:b.node,to:a.node,offset:.2})
+  assert.throws(check,/Кухня.*200 мм/)
+  door.offset=.4
+  check()
+  hall.points.reverse()
+  check()
+})
+test('старые проёмы можно исправлять по одному, сохранение проверяет все углы',()=>{
+  const plan=survey()
+  plan.wallWidths={'n0|n3':1000,'n1|n2':400}
+  plan.openings.push({...plan.openings[0],id:'second',offset:2.8})
+  const check=id=>model.plannerCheckOpenings(plan.rooms,plan.openings,plan,id)
+  assert.throws(()=>check(),/Окно П1.*100 мм/)
+  plan.openings[0].offset=.5
+  check('window')
+  assert.throws(()=>check(),/Окно П2.*200 мм/)
+  plan.openings[1].offset=2.6
+  check()
 })

@@ -9,9 +9,7 @@ function wallApertures(plan,room,a,b){
 }
 // a and b follow the wall numbering convention on the plan (left to right, or top to bottom).
 function roomOpeningOffsets(plan,room,face,a,b){
-  const axisLength=length2d(a,b)
-  const project=p=>((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/axisLength
-  const start=Math.min(project(face.start),project(face.end)),end=start+face.length
+  const {start,end}=plannerFaceInterval(face,a,b)
   const cuts=wallApertures(plan,room,a,b).map(cut=>{
     const before=cut.start-start,after=end-cut.end
     const fits=before>=-1e-8 && after>=-1e-8

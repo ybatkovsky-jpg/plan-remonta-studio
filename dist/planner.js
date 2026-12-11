@@ -229,7 +229,7 @@ function splitPlannerWall(plan, a, b, distance, node) {
     return { ...item, from: node, offset: Math.max(0, item.offset - cut) }
   }
   const openings = plan.openings.map(o => reanchor(o, o.w))
-  plannerCheckOpenings(rooms, openings)
+  plannerCheckOpenings(rooms, openings, { wallWidths, wallSides })
   const fixtures = (plan.fixtures || []).map(f => reanchor(f, 0))
   return { ...plan, rooms, openings, fixtures, wallWidths, wallSides }
 }
@@ -267,7 +267,36 @@ function plannerOpeningInterval(other, opening, length) {
   return null
 }
 
-function plannerCheckOpenings(rooms, openings) {
+// Coordinates along the opening's stored direction, including reversed room traversal.
+function plannerFaceInterval(face, a, b) {
+  const length = length2d(a, b)
+  const along = p => ((p.x-a.x)*(b.x-a.x) + (p.y-a.y)*(b.y-a.y)) / length
+  const start = Math.min(along(face.start), along(face.end))
+  return { start, end: start + face.length }
+}
+
+function plannerOpeningBounds(layout, attached, from, to, cache = new Map()) {
+  const key = plannerWallKey(from, to)
+  const faces = attached.map(room => {
+    if (!cache.has(room)) cache.set(room, plannerRoomFaces(room, layout.wallWidths, layout.wallSides))
+    const face = cache.get(room).find(f => f.key === key)
+    return { room, ...plannerFaceInterval(face, from, to) }
+  })
+  return { faces, start: Math.max(0, ...faces.map(f => f.start)), end: Math.min(length2d(from, to), ...faces.map(f => f.end)) }
+}
+
+function plannerFreeOpening(bounds, occupied, width) {
+  let start = bounds.start
+  for (const [next, end] of [...occupied, [bounds.end, bounds.end]]) {
+    const last = Math.min(next, bounds.end) - width
+    if (last >= start - 1e-8) return Math.max(start, Math.min(start + 0.15, last))
+    start = Math.max(start, end)
+  }
+  return null
+}
+
+function plannerCheckOpenings(rooms, openings, layout, editedId) {
+  const cache = new Map()
   for (const [index, opening] of openings.entries()) {
     const attached = plannerWallRooms(rooms, opening)
     if (!attached.length) throw Error('Проём потерял стену. Сначала удалите проём.')
@@ -279,6 +308,17 @@ function plannerCheckOpenings(rooms, openings) {
       throw Error('Укажите ширину и высоту от 0,1 м и отступ от начала стены.')
     }
     if (offset + w > length + 0.00001) throw Error('Проём не помещается на стене. Измените отступ или ширину.')
+    if (layout && (editedId === undefined || editedId === opening.id)) {
+      const { faces } = plannerOpeningBounds(layout, attached, from, to, cache)
+      for (const face of faces) {
+        const overlap = Math.max(face.start - offset, offset + w - face.end)
+        if (overlap > 1e-8) {
+          const kind = opening.kind === 'door' ? 'Дверь' : 'Окно'
+          throw Error(kind + ' П' + (index + 1) + ' выходит за внутренний угол комнаты «' + face.room.name +
+            '» на ' + Math.ceil(overlap * 1000 - 1e-6) + ' мм. Измените отступ или ширину проёма.')
+        }
+      }
+    }
     const sill = opening.kind === 'window' ? opening.sill ?? 0 : 0
     if (!Number.isFinite(sill) || sill < 0) throw Error('Проверьте высоту подоконника.')
     if (attached.some((room) => h + sill > room.height + 0.00001)) throw Error('Высота проёма превышает высоту комнаты.')
@@ -419,7 +459,9 @@ function openApartmentPlanner() {
     '<div><label>Ширина, м<input name="opening-width" type="number" step="any"></label>' +
     '<label>Высота, м<input name="opening-height" type="number" step="any"></label></div>' +
     '<label data-window-sill>Подоконник от пола, м<input name="opening-sill" type="number" min="0" step="any" placeholder="Не измерен"></label>' +
-    '<label data-opening-offset>Отступ, м<input name="opening-offset" type="number" step="any"></label>' +
+    '<label>От какого угла<select name="opening-anchor"><option value="from"></option><option value="to"></option></select></label>' +
+    '<label data-opening-offset>От угла до края, м<input name="opening-offset" type="number" step="any"></label>' +
+    '<small data-opening-clearance></small>' +
     '<label>Примечание к проёму<input name="opening-note" maxlength="250" placeholder="Например, уточнить высоту подоконника"></label>' +
     '<label data-door-swing>Открывание<select name="opening-swing"><option value="1">В одну сторону</option><option value="-1">В другую сторону</option></select></label>' +
     '<button type="button" class="button" data-update-opening>Применить размеры</button>' +
@@ -451,7 +493,7 @@ function openApartmentPlanner() {
         if (room.closed) measure(room)
       }
       const openings = opening() ? editedOpenings() : draft.openings
-      plannerCheckOpenings(draft.rooms, openings)
+      plannerCheckOpenings(draft.rooms, openings, draft)
       const names = draft.rooms.filter((room) => room.closed).map((room) => room.name.trim().toLowerCase())
       if (new Set(names).size !== names.length) throw Error('Для сметы у каждой замкнутой комнаты должно быть своё название.')
       return { ...draft, openings }
@@ -477,6 +519,22 @@ function openApartmentPlanner() {
   const openingWidth = get('[name=opening-width]')
   const openingHeight = get('[name=opening-height]')
   const openingOffset = get('[name=opening-offset]')
+  const openingAnchor = get('[name=opening-anchor]')
+  let activeFace
+  function showOpeningClearance() {
+    const other = activeFace.end - activeFace.start - openingWidth.valueAsNumber - openingOffset.valueAsNumber
+    const hint = get('[data-opening-clearance]')
+    const overlap = -Math.min(openingOffset.valueAsNumber, other)
+    if (!Number.isFinite(other)) hint.textContent = 'Введите ширину и отступ.'
+    else if (overlap > 1e-8) hint.textContent = 'Проём выходит за угол на ' + Math.ceil(overlap * 1000 - 1e-6) + ' мм.'
+    else hint.textContent = 'До другого угла ' + rnd(other) + ' м. Внутренняя длина ' + rnd(activeFace.end - activeFace.start) + ' м.'
+  }
+  openingAnchor.onchange = () => {
+    const other = activeFace.end - activeFace.start - openingWidth.valueAsNumber - openingOffset.valueAsNumber
+    if (Number.isFinite(other)) openingOffset.value = Number(other.toFixed(10))
+    showOpeningClearance()
+  }
+  openingWidth.oninput = openingOffset.oninput = showOpeningClearance
   const openingSwing = get('[name=opening-swing]')
   const opening = () => draft.openings.find((item) => item.id === selectedOpening)
   const measure = (entry, layout = draft) => repairGeometry.measuredRoom({
@@ -887,12 +945,19 @@ function openApartmentPlanner() {
       get('[data-window-sill]').hidden = currentOpening.kind !== 'window'
       get('[name=opening-sill]').value = currentOpening.sill ?? ''
       openingHeight.value = currentOpening.h
-      openingOffset.value = currentOpening.offset
       get('[name=opening-note]').value=currentOpening.surveyNote||''
       openingSwing.value = currentOpening.swing
       get('[data-door-swing]').hidden = currentOpening.kind !== 'door'
-      const start = current?.points.findIndex((point) => point.node === currentOpening.from)
-      get('[data-opening-offset]').firstChild.textContent = start >= 0 ? 'От точки ' + (start + 1) + ', м' : 'От начала стены, м'
+      const from = current.points.findIndex(point => point.node === currentOpening.from)
+      const to = current.points.findIndex(point => point.node === currentOpening.to)
+      activeFace = plannerOpeningBounds(draft, [current], current.points[from], current.points[to]).faces[0]
+      if (openingAnchor.dataset.opening !== currentOpening.id) openingAnchor.value = 'from'
+      openingAnchor.dataset.opening = currentOpening.id
+      openingAnchor.options[0].textContent = 'Угол ' + (from + 1)
+      openingAnchor.options[1].textContent = 'Угол ' + (to + 1)
+      const gap = openingAnchor.value === 'to' ? activeFace.end - currentOpening.offset - currentOpening.w : currentOpening.offset - activeFace.start
+      openingOffset.value = Number(gap.toFixed(10))
+      showOpeningClearance()
     }
     const showWidth = selectedWall !== null && current?.closed && !calibration
     get('[data-wall-width-field]').hidden = !showWidth
@@ -1004,7 +1069,7 @@ function openApartmentPlanner() {
     } else {
       if (currentOpening) {
         title.textContent = currentOpening.kind === 'door' ? 'Выбрана дверь' : 'Выбрано окно'
-        hint.textContent = 'Размеры и отступ от указанной точки стены можно изменить в панели проёма.'
+        hint.textContent = 'Выберите номер внутреннего угла и укажите расстояние до ближайшего края проёма.'
       } else if (current && selectedWall !== null) {
         const start = current.points[selectedWall]
         const end = current.points[(selectedWall + 1) % current.points.length]
@@ -1057,7 +1122,7 @@ function openApartmentPlanner() {
     try {
       const closed = { ...current, closed: true }
       measure(closed)
-      plannerCheckOpenings(draft.rooms.map((entry) => entry === current ? closed : entry), draft.openings)
+      plannerCheckOpenings(draft.rooms.map((entry) => entry === current ? closed : entry), draft.openings, draft)
     } catch (error) {
       return message(error.message)
     }
@@ -1081,7 +1146,7 @@ function openApartmentPlanner() {
     }
     const rooms = draft.rooms.map((entry) => entry === current ? candidate : entry)
     try {
-      plannerCheckOpenings(rooms, draft.openings)
+      plannerCheckOpenings(rooms, draft.openings, draft)
     } catch (error) {
       return message(error.message)
     }
@@ -1314,7 +1379,7 @@ function openApartmentPlanner() {
     }
     const candidate = plannerMoveNodes(draft.rooms, changes)
     try {
-      plannerCheckOpenings(candidate, draft.openings)
+      plannerCheckOpenings(candidate, draft.openings, draft)
       for (const [index, entry] of candidate.entries()) {
         if (entry === draft.rooms[index]) continue
         if (entry.points.some((point, i) => entry.points.slice(i + 1).some((next) => length2d(point, next) < 0.02))) {
@@ -1343,13 +1408,14 @@ function openApartmentPlanner() {
     applyNodeMove(new Map([[point.node, next]]))
   }
 
-  function storeOpenings(items, id) {
+  function storeOpenings(items, id, pending) {
     try {
-      plannerCheckOpenings(draft.rooms, items)
+      plannerCheckOpenings(draft.rooms, items, pending || draft, id)
     } catch (error) {
       return message(error.message)
     }
     remember()
+    if (pending) Object.assign(draft, pending)
     draft.openings = items
     selectedOpening = id
     selectedWall = selected = null
@@ -1361,6 +1427,12 @@ function openApartmentPlanner() {
     const entry = room()
     if (!entry?.closed || selectedWall === null || calibration) return
     if (draft.openings.length >= 100) return message('На плане можно добавить до 100 проёмов.')
+    if (lengthInput.value !== lengthInput.defaultValue) return message('Сначала примените длину стены.')
+    let pending
+    try {
+      pending = pendingWallLayout()
+      if (pending) validateWallLayout(pending.wallWidths, pending.wallSides)
+    } catch (error) { return message(error.message) }
     const from = entry.points[selectedWall]
     const to = entry.points[(selectedWall + 1) % entry.points.length]
     const length = length2d(from, to)
@@ -1368,20 +1440,14 @@ function openApartmentPlanner() {
     const base = { from: from.node, to: to.node }
     const occupied = draft.openings.map((item) => plannerOpeningInterval(item, base, length))
       .filter(Boolean).sort((a, b) => a[0] - b[0])
-    let offset = 0.15
-    for (const [start, end] of occupied) {
-      if (offset + w <= start) break
-      offset = Math.max(offset, Math.ceil(end * 100 + 1) / 100)
-    }
-    if (offset + w > length) {
-      if (occupied.length || w > length) return message('На стене не хватает места для проёма стандартной ширины.')
-      offset = 0
-    }
+    const bounds = plannerOpeningBounds(pending || draft, plannerWallRooms(draft.rooms, base), from, to)
+    const offset = plannerFreeOpening(bounds, occupied, w)
+    if (offset === null) return message('Между внутренними углами и другими проёмами нет свободного участка шириной ' + w + ' м.')
     const item = {
       ...base, id: uid(), kind, w, offset,
       h: kind === 'door' ? 2.1 : 1.4, swing: 1, inside: plannerWinding(entry.points),
     }
-    storeOpenings([...draft.openings, item], item.id)
+    storeOpenings([...draft.openings, item], item.id, pending)
   }
 
   function deleteOpening() {
@@ -1395,9 +1461,14 @@ function openApartmentPlanner() {
     const item = opening()
     const updated = {
       ...item, w: openingWidth.valueAsNumber, h: openingHeight.valueAsNumber,
-      offset: openingOffset.valueAsNumber, swing: Number(openingSwing.value),
+      offset: openingAnchor.value === 'to'
+        ? activeFace.end - openingOffset.valueAsNumber - openingWidth.valueAsNumber
+        : activeFace.start + openingOffset.valueAsNumber,
+      swing: Number(openingSwing.value),
       surveyNote:get('[name=opening-note]').value.trim(),
     }
+    if (Math.abs(updated.offset - item.offset) < 1e-9) updated.offset = item.offset
+    if (Math.abs(updated.offset) < 1e-9) updated.offset = 0
     const sill = get('[name=opening-sill]')
     if (item.kind === 'window') updated.sill = sill.value === '' ? null : sill.valueAsNumber
     return draft.openings.map((entry) => entry === item ? updated : entry)
@@ -1447,6 +1518,7 @@ function openApartmentPlanner() {
     doc.head.append(css)
   }
   function validateWallLayout(next, sides) {
+    plannerCheckOpenings(draft.rooms, draft.openings, { wallWidths: next, wallSides: sides })
     for (const r of draft.rooms.filter((r) => r.closed)) {
       const points = plannerInsidePoints(r, next, sides)
       const stats = polygonStats(points, 1)
@@ -1482,6 +1554,7 @@ function openApartmentPlanner() {
     if (!entry?.closed || selectedWall === null) return
     const key = plannerWallKey(entry.points[selectedWall], entry.points[(selectedWall + 1) % entry.points.length])
     const input = get('[name=wall-width]')
+    input.setCustomValidity('')
     const value = input.valueAsNumber
     const old = draft.wallWidths || {}
     try {
@@ -1505,7 +1578,7 @@ function openApartmentPlanner() {
   }
   function applyWallWidth() {
     const layout = pendingWallLayout()
-    if (!layout) return
+    if (!layout) return message()
     try {
       commitWallLayout(layout.wallWidths, layout.wallSides)
     } catch (error) {
@@ -1642,7 +1715,7 @@ function openApartmentPlanner() {
       const points = plannerNeighborPoints(layout, current, selectedWall, depth, uid)
       const entry = { id: uid(), name: nextRoomName(), height: current.height, points, closed: true }
       const metrics = measure(entry, layout)
-      plannerCheckOpenings([...draft.rooms, entry], draft.openings)
+      plannerCheckOpenings([...draft.rooms, entry], draft.openings, layout)
       remember()
       if (pending) Object.assign(draft, pending)
       draft.rooms.push(entry)

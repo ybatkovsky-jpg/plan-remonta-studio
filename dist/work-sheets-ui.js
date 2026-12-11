@@ -341,6 +341,8 @@ function openWorkSheets() {
   get('[data-sheet-room]').onchange=e=>{roomId=e.target.value;selected='';render()}
   get('[data-archive]').onchange=e=>{archive=archives.find(a=>a.id===e.target.value)||null;comparisonId='';selected='';report('');render()}
   get('[data-issue]').onclick=()=>{
+    try { plannerCheckOpenings(plan.rooms,plan.openings,plan) }
+    catch(error) { return report(error.message) }
     const version=archives.length+1
     archives.push({id:uid(),title:'Ревизия '+version+' · '+variantName,date:new Date().toISOString(),plan:compactSheetPlan(plan),base:compactSheetPlan(base),workRows:structuredClone(workRows())})
     archive=archives.at(-1);render();report('Ревизия подготовлена. Нажмите «Сохранить листы», чтобы оставить её в проекте.')
