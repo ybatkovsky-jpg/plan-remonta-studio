@@ -114,13 +114,24 @@ function plannerWallCorners(room, widths = {}, sides, outer = false) {
     const cross = prev.dx * next.dy - prev.dy * next.dx
     if (Math.abs(cross) < 1e-8) return length2d(a, b) < 1e-8 ? [a] : [a, b]
     const t = ((b.x - a.x) * next.dy - (b.y - a.y) * next.dx) / cross
+    // Стык почти прямой стены, где меняется толщина: грани пересекаются далеко за пределами
+    // соседних стен, и контур «исчезал», хотя толстая стена просто заканчивается у стыка —
+    // так же, как на строго прямом участке выше.
+    if (prev.dx * next.dx + prev.dy * next.dy > 0.866) {
+      const along = ((a.y - b.y) * prev.dx - (a.x - b.x) * prev.dy) / cross
+      if (Math.abs(t) > length2d(ring[(i + edges.length - 1) % edges.length], p) + 0.001 ||
+          Math.abs(along) > length2d(p, ring[(i + 1) % ring.length]) + 0.001) {
+        return length2d(a, b) < 1e-8 ? [a] : [a, b]
+      }
+    }
     return [{ x: a.x + t * prev.dx, y: a.y + t * prev.dy }]
   })
   if (outer) return corners
   for (const [i, edge] of edges.entries()) {
     const a = corners[i].at(-1), b = corners[(i + 1) % corners.length][0]
     if ((b.x - a.x) * edge.dx + (b.y - a.y) * edge.dy < 0.001) {
-      throw Error('При такой толщине внутренний контур комнаты исчезает.')
+      const from = ring[i], to = ring[(i + 1) % ring.length]
+      throw plannerShortWall(room, i, length2d(from, to))
     }
   }
   return corners
@@ -134,6 +145,71 @@ function plannerWallBands(room, plan) {
     const points = [inside[i].at(-1), inside[next][0], outside[next][0], outside[i].at(-1)]
     return points.map(point => point.x + ',' + point.y).join(' ')
   })
+}
+
+// Контур схлопывается вдоль стены, которая короче отступов соседних стен на её концах. Сообщение
+// называет эту стену: «контур исчезает» не объясняло, какая стена мешает.
+function plannerWallLabel(room, index) {
+  return 'стена между углами ' + (index + 1) + ' и ' + ((index + 1) % room.points.length + 1) +
+    (room.name ? ' в комнате «' + room.name + '»' : '')
+}
+
+function plannerMetres(length) {
+  return String(Math.round(length * 100) / 100).replace('.', ',')
+}
+
+function plannerShortWall(room, index, length) {
+  const text = 'Толщина не помещается: ' + plannerWallLabel(room, index) + ' длиной ' + plannerMetres(length) + ' м.'
+  return Object.assign(Error(text), { plannerWall: { room, index, length } })
+}
+
+// Сообщение после неудачной толщины: какая стена мешает, какой предел и что делать. Стена короче
+// полуметра чаще всего — случайный угол, остальным хватает меньшей толщины.
+function plannerWidthFailure(wall, wanted, edited, limit) {
+  const own = edited.room === wall.room && edited.index === wall.index
+  return 'Толщина ' + wanted + ' мм не помещается: ' + plannerWallLabel(wall.room, wall.index) +
+    ' длиной всего ' + plannerMetres(wall.length) + ' м.' +
+    (limit > 0 ? ' Для ' + (own ? 'неё' : 'выбранной стены') + ' не больше ' + limit + ' мм.' : '') +
+    (wall.length < 0.5
+      ? ' Если один из углов ' + (wall.index + 1) + ' и ' + ((wall.index + 1) % wall.room.points.length + 1) +
+        ' поставлен случайно — выберите его и нажмите «Удалить точку».'
+      : ' Уменьшите толщину.')
+}
+
+// Наибольшая толщина стены, при которой внутренние контуры всех комнат ещё существуют.
+function plannerWallWidthLimit(rooms, widths, key, wanted, sides) {
+  const fits = (value) => {
+    try {
+      for (const room of rooms) plannerWallCorners(room, { ...widths, [key]: value }, sides)
+    } catch {
+      return false
+    }
+    return true
+  }
+  if (fits(wanted)) return wanted
+  let low = 0
+  for (let high = wanted - 1; low < high; ) {
+    const middle = Math.ceil((low + high) / 2)
+    if (fits(middle)) low = middle
+    else high = middle - 1
+  }
+  return low
+}
+
+// Самая короткая стена комнаты, если она коротка настолько, что похожа на случайный угол.
+function plannerShortWallNote(room) {
+  let shortest = null
+  for (const [index, from] of room.points.entries()) {
+    const to = room.points[(index + 1) % room.points.length]
+    const length = length2d(from, to)
+    if (!shortest || length < shortest.length) shortest = { index, length }
+  }
+  if (!shortest || shortest.length >= 0.3) return ''
+  return (
+    'Стена между углами ' + (shortest.index + 1) + ' и ' + ((shortest.index + 1) % room.points.length + 1) +
+    ' длиной всего ' + plannerMetres(shortest.length) +
+    ' м. Если один из этих углов поставлен случайно — выберите его и нажмите «Удалить точку».'
+  )
 }
 
 function plannerInsidePoints(room, widths, sides) {
@@ -1149,8 +1225,8 @@ function openApartmentPlanner() {
     remember()
     current.closed = true
     selected = null
-    message()
     render()
+    message(plannerShortWallNote(current))
   }
 
   function removePoint() {
@@ -1290,6 +1366,10 @@ function openApartmentPlanner() {
       return
     }
     if (current.points.length >= maxPlannerCorners) return message('Достигнут предел числа углов.')
+    // Клик рядом с первой точкой замыкает комнату: промах мимо маркера добавлял угол в нескольких
+    // сантиметрах от первого, и потом на этой стенке не помещалась никакая толщина.
+    if (current.points.length >= 3 && length2d(point, current.points[0]) <= 16 / board.getScreenCTM().a)
+      return closeRoom()
     const joined = closestCorner(point, current)
     const next = joined ? { ...joined } : { ...snapped(point), node: uid() }
     if (current.points.some((entry) => length2d(entry, next) < 0.02)) return message('Угол уже отмечен.')
@@ -1609,9 +1689,19 @@ function openApartmentPlanner() {
     try {
       commitWallLayout(layout.wallWidths, layout.wallSides)
     } catch (error) {
-      widthInput.setCustomValidity(error.message)
+      const wall = error.plannerWall
+      let text = error.message
+      if (wall) {
+        const entry = room()
+        const key = plannerWallKey(entry.points[selectedWall], entry.points[(selectedWall + 1) % entry.points.length])
+        const value = layout.wallWidths[key]
+        const closed = draft.rooms.filter(r => r.closed)
+        const limit = plannerWallWidthLimit(closed, draft.wallWidths, key, value, layout.wallSides)
+        text = plannerWidthFailure(wall, value, { room: entry, index: selectedWall }, limit)
+      }
+      widthInput.setCustomValidity(text)
       widthInput.reportValidity()
-      throw error
+      throw Error(text)
     }
     render()
   }

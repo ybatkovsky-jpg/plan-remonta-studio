@@ -56,6 +56,13 @@ const api=async(user,path,body)=>{
   assert.equal(response.status,200,await response.clone().text());return response.json()
 }
 const pause=ms=>new Promise(r=>setTimeout(r,ms))
+async function waitFor(expression, description){
+  for(let attempt=0;attempt<80;attempt++){
+    if(await ev(expression))return
+    await pause(125)
+  }
+  throw Error(description+' · '+await ev('document.querySelector("#toast")?.textContent || ""'))
+}
 async function signin(user){
   await call('Page.navigate',{url:origin+'/__signin?as='+user+'&return_to=/workspace.html'})
   for(let i=0;i<100;i++){await pause(100);try{if(await ev('location.origin==='+JSON.stringify(origin)+' && typeof pinMap==="function" && cloud.ready && !!cloud.owner'))return}catch{}}
@@ -248,16 +255,17 @@ console.log('PASS owner sent replacement PDF; master switched back to archived r
 assert.equal(await ev('document.querySelectorAll("[data-plan-access]").length'),0)
 await signin('owner');await ev('refreshMarket()')
 await ev('pinMap('+record+',false,'+JSON.stringify(uploaded.revisionKey)+')')
-const changeAccess=async()=>{
+const changeAccess=async(label)=>{
  await click('dialog details:has([data-plan-access]) summary')
- await click('[data-plan-access]');await pause(550)
+ await click('[data-plan-access]')
+ await waitFor('document.querySelector("[data-plan-access]")?.textContent === '+JSON.stringify(label),'Plan access did not change')
 }
-await changeAccess()
+await changeAccess('Вернуть доступ мастеру')
 assert.match(await ev('dialog.innerText'),/Доступ мастера закрыт/)
 assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),1)
 const status=async path=>(await fetch(origin+'/api/work/'+path,{headers:{Cookie:'dev_account=master'}})).status
 for(const path of ['plan?request='+id,'plan?request='+id+'&revision='+uploaded.revisionKey,'plan-album?request='+id+'&revision='+current])assert.equal(await status(path),403)
-await changeAccess()
+await changeAccess('Закрыть доступ мастеру')
 assert.match(await ev('dialog.innerText'),/Доступ мастера открыт/)
 assert.equal(await status('plan-album?request='+id+'&revision='+current),200)
 assert.equal(await status('plan?request='+id+'&revision='+uploaded.revisionKey),200)

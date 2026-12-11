@@ -7,12 +7,13 @@
 //
 // Данные лежат в .local/ и не попадают в git. Удалите папку, чтобы начать заново.
 import { createServer } from 'node:http'
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { networkInterfaces } from 'node:os'
 import { openBucket, openDatabase } from './local/bindings.mjs'
+import { workerLoader } from './local/worker-loader.mjs'
 
 const root = process.cwd()
 const dist = join(root, 'dist')
@@ -36,6 +37,15 @@ if (built) {
 const workerUrl = built
   ? pathToFileURL(join(root, '.local', 'server', 'index.mjs')).href
   : new URL('../worker/board.mjs', import.meta.url).href
+// Правки исходников воркера подхватываются без перезапуска; на каждый запрос модуль не пересоздаётся.
+const loadWorker = workerLoader(
+  built
+    ? [join(root, '.local', 'server', 'index.mjs')]
+    : readdirSync(join(root, 'worker'))
+        .filter((name) => name.endsWith('.mjs'))
+        .map((name) => join(root, 'worker', name)),
+  workerUrl,
+)
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -86,9 +96,11 @@ function signin(url) {
 
 function signInAs(url) {
   const as = (url.searchParams.get('as') ?? '').slice(0, 80)
+  // Выбор аккаунта запоминаем на 30 дней: без срока cookie живёт до закрытия браузера, и после
+  // перезапуска все вкладки показывают «Локальный кабинет».
   return text(302, '', 'text/plain', {
     Location: safeReturn(url),
-    'Set-Cookie': `dev_account=${encodeURIComponent(as)}; Path=/; HttpOnly; SameSite=Lax`,
+    'Set-Cookie': `dev_account=${encodeURIComponent(as)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`,
   })
 }
 
@@ -114,7 +126,7 @@ async function statik(url) {
   }
 }
 
-// Воркер импортируется заново на каждый запрос, поэтому его правки действуют без перезапуска.
+// Правки исходников воркера действуют без перезапуска: при изменении файла модуль пересоздаётся.
 async function api(req, res, url) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
@@ -128,7 +140,7 @@ async function api(req, res, url) {
   const account = /(?:^|;\s*)dev_account=([^;]*)/.exec(req.headers.cookie ?? '')
   if (account) headers.set('oai-authenticated-user-id', decodeURIComponent(account[1]))
   console.log('api', req.method, url.pathname + url.search, account ? 'as ' + decodeURIComponent(account[1]) : 'anonymous')
-  const { default: worker } = await import(workerUrl + '?t=' + Date.now())
+  const worker = await loadWorker()
   const init = { method: req.method, headers }
   if (chunks.length) init.body = Buffer.concat(chunks)
   else if (req.method !== 'GET' && req.method !== 'HEAD') init.body = ''
