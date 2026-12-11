@@ -138,7 +138,7 @@ async function api(req, res, url) {
   res.end(Buffer.from(await response.arrayBuffer()))
 }
 
-createServer((req, res) => {
+const server = createServer((req, res) => {
   const send = ([status, headers, body]) => {
     res.writeHead(status, headers)
     res.end(body)
@@ -150,7 +150,9 @@ createServer((req, res) => {
       send(text(500, 'Internal error', 'text/plain'))
     },
   )
-}).listen(port, () => {
+})
+server.listen(port, process.env.DEV_BIND, () => {
+  const { port } = server.address()
   console.log(`Локальная площадка: http://localhost:${port}/  (${built ? 'собранный воркер' : 'исходники'})`)
   console.log(`Кабинет:            http://localhost:${port}/workspace.html`)
   console.log(`Вход:               http://localhost:${port}/signin-with-chatgpt`)
@@ -159,5 +161,5 @@ createServer((req, res) => {
     .flat()
     .filter((net) => net?.family === 'IPv4' && !net.internal && net.address.startsWith('192.168.'))
     .map((net) => net.address)[0]
-  if (lan) console.log(`В локальной сети:   http://${lan}:${port}/`)
+  if (lan && !process.env.DEV_BIND) console.log(`В локальной сети:   http://${lan}:${port}/`)
 })

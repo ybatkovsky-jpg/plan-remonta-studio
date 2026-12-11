@@ -1,0 +1,272 @@
+// Start a dedicated Chromium session, then pass its local CDP URL as the first argument.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { resolve, join } from 'node:path'
+import { profileData, requestData, offerData } from '../tests/helpers.mjs'
+
+const endpoint = new URL(process.argv[2] || 'ws://127.0.0.1:9222')
+assert.ok(['127.0.0.1','localhost','[::1]'].includes(endpoint.hostname),'Use a dedicated local Chromium session.')
+const debug = 'http://' + endpoint.host
+const response = await fetch(debug+'/json/new?about:blank',{method:'PUT'})
+assert.ok(response.ok,'Could not create the pilot browser tab.')
+const page = await response.json()
+const ws = new WebSocket(page.webSocketDebuggerUrl)
+await new Promise((ok,fail)=>{ws.onopen=ok;ws.onerror=fail})
+let id=0
+const pending=new Map(), errors=[]
+ws.onmessage=({data})=>{
+  const message=JSON.parse(data)
+  if(message.id){
+    pending.get(message.id)?.(message)
+    pending.delete(message.id)
+  }else if(message.method==='Runtime.exceptionThrown'){
+    errors.push(message.params.exceptionDetails.exception?.description)
+  }
+}
+function call(method,params={}){
+  return new Promise((ok,fail)=>{
+    const callId=++id
+    const timeout=setTimeout(()=>{pending.delete(callId);fail(Error(method+' timed out'))},10000)
+    pending.set(callId,message=>{
+      clearTimeout(timeout)
+      if(message.error)fail(Error(message.error.message))
+      else ok(message.result)
+    })
+    ws.send(JSON.stringify({id:callId,method,params}))
+  })
+}
+async function ev(expression){
+  const result=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})
+  if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description)
+  return result.result.value
+}
+const click=selector=>ev('document.querySelector('+JSON.stringify(selector)+').click()')
+const choose=(selector,value)=>ev('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');e.value='+JSON.stringify(value)+';e.dispatchEvent(new Event("change"))})()')
+const mouse=(type,x,y)=>call('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1})
+const folder=mkdtempSync(join(tmpdir(),'plan-pilot-'))
+symlinkSync(resolve('dist'),join(folder,'dist'),process.platform==='win32'?'junction':'dir')
+const server=spawn(process.execPath,[resolve('scripts/dev.mjs'),'--built'],{
+  cwd:folder,env:{...process.env,PORT:'0',DEV_BIND:'127.0.0.1'},windowsHide:true,
+})
+let origin
+const api=async(user,path,body)=>{
+  const response=await fetch(origin+'/api/'+path,{method:body?'POST':'GET',headers:{Origin:origin,Cookie:'dev_account='+user,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})
+  assert.equal(response.status,200,await response.clone().text());return response.json()
+}
+const pause=ms=>new Promise(r=>setTimeout(r,ms))
+async function signin(user){
+  await call('Page.navigate',{url:origin+'/__signin?as='+user+'&return_to=/workspace.html'})
+  for(let i=0;i<100;i++){await pause(100);try{if(await ev('location.origin==='+JSON.stringify(origin)+' && typeof pinMap==="function" && cloud.ready && !!cloud.owner'))return}catch{}}
+  throw Error('Login failed')
+}
+try{
+origin=await new Promise((ok,fail)=>{
+  let log=''
+  const timeout=setTimeout(()=>fail(Error('Pilot server did not start')),10000)
+  server.stderr.on('data',chunk=>process.stderr.write(chunk))
+  server.once('exit',code=>{clearTimeout(timeout);fail(Error('Pilot server exited with code '+code))})
+  server.stdout.on('data',chunk=>{
+    log=(log+chunk).slice(-2000)
+    const port=/localhost:(\d+)\//.exec(log)?.[1]
+    if(port){clearTimeout(timeout);ok('http://127.0.0.1:'+port)}
+  })
+})
+await call('Runtime.enable')
+await api('master','board/profile',profileData());await api('owner','board/publish',requestData())
+const id=(await api('master','board')).available[0].id
+await api('master','board/offer',offerData({request:id}))
+await api('owner','board/accept',{request:id,offer:(await api('master','board')).sent[0].offer_id})
+
+await signin('owner')
+await ev(`(()=>{const pts=(coords)=>coords.map(([x,y])=>({x,y,node:'n'+x+'_'+y}))
+const rooms=[{id:'a',name:'Кухня',height:2.7,closed:true,points:pts([[0,0],[4,0],[4,3],[0,3]])},{id:'b',name:'Спальня',height:2.7,closed:true,points:pts([[4,0],[8,0],[8,3],[4,3]])}]
+const base={version:3,rooms,openings:[{id:'win',kind:'window',from:'n0_0',to:'n4_0',offset:.5,w:1.2,h:1.3,sill:.85,inside:1,swing:1},{id:'door',kind:'door',from:'n4_0',to:'n4_3',offset:.6,w:.9,h:2.1,inside:1,swing:1}],wallWidths:{'n4_0|n4_3':200},materials:[],fixtures:[]}
+const plan=structuredClone(base)
+plan.materials.push({id:'mat',room:'a',surface:'floor',name:'Плитка',zone:0,usage:1,waste:10,pack:1.5,price:800})
+plan.fixtures.push({id:'socket',name:'Розетка',sheet:'power',room:'a',from:'n4_0',to:'n4_3',offset:1.8,w:.12,d:.1,height:.3,angle:0,group:'К1'},{id:'bed',name:'Кровать',sheet:'furniture',room:'b',from:'n4_0',dx:2,dy:1.5,w:1.6,d:2,height:.55,angle:0,group:''})
+
+plan.rooms[0].surveyNote="Не передавать"
+plan.openings[0].surveyNote="Не передавать"
+base.rooms[0].name='Исходная'
+project().issuedAlbums=[{id:'rev1',title:'Ревизия 1',plan:structuredClone(plan),base:structuredClone(base)}]
+project().apartmentPlan=structuredClone(plan);project().apartmentPlan.fixtures=[];save();render()
+})()`)
+const projectId=await ev('project().id')
+const record=JSON.stringify({id,project:projectId,title:'Контрольный план'})
+await ev('syncCloud()')
+for(let attempt=0;attempt<30;attempt++){
+  const saved=await ev('cloudRequest("record?id="+encodeURIComponent("p:"+ '+JSON.stringify(projectId)+')).catch(()=>null)')
+  if(saved?.data?.issuedAlbums?.some(album=>album.id==='rev1'))break
+  await ev('syncCloud()')
+  if(attempt===29)throw Error('Pilot project did not sync.')
+  await pause(150)
+}
+await ev('selectSharedPlan('+record+')')
+await choose('[name=existing]','0')
+assert.ok(await ev('!document.querySelector("[data-issued-sheet]").hidden'))
+
+const optOut=process.argv.includes('--without')
+const preview=()=>ev('document.querySelector("[data-measure-preview]").textContent')
+assert.match(await preview(),/Кухня/)
+await choose('[name=issuedSheet]','survey')
+assert.match(await preview(),/Исходная/)
+await choose('[name=issuedSheet]','power')
+assert.equal(await ev('document.querySelector("[name=shareMeasures]").disabled'),true)
+await choose('[name=issuedSheet]','layout')
+if(optOut)await click('[name=shareMeasures]')
+const expected=await preview()
+assert.doesNotMatch(expected,/Исходная|Не передавать|Кровать|Розетка|Плитка/)
+assert.match(expected,/П2 на С2 · дверь · ширина 900 мм · высота 2100 мм · сверху 600 мм, снизу 1500 мм/)
+await click('dialog form > button.primary')
+let uploaded
+for(let i=0;i<100;i++){await pause(100);uploaded=await api('owner','work/plan?request='+id);if(uploaded.available)break}
+assert.ok(uploaded?.available,await ev('document.querySelector("#toast").textContent'))
+
+assert.equal(!!uploaded.fixtureLegend,!optOut)
+const denied=await fetch(origin+'/api/work/plan?request='+id,{headers:{Cookie:'dev_account=outside'}})
+assert.equal(denied.status,403)
+await signin('master')
+await call('Emulation.setDeviceMetricsOverride',{width:360,height:780,deviceScaleFactor:1,mobile:true})
+await ev('pinMap('+record+')')
+assert.match(await ev('dialog.innerText'),/Ревизия 1 · Итоговый план/)
+if(!optOut){
+assert.equal(await ev('document.querySelectorAll("dialog .shared-plan-file details").length'),2)
+await click('dialog .shared-plan-file details summary')
+assert.match(await ev('dialog.innerText'),/П1 на С1 · окно · ширина 1200 мм/)
+assert.match(await ev('dialog.innerText'),/слева 500 мм, справа 2200 мм/)
+assert.doesNotMatch(await ev('dialog.textContent'),/Исходная|Не передавать|Плитка|Розетка/)
+assert.ok(await ev('dialog.scrollWidth<=dialog.clientWidth+1'))
+}else assert.doesNotMatch(await ev('dialog.textContent'),/Обмеры по помещениям|П1 на С1/)
+
+await ev('document.querySelector(".actual-plan img").decode()')
+for(let i=0;i<4;i++)await click('[data-zoom-in]')
+await ev('document.querySelector(".shared-viewport").scrollIntoView({block:"center"})')
+await pause(180)
+const mid=await ev('(()=>{const v=document.querySelector(".shared-viewport"),b=v.getBoundingClientRect();return [Math.round(b.x+b.width/2),Math.round(b.y+b.height/2),v.scrollLeft]})()')
+const [x,y,previous]=mid
+assert.ok(previous>0)
+await mouse('mousePressed',x,y);await mouse('mouseMoved',x-70,y-35);await mouse('mouseReleased',x-70,y-35)
+await pause(120)
+assert.ok(await ev('document.querySelector(".shared-viewport").scrollLeft')>previous+60)
+await click('[data-zoom-reset]')
+assert.equal(await ev('document.querySelector(".shared-viewport").scrollLeft'),0)
+for(let i=0;i<4;i++)await click('[data-zoom-in]')
+await ev('document.querySelector(".shared-viewport").scrollIntoView({block:"center"})')
+await pause(140)
+await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
+const touch=(type,x,y)=>call('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]})
+await touch('touchStart',x,y)
+for(let i=1;i<6;i++){await touch('touchMove',x-14*i,y);await pause(35)}
+await touch('touchEnd');await pause(650)
+const pos=await ev('(()=>{const v=document.querySelector(".shared-viewport"),r=document.querySelector(".actual-plan img").getBoundingClientRect();return [v.scrollLeft,('+x+'-r.x)/r.width,('+y+'-r.y)/r.height]})()')
+assert.ok(pos[0]>previous+25,JSON.stringify(pos))
+await touch('touchStart',x,y);await touch('touchEnd');await pause(200)
+await choose('dialog [name=room]','Кухня')
+await choose('dialog [name=note]','Тест размера')
+await click('dialog form > button.primary')
+await pause(750)
+const pin=await ev('eventsFor('+JSON.stringify(id)+').find(e=>e.kind==="pin")?.extra')
+assert.ok(pin,await ev('document.querySelector("#toast").textContent'))
+assert.ok(Math.abs(pin.x-pos[1])<.002 && Math.abs(pin.y-pos[2])<.002,JSON.stringify({pin,pos}))
+assert.equal(pin.revisionKey,uploaded.revisionKey)
+console.log('PASS 400% zoom, mouse pan, reset, touch pan, tap and revision pin')
+
+await signin('owner')
+await ev('refreshMarket()')
+await ev('pinMap('+record+')')
+assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),1)
+await ev('dialog.close(); state.active='+JSON.stringify(projectId)+'; page="project"; render()')
+await click('[data-work-sheets]')
+await choose('[data-archive]','rev1')
+await click('[data-album]')
+const availableTabs=async()=>await (await fetch(debug+'/json/list')).json()
+const existing=new Set((await availableTabs()).map(tab=>tab.id))
+await click('[data-album-options] button')
+let pdfTab
+for(let attempt=0;attempt<30 && !pdfTab;attempt++){
+  pdfTab=(await availableTabs()).find(tab=>!existing.has(tab.id)&&tab.type==='page')
+  if(!pdfTab)await pause(100)
+}
+assert.ok(pdfTab,'Album preview did not open.')
+const pdfSocket=new WebSocket(pdfTab.webSocketDebuggerUrl)
+await new Promise((ok,fail)=>{pdfSocket.onopen=ok;pdfSocket.onerror=fail})
+const pdf=await new Promise((ok,fail)=>{
+  const timeout=setTimeout(()=>fail(Error('Printing the pilot album timed out')),10000)
+  pdfSocket.onmessage=event=>{
+    clearTimeout(timeout)
+    const result=JSON.parse(event.data)
+    if(result.error)fail(Error(result.error.message))
+    else ok(Buffer.from(result.result.data,'base64'))
+  }
+  pdfSocket.send(JSON.stringify({id:1,method:'Page.printToPDF',params:{preferCSSPageSize:true,printBackground:true}}))
+})
+pdfSocket.close()
+await fetch(debug+'/json/close/'+pdfTab.id)
+const pdfPath=join(folder,'control-album.pdf')
+writeFileSync(pdfPath,pdf)
+await ev('pinMap('+record+')')
+await click('[data-next-plan]')
+const root=(await call('DOM.getDocument')).root.nodeId
+for(const field of ['attachment','album']){
+ const {nodeId}=await call('DOM.querySelector',{nodeId:root,selector:'input[name='+field+']'})
+ await call('DOM.setFileInputFiles',{nodeId,files:[pdfPath]})
+}
+await click('dialog form > button.primary')
+for(let i=0;i<80;i++){await pause(100);if(await ev('!!document.querySelector("[data-plan-history]")'))break}
+assert.equal(await ev('document.querySelectorAll("[data-plan-history] option").length'),2,await ev('document.querySelector("#toast").textContent'))
+await signin('master')
+await ev('refreshMarket()')
+await ev('pinMap('+record+')')
+assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),0)
+const current=await ev('document.querySelector("[data-plan-history]").value')
+assert.notEqual(current,uploaded.revisionKey)
+const download=await ev('document.querySelector("a[href*=plan-album]").href')
+assert.ok(download.includes(current))
+const received=await fetch(download,{headers:{Cookie:'dev_account=master'}})
+assert.equal(received.status,200)
+assert.deepEqual(Buffer.from(await received.arrayBuffer()),readFileSync(pdfPath))
+await choose('[data-plan-history]',uploaded.revisionKey)
+await pause(550)
+assert.match(await ev('dialog.innerText'),/Архивная версия/)
+assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),1)
+assert.equal(await ev('document.querySelectorAll("a[href*=plan-album]").length'),0)
+assert.match(await ev('dialog.innerText'),/Тест размера/)
+assert.ok(await ev('dialog.scrollWidth<=dialog.clientWidth+1'))
+await click('.actual-plan img')
+assert.equal(await ev('document.querySelectorAll("dialog textarea").length'),0)
+await choose('[data-plan-history]',current)
+await pause(450)
+assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),0)
+await ev('thread(requestRecord('+JSON.stringify(id)+'))')
+assert.equal(await ev('document.querySelector("[data-map-version]").dataset.mapVersion'),uploaded.revisionKey)
+await click('[data-map-version]');await pause(550)
+assert.match(await ev('dialog.innerText'),/Архивная версия/)
+assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),1)
+console.log('PASS owner sent replacement PDF; master switched back to archived revision, old pin and dimensions isolated')
+assert.equal(await ev('document.querySelectorAll("[data-plan-access]").length'),0)
+await signin('owner');await ev('refreshMarket()')
+await ev('pinMap('+record+',false,'+JSON.stringify(uploaded.revisionKey)+')')
+const changeAccess=async()=>{
+ await click('dialog details:has([data-plan-access]) summary')
+ await click('[data-plan-access]');await pause(550)
+}
+await changeAccess()
+assert.match(await ev('dialog.innerText'),/Доступ мастера закрыт/)
+assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),1)
+const status=async path=>(await fetch(origin+'/api/work/'+path,{headers:{Cookie:'dev_account=master'}})).status
+for(const path of ['plan?request='+id,'plan?request='+id+'&revision='+uploaded.revisionKey,'plan-album?request='+id+'&revision='+current])assert.equal(await status(path),403)
+await changeAccess()
+assert.match(await ev('dialog.innerText'),/Доступ мастера открыт/)
+assert.equal(await status('plan-album?request='+id+'&revision='+current),200)
+assert.equal(await status('plan?request='+id+'&revision='+uploaded.revisionKey),200)
+console.log('PASS owner revoked from archive, closed both plans and PDF, restored original links')
+assert.deepEqual(errors,[])
+console.log('PASS mobile master, opt-out='+optOut+', outsider 403, revision only')
+}finally{
+  ws.close()
+  server.kill()
+  await fetch(debug+'/json/close/'+page.id)
+  console.log('Pilot files kept in '+folder)
+}
