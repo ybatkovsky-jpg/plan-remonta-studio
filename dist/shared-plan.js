@@ -45,13 +45,20 @@ function sharedLegendHtml(text) {
   return html + (opened ? '</ul></details>' : '') + '</div>'
 }
 
-function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend}) {
-  const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (!e.extra.revisionKey || e.extra.revisionKey === revisionKey))
+function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend, history = [], canUpdate}) {
+  const archived = history.length > 0 && history[0].key !== revisionKey
+  const first = !history.length || history.at(-1).key === revisionKey
+  const versions = history.length > 1 ? '<label>Версия плана<select data-plan-history>' +
+    history.map((v,i) => '<option value="' + esc(v.key) + '"' + (v.key === revisionKey ? ' selected' : '') + '>' +
+      (i ? 'Архив' : 'Текущая') + ' №' + v.number + (v.title ? ' · ' + esc(v.title) : '') + '</option>').join('') + '</select></label>' : ''
+  const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (e.extra.revisionKey ? e.extra.revisionKey === revisionKey : first))
   show(
     'Фото и замечания · ' + r.title,
+    versions + (canUpdate ? '<button type="button" class="button" data-next-plan>Передать новую версию</button>' : '') +
     (revisionTitle ? '<p class="shared-plan-file">' + esc(revisionTitle) + '</p>' : '') +
-      (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
-      '<p>Нажмите на план, чтобы оставить замечание. Увеличенный лист можно перемещать пальцем или мышью.</p>' +
+      (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'&amp;revision='+encodeURIComponent(revisionKey)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
+      (archived ? '<p><strong>Архивная версия.</strong> Здесь сохранены прежние замечания. Для новой отметки выберите текущую версию.</p>' :
+        '<p>Нажмите на план, чтобы оставить замечание. Увеличенный лист можно перемещать пальцем или мышью.</p>') +
       '<div class="shared-zoom"><button type="button" data-zoom-out aria-label="Уменьшить план" disabled>−</button>' +
       '<output aria-live="polite">100%</output><button type="button" data-zoom-in aria-label="Увеличить план">+</button>' +
       '<button type="button" data-zoom-reset>Весь лист</button></div>' +
@@ -80,7 +87,7 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
             '<section id="pin-' +
             e.id +
             '">' +
-            eventHtml(e, r, requestOwner(r)) +
+            eventHtml(e, r, requestOwner(r), true) +
             eventsFor(r.id)
               .filter((x) => x.extra.pin === e.id)
               .map((x) => eventHtml(x, r, requestOwner(r)))
@@ -90,7 +97,20 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
         .join('') +
       btn('Типовая схема и её отметки', 'data-typical="' + r.id + '"'),
   )
+  const picker = dialog.querySelector('[data-plan-history]')
+  if (picker) picker.onchange = async () => {
+    picker.disabled = true
+    try { await pinMap(r, false, picker.value) }
+    catch (error) { picker.value = revisionKey; picker.disabled = false; toast(error.message) }
+  }
+  if (canUpdate) dialog.querySelector('[data-next-plan]').onclick = () => selectSharedPlan(r, revisionKey)
   const surface = dialog.querySelector('.actual-plan')
+  if (archived) {
+    surface.removeAttribute('role')
+    surface.removeAttribute('tabindex')
+    surface.removeAttribute('aria-label')
+    surface.style.cursor = 'default'
+  }
   const viewport = surface.parentElement
   const levels = [1, 1.5, 2, 3, 4, 6]
   let level = 0, drag = null, moved = false
@@ -125,21 +145,22 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
     viewport.scrollTop = drag.top - dy
   }
   surface.onpointerup = surface.onpointercancel = () => { drag = null }
-  const pin = (x, y) => eventForm('pin', r, null, null, { room: '', x, y, map: 'actual' })
+  const pin = (x, y) => eventForm('pin', r, null, null, { room: '', x, y, map: 'actual', revisionKey })
   surface.onclick = (e) => {
     if (moved && e.detail) return
     if (e.target.dataset.jump) return dialog.querySelector('#pin-' + e.target.dataset.jump)?.scrollIntoView()
+    if (archived) return
     const bounds = surface.getBoundingClientRect()
     pin((e.clientX - bounds.left) / bounds.width, (e.clientY - bounds.top) / bounds.height)
   }
   surface.onkeydown = (e) => {
-    if (e.target === surface && ['Enter', ' '].includes(e.key)) {
+    if (!archived && e.target === surface && ['Enter', ' '].includes(e.key)) {
       e.preventDefault()
       pin(0.5, 0.5)
     }
   }
 }
-function selectSharedPlan(r) {
+function selectSharedPlan(r, previousRevision = '') {
   const p = state.projects.find((x) => x.id === r.project)
   const options = [
     ...(p?.issuedAlbums || []).map(album => ({ name: album.title, album })),
@@ -150,7 +171,8 @@ function selectSharedPlan(r) {
     })),
   ]
   show(
-    'План для исполнителя',
+    previousRevision ? 'Новая версия для исполнителя' : 'План для исполнителя',
+    (previousRevision ? '<p>Предыдущий лист, его PDF и замечания останутся в архиве. При необходимости приложите PDF к новой версии.</p>' : '') +
     '<p>Выбранная страница будет доступна назначенному мастеру. На ней обе стороны смогут оставлять отметки.</p>' +
       field(
         'Из проекта',
@@ -223,6 +245,7 @@ function selectSharedPlan(r) {
         ctx.drawImage(im, 0, 0, canvas.width, canvas.height)
       }
       const payload={request:r.id,data:canvas.toDataURL('image/jpeg',0.84),revisionTitle}
+      if(previousRevision)payload.previousRevision=previousRevision
       if(!file.size && chosen?.album){
         if (f.has('shareMeasures') && ['layout','survey'].includes(issuedSheet)) {
           payload.fixtureLegend = sharedMeasurementLines(chosen.album,issuedSheet).join('\n')
@@ -242,7 +265,7 @@ function selectSharedPlan(r) {
       }else await cloudRequest('plan',payload)
       await pinMap(r)
     },
-    'Передать мастеру',
+    previousRevision ? 'Передать новую версию' : 'Передать мастеру',
   )
   const existing=dialog.querySelector('[name=existing]'),attachment=dialog.querySelector('[name=attachment]')
   const updateSheet=()=>{

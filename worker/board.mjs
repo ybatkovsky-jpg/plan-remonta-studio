@@ -677,9 +677,13 @@ async function threadAction(path, b, user, sql) {
   if (kind === 'pin') {
     extra.map = b.map === 'actual' ? 'actual' : 'typical'
     if (extra.map === 'actual') {
-      const issued = await sql('SELECT blob FROM request_plans WHERE request_id=?', r.id).first()
+      const issued = await sql(`SELECT blob, (SELECT COUNT(*) FROM request_plan_history WHERE request_id=?) AS previousCount
+        FROM request_plans WHERE request_id=?`, r.id,r.id).first()
       requireValue(issued, 'Для заявки ещё не передан план.')
       extra.revisionKey = issued.blob.split('/').pop()
+      extra.planNumber = issued.previousCount + 1
+      requireValue(b.revisionKey === extra.revisionKey || (!issued.previousCount && !b.revisionKey),
+        'План изменился. Откройте текущую версию и проверьте место замечания.')
     }
   }
   const files = b.files || []

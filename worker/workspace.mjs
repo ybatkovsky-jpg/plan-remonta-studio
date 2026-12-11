@@ -133,7 +133,12 @@ export async function workspace(request, env) {
       if (path === 'plan' || path === 'plan-album') {
         const { r } = await access(rid)
         demand(r.owner === user || r.selected === user, 403, 'План доступен назначенному мастеру.')
-        const rec = await get('SELECT blob FROM request_plans WHERE request_id=?', rid)
+        const versions = await list(`SELECT blob,revision_title,1 AS current,0 AS id FROM request_plans WHERE request_id=?
+          UNION ALL SELECT blob,revision_title,0 AS current,id FROM request_plan_history WHERE request_id=?
+          ORDER BY current DESC,id DESC`,rid,rid)
+        const revision = url.searchParams.get('revision')
+        const rec = revision ? versions.find(row => row.blob === 'plans/' + revision) : versions[0]
+        if (revision && !rec) return send({error:'Версия плана не найдена.'},404)
         if (!rec) return path === 'plan' ? send({ available: false }) : send({error:'Альбом отсутствует.'},404)
         if(path==='plan-album'){
           const pdf=await env.BUCKET.get(rec.blob+'.pdf')
@@ -147,7 +152,11 @@ export async function workspace(request, env) {
         demand(file, 404, 'Файл отсутствует.')
         const content = new TextDecoder().decode(await file.arrayBuffer())
         const sheet = content.startsWith('{') ? JSON.parse(content) : { data: content }
-        return send({ available: true, ...sheet, revisionKey: rec.blob.split('/').pop() })
+        const history = versions.map((row,i) => ({
+          key:row.blob.split('/').pop(), title:row.revision_title, number:versions.length-i,
+        }))
+        return send({ available: true, ...sheet, revisionKey: rec.blob.split('/').pop(), history,
+          canUpdate: r.owner === user && r.status === 'accepted' && Boolean(rec.current) })
       }
       if (path === 'attachment') {
         const f = await get(
@@ -211,7 +220,7 @@ export async function workspace(request, env) {
     if(path==='plan' && type.startsWith('multipart/form-data')){
       demand(Number(request.headers.get('Content-Length')||0)<=38e6,413,'Слишком большой комплект.')
       const form=await request.formData()
-      b={request:form.get('request'),data:form.get('data'),revisionTitle:form.get('revisionTitle'),fixtureLegend:form.get('fixtureLegend')}
+      b={request:form.get('request'),previousRevision:form.get('previousRevision'),data:form.get('data'),revisionTitle:form.get('revisionTitle'),fixtureLegend:form.get('fixtureLegend')}
       album=form.get('album')
       demand(album && typeof album.arrayBuffer==='function' && album.size>5 && album.size<=32*1024*1024,400,'Выберите PDF-альбом до 32 МиБ.')
     }else{
@@ -311,7 +320,7 @@ export async function workspace(request, env) {
     }
     if (path === 'plan') {
       const { r } = await access(b.request)
-      demand(r.owner === user && r.selected, 403, 'План передаёт заказчик после назначения.')
+      demand(r.owner === user && r.selected && r.status === 'accepted', 403, 'План передаёт заказчик во время выполнения работы.')
       demand(
         typeof b.data === 'string' && b.data.length<=4e6 && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(b.data),
         400,
@@ -328,8 +337,14 @@ export async function workspace(request, env) {
       try{
         const albumName=album ? String(album.name || 'Альбом.pdf').slice(0,160) : ''
         await env.BUCKET.put(key, title||album||fixtureLegend ? JSON.stringify({ data:b.data, revisionTitle:title, fixtureLegend, hasAlbum:Boolean(album), albumName }) : b.data)
-        const res=await sql('INSERT OR IGNORE INTO request_plans(request_id,blob) VALUES(?,?)',r.id,key).run()
-        demand(res.meta.changes,409,'Для этой заявки уже передан план. Откройте его для замечаний.')
+        // The trigger archives the previous pointer in the same statement as the conditional update.
+        const res = b.previousRevision
+          ? await sql(`UPDATE request_plans SET blob=?,revision_title=? WHERE request_id=? AND blob=?
+              AND EXISTS (SELECT 1 FROM board_requests WHERE id=? AND status='accepted' AND chosen=?)`,
+              key,title,r.id,'plans/'+b.previousRevision,r.id,r.chosen).run()
+          : await sql(`INSERT OR IGNORE INTO request_plans(request_id,blob,revision_title)
+              SELECT id,?,? FROM board_requests WHERE id=? AND status='accepted' AND chosen=?`,key,title,r.id,r.chosen).run()
+        demand(res.meta.changes,409,'План или заявка изменились. Откройте текущую версию перед повторной передачей.')
       }catch(error){
         await env.BUCKET.delete(key)
         if(album)await env.BUCKET.delete(key+'.pdf')

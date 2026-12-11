@@ -168,7 +168,7 @@ function detailText(e) {
     ]
   return ''
 }
-function eventHtml(e, r, owner) {
+function eventHtml(e, r, owner, onPlan = false) {
   const attr = ' data-r="' + r.id + '" data-peer="' + esc(e.public_id) + '"'
   return (
     '<article class="bid"><strong>' +
@@ -180,6 +180,9 @@ function eventHtml(e, r, owner) {
     '</p><small>' +
     esc(detailText(e)) +
     '</small>' +
+    (!onPlan && e.kind === 'pin' && e.extra.map === 'actual' && e.extra.revisionKey
+      ? btn('Открыть план №' + esc(e.extra.planNumber || 1), 'data-map="' + esc(r.id) + '" data-map-version="' + esc(e.extra.revisionKey) + '"')
+      : '') +
     (e.has_photo
       ? '<img loading="lazy" class="discussion-photo" alt="Фото к записи" src="/api/board/photo?id=' +
         encodeURIComponent(e.id) +
@@ -365,6 +368,7 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
       for (const key of ['delta', 'low', 'high', 'fee']) if (f.has(key)) b[key] = Math.round(Number(f.get(key)) * 100)
       if (location) Object.assign(b, { x: location.x, y: location.y })
       if (location) b.map = location.map || 'typical'
+      if (location?.revisionKey) b.revisionKey = location.revisionKey
       const attachments = f.getAll('attachments').filter((file) => file.size)
       if (attachments.length + (b.photo ? 1 : 0) > 6 || attachments.some((file) => file.size > 5242880))
         throw Error('До шести файлов по 5 МБ.')
@@ -386,8 +390,8 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
     'Отправить',
   )
 }
-async function pinMap(r, typical = false) {
-  const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id))
+async function pinMap(r, typical = false, revision = '') {
+  const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id) + (revision ? '&revision=' + encodeURIComponent(revision) : ''))
   if (shared.available && !typical) return actualMap(r, shared)
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map !== 'actual')
   show(
@@ -666,7 +670,7 @@ document.addEventListener('click', async (e) => {
     }
     if (d.compare) return compareBids(r)
     if (d.thread) return thread(r)
-    if (d.map) return await pinMap(r)
+    if (d.map) return await pinMap(r, false, d.mapVersion)
     if (d.event) return eventForm(d.event, r, d.peer, d.pin)
     el.disabled = true
     let declined = null
