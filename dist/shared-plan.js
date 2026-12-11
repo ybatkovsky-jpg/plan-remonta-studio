@@ -1,10 +1,61 @@
+// Only the selected revision's geometry belongs in the handoff. Never serialize the project or survey notes.
+function sharedMeasurementLines(album, sheet) {
+  if (!['layout','survey'].includes(sheet)) return []
+  const plan = sheet === 'survey' ? album.base : album.plan
+  const walls = new Map([...wallInventory(plan)].map(([key,wall],i) => [key,{...wall,number:i+1}]))
+  const openings = new Map(plan.openings.map((o,i) => [o.id,i+1]))
+  const mm = value => Math.round(value * 1000) + ' мм'
+  const lines = ['Обмеры по помещениям', 'Размеры по внутренним граням. Для стен без толщины принято 0 мм.']
+  for (const room of plan.rooms.filter(r => r.closed)) {
+    const m = sheetMetrics(plan,room)
+    lines.push('Помещение · ' + room.name.replace(/[\r\n]+/g,' ') + ' · пол ' + m.floor + ' м² · высота ' + mm(room.height) +
+      ' · периметр ' + m.perimeter + ' м · стены без проёмов ' + m.walls + ' м² · плинтус ' + m.baseboard + ' м')
+    for (const face of plannerRoomFaces(room,plan.wallWidths,plan.wallSides)) {
+      const wall = walls.get(face.key)
+      lines.push('С' + wall.number + ' · длина ' + mm(face.length) + ' · толщина ' +
+        (wall.width ? mm(wall.width) : 'не задана') + (face.cornerReturn ? ' · уступ ' + mm(face.cornerReturn) : ''))
+      for (const cut of roomOpeningOffsets(plan,room,face,wall.a,wall.b).cuts) {
+        const vertical = wall.a.x === wall.b.x
+        const offsets = cut.fits ? (vertical ? 'сверху ' : 'слева ') + mm(cut.before) +
+          (vertical ? ', снизу ' : ', справа ') + mm(cut.after) : 'Проверьте проём у внутреннего угла'
+        const sill = cut.kind === 'door' ? '' : ' · подоконник ' + (cut.estimated ? 'не измерен' : mm(cut.sill))
+        lines.push('П' + openings.get(cut.id) + ' на С' + wall.number + ' · ' + (cut.kind === 'door' ? 'дверь' : 'окно') +
+          ' · ширина ' + mm(cut.end-cut.start) + ' · высота ' + mm(cut.head-cut.sill) + ' · ' + offsets + sill)
+      }
+    }
+  }
+  return lines
+}
+
+function sharedLegendHtml(text) {
+  if (!text) return ''
+  const lines = text.split('\n')
+  if (lines[0] !== 'Обмеры по помещениям') return '<details class="shared-plan-file"><summary>Обозначения на листе</summary><ul>' +
+    lines.map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul></details>'
+  let html = '<div class="shared-plan-file"><h3>Обмеры по помещениям</h3><p>' + esc(lines[1] || '') + '</p>'
+  let opened = false
+  for (const line of lines.slice(2)) {
+    if (line.startsWith('Помещение · ')) {
+      if (opened) html += '</ul></details>'
+      const fields = line.slice('Помещение · '.length).split(' · ')
+      html += '<details><summary>' + esc(fields.slice(0,-4).join(' · ')) + '</summary><p>' + esc(fields.slice(-4).join(' · ')) + '</p><ul>'
+      opened = true
+    } else if (opened) html += '<li>' + esc(line) + '</li>'
+  }
+  return html + (opened ? '</ul></details>' : '') + '</div>'
+}
+
 function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend}) {
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (!e.extra.revisionKey || e.extra.revisionKey === revisionKey))
   show(
     'Фото и замечания · ' + r.title,
     (revisionTitle ? '<p class="shared-plan-file">' + esc(revisionTitle) + '</p>' : '') +
       (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
-      '<p>Нажмите на место на плане, чтобы оставить замечание.</p><div class="actual-plan" tabindex="0" role="button" aria-label="Добавить отметку в центре плана"><img alt="План объекта" src="' +
+      '<p>Нажмите на план, чтобы оставить замечание. Увеличенный лист можно перемещать пальцем или мышью.</p>' +
+      '<div class="shared-zoom"><button type="button" data-zoom-out aria-label="Уменьшить план" disabled>−</button>' +
+      '<output aria-live="polite">100%</output><button type="button" data-zoom-in aria-label="Увеличить план">+</button>' +
+      '<button type="button" data-zoom-reset>Весь лист</button></div>' +
+      '<div class="shared-viewport"><div class="actual-plan" tabindex="0" role="button" aria-label="Добавить отметку в центре плана"><img draggable="false" alt="План объекта" src="' +
       esc(data) +
       '">' +
       markers
@@ -21,8 +72,8 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
             '</button>',
         )
         .join('') +
-      '</div>' +
-      (fixtureLegend ? '<details><summary>Обозначения на листе</summary><ul>'+fixtureLegend.split('\n').map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul></details>' : '') +
+      '</div></div>' +
+      sharedLegendHtml(fixtureLegend) +
       markers
         .map(
           (e) =>
@@ -40,8 +91,43 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
       btn('Типовая схема и её отметки', 'data-typical="' + r.id + '"'),
   )
   const surface = dialog.querySelector('.actual-plan')
+  const viewport = surface.parentElement
+  const levels = [1, 1.5, 2, 3, 4, 6]
+  let level = 0, drag = null, moved = false
+  const plus = dialog.querySelector('[data-zoom-in]')
+  const minus = dialog.querySelector('[data-zoom-out]')
+  function zoom(next) {
+    const x = (viewport.scrollLeft + viewport.clientWidth / 2) / surface.offsetWidth
+    const y = (viewport.scrollTop + viewport.clientHeight / 2) / (surface.offsetHeight || 1)
+    level = Math.max(0, Math.min(next, levels.length - 1))
+    surface.style.width = levels[level] * 100 + '%'
+    viewport.scrollLeft = x * surface.offsetWidth - viewport.clientWidth / 2
+    viewport.scrollTop = level ? y * surface.offsetHeight - viewport.clientHeight / 2 : 0
+    plus.disabled = level === levels.length - 1
+    minus.disabled = level === 0
+    dialog.querySelector('.shared-zoom output').textContent = levels[level] * 100 + '%'
+  }
+  plus.onclick = () => zoom(level + 1)
+  minus.onclick = () => zoom(level - 1)
+  dialog.querySelector('[data-zoom-reset]').onclick = () => zoom(0)
+  surface.onpointerdown = e => {
+    moved = false
+    if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('button')) return
+    drag = { x:e.clientX, y:e.clientY, left:viewport.scrollLeft, top:viewport.scrollTop }
+  }
+  surface.onpointermove = e => {
+    if (!drag || !(e.buttons & 1)) return
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y
+    if (!moved && Math.hypot(dx,dy) < 5) return
+    moved = true
+    surface.setPointerCapture(e.pointerId)
+    viewport.scrollLeft = drag.left - dx
+    viewport.scrollTop = drag.top - dy
+  }
+  surface.onpointerup = surface.onpointercancel = () => { drag = null }
   const pin = (x, y) => eventForm('pin', r, null, null, { room: '', x, y, map: 'actual' })
   surface.onclick = (e) => {
+    if (moved && e.detail) return
     if (e.target.dataset.jump) return dialog.querySelector('#pin-' + e.target.dataset.jump)?.scrollIntoView()
     const bounds = surface.getBoundingClientRect()
     pin((e.clientX - bounds.left) / bounds.width, (e.clientY - bounds.top) / bounds.height)
@@ -75,6 +161,8 @@ function selectSharedPlan(r) {
       '<label data-issued-sheet hidden>Рабочий лист ревизии<select name="issuedSheet">' +
         ['layout','survey','removal','build','furniture','power','water','finish'].map(key =>
           '<option value="'+key+'">'+esc(sheetNames[key])+'</option>').join('') + '</select></label>' +
+      '<div data-measure-share hidden><label class="check"><input type="checkbox" name="shareMeasures" checked>Передать обмеры по комнатам</label>' +
+        '<details><summary>Проверить состав обмеров</summary><div data-measure-preview></div></details></div>' +
       field(
         'Или загрузите план',
         input('attachment', 'type="file" accept="image/jpeg,image/png,image/webp,application/pdf"'),
@@ -136,6 +224,9 @@ function selectSharedPlan(r) {
       }
       const payload={request:r.id,data:canvas.toDataURL('image/jpeg',0.84),revisionTitle}
       if(!file.size && chosen?.album){
+        if (f.has('shareMeasures') && ['layout','survey'].includes(issuedSheet)) {
+          payload.fixtureLegend = sharedMeasurementLines(chosen.album,issuedSheet).join('\n')
+        }
         const rows=sheetFixtureRows(chosen.album.plan,issuedSheet)
         if(rows.length)payload.fixtureLegend=rows.map(([n,name,room,height,group,position])=>
           [n+'. '+name,room,'высота '+height+' м',group?'группа '+group:'',position==='На плане'?'':position].filter(Boolean).join(' · ')
@@ -156,10 +247,17 @@ function selectSharedPlan(r) {
   const existing=dialog.querySelector('[name=existing]'),attachment=dialog.querySelector('[name=attachment]')
   const updateSheet=()=>{
     const issued=existing.value!=='' && options[Number(existing.value)]?.album && !attachment.files.length
+    const sheet = dialog.querySelector('[name=issuedSheet]').value
+    const include = issued && ['layout','survey'].includes(sheet)
+    dialog.querySelector('[data-measure-share]').hidden = !include
+    dialog.querySelector('[name=shareMeasures]').disabled = !include
+    dialog.querySelector('[data-measure-preview]').innerHTML = include
+      ? sharedLegendHtml(sharedMeasurementLines(options[Number(existing.value)].album,sheet).join('\n')) : ''
     dialog.querySelector('[data-issued-sheet]').hidden=!issued
     dialog.querySelector('[name=sheet]').closest('label').hidden=Boolean(issued)
   }
-  existing.onchange=attachment.onchange=updateSheet
+  existing.onchange=attachment.onchange=dialog.querySelector('[name=issuedSheet]').onchange=updateSheet
+  updateSheet()
 }
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-share-plan],[data-typical],[data-open-tariffs]')

@@ -7,9 +7,9 @@ function svgNode(){
   return {children:[],attrs:{},setAttribute(k,v){this.attrs[k]=v},getAttribute(k){return this.attrs[k]},
     removeAttribute(k){delete this.attrs[k]},append(el){this.children.push(el)},replaceChildren(){this.children=[]}}
 }
-const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
+const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -336,4 +336,21 @@ test('старые проёмы можно исправлять по одном�
   assert.throws(()=>check(),/Окно П2.*200 мм/)
   plan.openings[1].offset=2.6
   check()
+})
+
+test('обмеры для мастера берутся только с выбранного листа ревизии без цен и личных записей',()=>{
+  const base=survey(),plan=survey()
+  base.rooms[0].name='Исходная'
+  plan.rooms[0].surveyNote='Личная запись'
+  plan.openings[0].surveyNote='Секрет'
+  plan.materials=[{name:'Личный материал',price:57123}]
+  plan.wallWidths={'n0|n3':200,'n1|n2':400}
+  const read=sheet=>model.sharedMeasurementLines({base,plan},sheet).join('\n')
+  assert.match(read('layout'),/Кухня · пол 11.1 м²/)
+  assert.match(read('layout'),/С1 · длина 3700 мм/)
+  assert.match(read('layout'),/П1 на С1 · окно · ширина 1200 мм · высота 1300 мм · слева 300 мм, справа 2200 мм · подоконник 1000 мм/)
+  assert.doesNotMatch(read('layout'),/Исходная|Личная|Личный|Секрет|57123/)
+  assert.match(read('survey'),/Исходная · пол 12 м²/)
+  assert.doesNotMatch(read('survey'),/Кухня/)
+  assert.equal(read('power'),'')
 })

@@ -857,10 +857,32 @@ dialog #trace {
 .shared-plan-file {
   overflow-wrap: anywhere;
 }
+.shared-zoom {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.shared-zoom button {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 8px;
+  border: 1px solid #b6c8bc;
+  background: #f4f8f4;
+  color: #18382c;
+  cursor: pointer;
+}
+.shared-zoom button:disabled { opacity: .5; cursor: default; }
+.shared-zoom output { min-width: 3rem; text-align: center; }
+.shared-viewport {
+  max-height: 58vh;
+  overflow: auto;
+  margin: .5rem 0 1rem;
+}
 .actual-plan {
   position: relative;
   width: 100%;
-  margin: 1rem 0;
+  user-select: none;
   cursor: crosshair;
 }
 .actual-plan img {
