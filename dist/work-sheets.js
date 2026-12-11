@@ -32,15 +32,14 @@ function fixtureWallAxis(wall,face,item){
 function fixtureMountingPositions(plan){
   const walls=new Map([...wallInventory(plan)].map(([key,wall],i)=>[key,{...wall,number:i+1}]))
   const roomFaces=new Map()
-  return (item,room,point)=>{
-    if(!point)return 'Требуется привязка'
+  return (item,room,position)=>{
+    if(position.issue)return 'Требуется привязка · '+position.issue
     if(!item.to)return 'На плане'
     if(!roomFaces.has(room.id))roomFaces.set(room.id,plannerRoomFaces(room,plan.wallWidths,plan.wallSides))
     const faces=roomFaces.get(room.id),key=[item.from,item.to].sort().join('|')
     const index=faces.findIndex(f=>f.key===key),face=faces[index],wall=walls.get(key)
     const {before,after,vertical}=fixtureWallAxis(wall,face,item)
     const prefix='С'+wall.number+' · '
-    if(Math.min(before,after)<-1e-8)return prefix+'точка за внутренним углом, проверьте положение'
     const incomplete=[faces[(index+faces.length-1)%faces.length],face,faces[(index+1)%faces.length]]
       .some(f=>!plan.wallWidths?.[f.key])
     return prefix+'до центра вдоль стены: '+Math.round(Math.max(0,before)*1000)+' мм от '+(vertical?'верхнего':'левого')+
@@ -54,7 +53,7 @@ function sheetFixtureRows(plan,id){
   const mountingPosition=fixtureMountingPositions(plan)
   return entries.map(({item,index})=>{
     const room=plan.rooms.find(r=>r.id===item.room)
-    return [index+1,item.name,room?.name||'—',item.height,item.group,mountingPosition(item,room,sheetPosition(plan,item))]
+    return [index+1,item.name,room?.name||'—',item.height,item.group,mountingPosition(item,room,sheetFixturePlacement(plan,item))]
   })
 }
 function wallInventory(plan) {
@@ -110,19 +109,28 @@ function sheetPointInside(point, ring) {
   }
   return inside
 }
-function sheetPosition(plan, item) {
-  const room = plan.rooms.find((r) => r.id === item.room && r.closed)
-  const a = room?.points.find((p) => p.node === item.from)
-  if (!a || item.height > room.height) return null
+function sheetFixturePlacement(plan,item) {
+  const room = plan.rooms.find(r=>r.id===item.room && r.closed)
+  if (!room) return {issue:'помещение удалено или контур открыт'}
+  const a = room.points.find(p=>p.node===item.from)
+  if (!a) return {issue:'потеряна опорная точка'}
+  if (item.height > room.height) return {issue:'отметка выше потолка'}
   if (!item.to) {
-    const point = { x: a.x + item.dx, y: a.y + item.dy }
-    return sheetPointInside(point, room.points) ? point : null
+    const point = {x:a.x+item.dx,y:a.y+item.dy}
+    const inside = plannerInsidePoints(room,plan.wallWidths,plan.wallSides)
+    return sheetPointInside(point,inside) ? {point} : {issue:'центр за внутренним контуром помещения'}
   }
-  const b = room.points.find((p) => p.node === item.to)
-  if (!b || !plannerSharesWall(room, a, b)) return null
-  const length = length2d(a, b)
-  if (item.offset > length || item.height > room.height) return null
-  return { x: a.x + (b.x - a.x) * item.offset / length, y: a.y + (b.y - a.y) * item.offset / length }
+  const b = room.points.find(p=>p.node===item.to)
+  if (!b || !plannerSharesWall(room,a,b)) return {issue:'потеряна стена'}
+  const length = length2d(a,b)
+  if (item.offset > length+1e-8 || item.offset < 0) return {issue:'отступ за пределами стены'}
+  const face = plannerRoomFaces(room,plan.wallWidths,plan.wallSides).find(f=>f.key===plannerWallKey(a,b))
+  const {start,end} = plannerFaceInterval(face,a,b)
+  if (item.offset < start-1e-8 || item.offset > end+1e-8) return {issue:'точка за внутренним углом'}
+  return {point:{x:a.x+(b.x-a.x)*item.offset/length,y:a.y+(b.y-a.y)*item.offset/length}}
+}
+function sheetPosition(plan,item) {
+  return sheetFixturePlacement(plan,item).point || null
 }
 function locateSheetItem(room, point, wallBound) {
   if (!wallBound) {

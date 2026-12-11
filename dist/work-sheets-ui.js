@@ -85,9 +85,9 @@ function workDataTables(plan, workRows) {
       }))},
     {name:'Оснащение',headers:['№','Помещение','Предмет','Стена','От левого (верхнего) конца, м','X, м','Y, м','Высота, м','Ширина × глубина, м','Поворот, °','Группа','Монтажная привязка'],
       rows:(plan.fixtures||[]).map((f,i)=>{
-        const pos=sheetPosition(plan,f),number=f.to?wallNumbers.get([f.from,f.to].sort().join('|')):null
+        const placement=sheetFixturePlacement(plan,f),pos=placement.point,number=f.to?wallNumbers.get([f.from,f.to].sort().join('|')):null
         const wall=number?walls[number-1]:null
-        return [i+1,plan.rooms.find(r=>r.id===f.room)?.name??'Удалено',f.name,pos?number:'Требуется привязка',pos&&wall?rnd(length2d(wall.a,pos)):null,pos?rnd(pos.x):null,pos?rnd(pos.y):null,f.height,f.w+' × '+f.d,f.angle,f.group,mountingPosition(f,plan.rooms.find(r=>r.id===f.room),pos)]
+        return [i+1,plan.rooms.find(r=>r.id===f.room)?.name??'Удалено',f.name,pos?number:'Требуется привязка',pos&&wall?rnd(length2d(wall.a,pos)):null,pos?rnd(pos.x):null,pos?rnd(pos.y):null,f.height,f.w+' × '+f.d,f.angle,f.group,mountingPosition(f,plan.rooms.find(r=>r.id===f.room),placement)]
       })},
     {name:'Работы',headers:['Вид работ','Помещение','Операция','Ед.','Объём','Ставка, ₽','Сумма, ₽','Источник объёма'],rows:workRows},
     {name:'Материалы',headers:['Помещение','Поверхность','Материал','Объём','Расход на ед.','Запас, %','В упаковке','Упаковок','Цена упаковки, ₽','Сумма, ₽'],
@@ -184,6 +184,8 @@ function openWorkSheets() {
       const data=read()
       const wallBound=sheet!=='furniture'&&!['Светильник','Ванна','Раковина'].includes(data.name)
       const anchor=locateSheetItem(room(),point,wallBound)
+      const {issue}=sheetFixturePlacement(plan,{...data,...anchor})
+      if(issue)throw Error('Выберите другое место · '+issue+'.')
       if(item)Object.assign(item,data,anchor)
       else{const next={id:uid(),...data,...anchor};plan.fixtures.push(next);selected=next.id}
       placing=false;report('Положение сохранено на листе.');render()
@@ -210,7 +212,12 @@ function openWorkSheets() {
           }
         }
       }
-      action('Применить свойства',()=>{Object.assign(item,read(),readOffset());report('Свойства обновлены.');render()})
+      action('Применить свойства',()=>{
+        const next={...item,...read(),...readOffset()}
+        const {issue}=sheetFixturePlacement(plan,next)
+        if(issue)throw Error('Требуется привязка · '+issue+'.')
+        Object.assign(item,next);report('Свойства обновлены.');render()
+      })
       action('Удалить предмет',()=>{plan.fixtures=plan.fixtures.filter(v=>v!==item);selected='';render()})
       action('Новый предмет',()=>{selected='';render()})
     }
@@ -331,7 +338,9 @@ function openWorkSheets() {
       }catch(err){report(err.message)}
     }
     for(const item of items){
-      const label=((source().fixtures.indexOf(item))+1)+'. '+item.name+' · '+(sheetPosition(source(),item)?item.w+' × '+item.d+' м':'требуется новая привязка')+(item.group?' · '+item.group:'')
+      const {issue}=sheetFixturePlacement(source(),item)
+      const position=issue?'требуется привязка · '+issue:item.w+' × '+item.d+' м'
+      const label=((source().fixtures.indexOf(item))+1)+'. '+item.name+' · '+position+(item.group?' · '+item.group:'')
       if(archive){const row=document.createElement('p');row.textContent=label;stage.append(row)}
       else action(label,()=>{selected=item.id;roomId=rooms().some(r=>r.id===item.room)?item.room:roomId;render()},stage)
     }

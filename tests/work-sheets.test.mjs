@@ -376,3 +376,24 @@ test('пересечение внутренних площадей отлича�
   plan.wallSides={'n1|n2':'n2'}
   assert.throws(()=>model.plannerCheckRoomOverlap(plan),/Кухня.*Холл/)
 })
+
+test('перекрытые отделкой точки остаются в ведомости с причиной и исчезают с монтажного листа',()=>{
+  const plan=survey()
+  const socket={id:'socket',room:'room',from:'n0',to:'n1',offset:.05,height:.3,sheet:'power',name:'Розетка',w:.12,d:.1,angle:0}
+  const lamp={id:'lamp',room:'room',from:'n0',dx:.05,dy:1,height:2.5,sheet:'power',name:'Светильник',w:.3,d:.3,angle:0}
+  plan.fixtures=[socket,lamp]
+  const svg=svgNode()
+  const rendered=()=>{
+    model.drawWorkSheet(svg,plan,plan,'power')
+    return svg.children.map(el=>el.attrs['data-fixture']).filter(Boolean)
+  }
+  assert.deepEqual(rendered(),['socket','lamp'])
+  plan.wallWidths={'n0|n3':200}
+  assert.deepEqual(rendered(),[])
+  const rows=model.sheetFixtureRows(plan,'power')
+  assert.match(rows[0][5],/за внутренним углом/)
+  assert.match(rows[1][5],/за внутренним контуром/)
+  socket.offset=.2
+  lamp.dx=.2
+  assert.deepEqual(rendered(),['socket','lamp'])
+})
