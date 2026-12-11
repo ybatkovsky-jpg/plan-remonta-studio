@@ -180,12 +180,30 @@ function materialLines(plan) {
     let label = room?.name || 'Удалённое помещение'
     const box=m.areaBox && sheetAreaBox(room,m.areaBox,plan.wallWidths,plan.wallSides)
     const door=m.surface==='threshold' && plan.openings.find(o=>o.id===m.opening && o.kind==='door' && room && plannerSharesWall(room,{node:o.from},{node:o.to}))
-    const lost= !room || (m.areaBox && !box) || (m.surface==='threshold' && !door)
+    let issue
+    if (!room) issue='помещение удалено или контур открыт'
+    else if (m.areaBox && !box) issue='зона за внутренним контуром помещения'
+    else if (m.surface==='threshold' && !door) issue='потерян дверной проём'
     if(door)label+=' · П'+(plan.openings.indexOf(door)+1)
-    const qty = lost ? 0 : door ? door.w : box ? rnd(box.w*box.d) : m.zone || sheetMetrics(plan,room)[m.surface]
+    const qty = issue ? 0 : door ? door.w : box ? rnd(box.w*box.d) : m.zone || sheetMetrics(plan,room)[m.surface]
     const packs = Math.ceil(Math.max(0, qty*m.usage*(1+m.waste/100)/m.pack - 1e-10))
-    return { ...m, label:lost?label+' · требуется привязка':label, qty, packs, sum:Math.round(packs*m.price*100)/100 }
+    return { ...m, label:issue?label+' · требуется привязка':label, issue, qty, packs, sum:Math.round(packs*m.price*100)/100 }
   })
+}
+function sheetPlacementIssues(plan) {
+  const roomNames = new Map(plan.rooms.map(room=>[room.id,room.name]))
+  const roomName = id => roomNames.get(id) || 'Удалённое помещение'
+  const issues = []
+  for (const [index,item] of (plan.fixtures||[]).entries()) {
+    const {issue}=sheetFixturePlacement(plan,item)
+    if(issue)issues.push({sheet:item.sheet,room:item.room,id:item.id,roomName:roomName(item.room),
+      label:(index+1)+'. '+item.name,issue})
+  }
+  for (const item of materialLines(plan)) {
+    if(item.issue)issues.push({sheet:'finish',room:item.room,id:item.id,roomName:roomName(item.room),
+      label:item.name,issue:item.issue})
+  }
+  return issues
 }
 function faceDimensionLegend(plan) {
   const missing = [...wallInventory(plan).values()].some(wall => !wall.width)

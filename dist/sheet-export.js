@@ -73,6 +73,15 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
   add(cover,'h1',name);add(cover,'p',rev+' · '+new Date(date).toLocaleDateString('ru-RU'))
   add(cover,'h2','Состав альбома')
   list.forEach((id,i)=>add(cover,'p','Лист '+(i+1)+' · '+sheetNames[id]))
+  const issues=sheetPlacementIssues(plan)
+  if(issues.length){
+    add(cover,'p','В этой ревизии есть позиции без привязки — '+issues.length+'. См. раздел «Проверка привязок».')
+    const review=add(doc.body,'section','')
+    add(review,'h2','Проверка привязок')
+    add(review,'p','Перед монтажом уточните положение этих позиций. Лист указан для поиска в редакторе.')
+    review.append(sheetTable(['Лист','Помещение','Позиция','Что проверить'],
+      issues.map(entry=>[sheetNames[entry.sheet],entry.roomName,entry.label,entry.issue])))
+  }
   list.forEach((id,i)=>{
     const page=add(doc.body,'section','')
     add(page,'p',name+' · '+rev+' · Лист '+(i+1)+' из '+list.length)

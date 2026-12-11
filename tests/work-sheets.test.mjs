@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -396,4 +396,13 @@ test('перекрытые отделкой точки остаются в ве�
   socket.offset=.2
   lamp.dx=.2
   assert.deepEqual(rendered(),['socket','lamp'])
+})
+
+test('сводка выдачи перечисляет только потерянные привязки с исходными номерами',()=>{
+  const plan=survey()
+  const common={room:'room',from:'n0',to:'n1',offset:1,height:.3,sheet:'power',name:'Розетка'}
+  plan.fixtures=[{...common,id:'ok'},{...common,id:'wrong',height:3}]
+  plan.materials=[{id:'doorless',room:'room',surface:'threshold',name:'Порог',opening:'missing',usage:1,waste:0,pack:1,price:200}]
+  const issues=Array.from(model.sheetPlacementIssues(plan),entry=>[entry.label,entry.roomName,entry.issue])
+  assert.deepEqual(issues,[['2. Розетка','Кухня','отметка выше потолка'],['Порог','Кухня','потерян дверной проём']])
 })

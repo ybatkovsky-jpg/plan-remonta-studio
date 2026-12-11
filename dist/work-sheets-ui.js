@@ -125,7 +125,7 @@ function openWorkSheets() {
   const html='<section class="work-sheets"><div class="work-controls">'+
     '<label>Лист<select data-sheet></select></label><label>Помещение<select data-sheet-room></select></label>'+
     '<label>Ревизия<select data-archive></select></label></div>'+
-    '<p role="status" data-sheet-message></p><div data-work-drawing></div><div data-sheet-tools></div>'+
+    '<p role="status" data-sheet-message></p><div data-placement-issues></div><div data-work-drawing></div><div data-sheet-tools></div>'+
     '<div class="work-controls"><button type="button" class="button" data-issue>Зафиксировать ревизию</button>'+
     '<button type="button" class="button" data-album>Альбом / PDF</button>'+
     '<button type="button" class="button" data-xlsx>Ведомости XLSX</button></div>'+
@@ -273,6 +273,33 @@ function openWorkSheets() {
     })
     for(const m of plan.materials.filter(m=>m.room===roomId))action('Удалить · '+m.name,()=>{plan.materials=plan.materials.filter(v=>v.id!==m.id);render()})
   }
+  function renderPlacementIssues(){
+    const region=get('[data-placement-issues]')
+    const old=region.querySelector('details')
+    const issues=sheetPlacementIssues(source())
+    region.replaceChildren()
+    if(!issues.length)return
+    const details=document.createElement('details'), summary=document.createElement('summary')
+    details.open=old?.open ?? false
+    summary.textContent='Требуется привязка · '+issues.length
+    details.append(summary)
+    const list=document.createElement('ul')
+    for(const entry of issues){
+      const row=document.createElement('li')
+      const label=[sheetNames[entry.sheet],entry.roomName,entry.label,entry.issue].join(' · ')
+      if(archive)row.textContent=label
+      else action(label,()=>{
+        sheet=entry.sheet
+        get('[data-sheet]').value=sheet
+        if(rooms().some(room=>room.id===entry.room))roomId=entry.room
+        selected=sheetCatalog[sheet]?entry.id:''
+        render()
+        tools.scrollIntoView({block:'nearest'})
+      },row)
+      list.append(row)
+    }
+    details.append(list);region.append(details)
+  }
   function render(){
     refreshElevationPicker()
     stage.replaceChildren();tools.replaceChildren();placing=false
@@ -280,6 +307,7 @@ function openWorkSheets() {
     selectOptions(get('[data-sheet-room]'),rooms().map(r=>[r.id,r.name]),roomId)
     selectOptions(get('[data-archive]'),[['','Текущий черновик'],...archives.map(a=>[a.id,a.title])],archive?.id||'')
     get('[data-issue]').hidden=Boolean(archive)
+    renderPlacementIssues()
     if(sheet==='quantities'){
       const tables=workDataTables(source(),workRows())
       const works=tables.find(t=>t.name==='Работы')
@@ -325,7 +353,7 @@ function openWorkSheets() {
     if(sheet==='finish'){
       if(!archive) finishFields(svg)
       const rows=materialLines(source()).filter(m=>m.room===roomId)
-      if(rows.length)stage.append(sheetTable(['Поверхность','Материал','Объём','Упаковок','Сумма, ₽'],rows.map(m=>[sheetSurfaces[m.surface],m.name,m.label.includes('требуется привязка')?'Требуется привязка':m.qty,m.packs,m.sum])))
+      if(rows.length)stage.append(sheetTable(['Поверхность','Материал','Объём','Упаковок','Сумма, ₽'],rows.map(m=>[sheetSurfaces[m.surface],m.name,m.issue?'Требуется привязка':m.qty,m.packs,m.sum])))
     }
     if(!sheetCatalog[sheet])return
     const items=(source().fixtures||[]).filter(v=>v.sheet===sheet)
@@ -357,7 +385,10 @@ function openWorkSheets() {
     catch(error) { return report(error.message) }
     const version=archives.length+1
     archives.push({id:uid(),title:'Ревизия '+version+' · '+variantName,date:new Date().toISOString(),plan:compactSheetPlan(plan),base:compactSheetPlan(base),workRows:structuredClone(workRows())})
-    archive=archives.at(-1);render();report('Ревизия подготовлена. Нажмите «Сохранить листы», чтобы оставить её в проекте.')
+    archive=archives.at(-1);render()
+    const issues=sheetPlacementIssues(plan).length
+    report((issues?'В ревизии есть позиции без привязки — '+issues+'. ':'Ревизия подготовлена. ')+
+      'Нажмите «Сохранить листы», чтобы оставить её в проекте.')
   }
   get('[data-xlsx]').onclick=()=>downloadSheetWorkbook(workDataTables(source(),workRows()),p.name+' — '+(archive?.title||variantName))
   const options=get('[data-album-options]')
