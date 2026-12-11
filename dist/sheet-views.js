@@ -73,6 +73,57 @@ function room3DGeometry(plan,room){
   })
   return {ring,panels}
 }
+// Original models assembled from prisms in normalized furniture coordinates.
+// Each item's plan dimensions, height and rotation set the actual model bounds.
+function furnitureModelParts(name) {
+  const part=(x1,y1,z1,x2,y2,z2,color)=>({x1,y1,z1,x2,y2,z2,color})
+  const wood='#a27c58', dark='#635448', fabric='#7e9c92', light='#b8cec5', linen='#f6efdb'
+  switch(name){
+    case 'Стол':
+      return [
+        part(0,0,.92,1,1,1,wood),
+        ...[.04,.83].flatMap(x=>[.05,.82].map(y=>part(x,y,0,x+.13,y+.13,.92,dark))),
+      ]
+    case 'Кровать':
+      return [
+        part(0,0,0,1,1,.42,wood),part(.035,.08,.42,.965,1,.7,linen),
+        part(0,0,.42,1,.08,1,wood),
+        part(.08,.11,.7,.46,.32,.82,'#e1d8bd'),part(.54,.11,.7,.92,.32,.82,'#e1d8bd'),
+        part(.035,.37,.7,.965,1,.74,light),
+      ]
+    case 'Диван':
+      return [
+        part(0,0,0,1,1,.4,fabric),part(0,0,.4,1,.21,1,fabric),
+        part(0,.21,.4,.14,1,.81,fabric),part(.86,.21,.4,1,1,.81,fabric),
+        part(.14,.21,.4,.493,1,.56,light),part(.507,.21,.4,.86,1,.56,light),
+      ]
+    case 'Шкаф':
+      return [
+        part(0,0,0,1,.95,1,wood),
+        part(.015,.95,.07,.49,1,.975,'#c7a781'),part(.51,.95,.07,.985,1,.975,'#c7a781'),
+        part(.43,.98,.44,.465,1,.59,dark),part(.535,.98,.44,.57,1,.59,dark),
+      ]
+    default:
+      return [part(0,0,0,1,1,1,light)]
+  }
+}
+
+function furnitureModelFaces(item, center) {
+  const angle=item.angle*Math.PI/180, cos=Math.cos(angle), sin=Math.sin(angle)
+  const point=(u,v,z)=>{
+    const x=(u-.5)*item.w, y=(v-.5)*item.d
+    return [center.x+x*cos-y*sin,center.y+x*sin+y*cos,z*item.height]
+  }
+  return furnitureModelParts(item.name).flatMap(({x1,y1,z1,x2,y2,z2,color})=>{
+    const corners=[[x1,y1],[x2,y1],[x2,y2],[x1,y2]]
+    const top=corners.map(([x,y])=>point(x,y,z2))
+    const sides=corners.map(([x,y],i)=>{
+      const next=(i+1)%corners.length
+      return {points:[point(x,y,z1),point(...corners[next],z1),top[next],top[i]],color}
+    })
+    return [...sides,{points:top,color}]
+  })
+}
 function drawSheet3D(stage,plan,roomId,editable=false){
   const room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
@@ -145,10 +196,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     for(const f of plan.fixtures||[]){
       const p=sheetPosition(plan,f)
       if(!p||f.sheet!=='furniture'||f.room!==room.id)continue
-      const t=f.angle*Math.PI/180
-      const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,j])=>[p.x+i*f.w/2*Math.cos(t)-j*f.d/2*Math.sin(t),p.y+i*f.w/2*Math.sin(t)+j*f.d/2*Math.cos(t)])
-      corners.forEach((a,i)=>{const b=corners[(i+1)%4];face([[...a,0],[...b,0],[...b,f.height],[...a,f.height]],'#8faa98')})
-      face(corners.map(c=>[...c,f.height]),'#bad1be')
+      for(const panel of furnitureModelFaces(f,p))face(panel.points,panel.color)
     }
     const coords=faces.flatMap(f=>f.projected),xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1])
     const x=Math.min(...xs),y=Math.min(...ys)

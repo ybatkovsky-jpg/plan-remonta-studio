@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -416,4 +416,19 @@ test('на тесном плане номер заменяет длинное и
   assert.ok(svg.children.some(el=>el.textContent==='№1'))
   assert.ok(!svg.children.some(el=>el.textContent===room.name || el.attrs['data-face-wall']))
   assert.match(model.drawingLegend(svg,plan),/№1 Помещение с длинным названием, 0.133 м².*С1 · 0.133 м/)
+})
+
+test('модели мебели отличаются и сохраняют размеры, угол и высоту плана',()=>{
+  const models=['Стол','Кровать','Диван','Шкаф'].map(name=>
+    model.furnitureModelFaces({name,w:2,d:1,height:.8,angle:90},{x:4,y:3}))
+  for(const faces of models){
+    const points=faces.flatMap(face=>face.points)
+    assert.ok(faces.length>5)
+    assert.deepEqual([0,1,2].map(axis=>[Math.min(...points.map(p=>p[axis])),Math.max(...points.map(p=>p[axis]))]),
+      [[3.5,4.5],[2,4],[0,.8]])
+  }
+  assert.notDeepEqual(models[0],models[1])
+  assert.notDeepEqual(models[1],models[2])
+  assert.notDeepEqual(models[2],models[3])
+  assert.equal(model.furnitureModelFaces({name:'Другое',w:1,d:1,height:1,angle:0},{x:0,y:0}).length,5)
 })
