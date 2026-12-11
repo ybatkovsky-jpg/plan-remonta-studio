@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -431,4 +431,22 @@ test('модели мебели отличаются и сохраняют ра�
   assert.notDeepEqual(models[1],models[2])
   assert.notDeepEqual(models[2],models[3])
   assert.equal(model.furnitureModelFaces({name:'Другое',w:1,d:1,height:1,angle:0},{x:0,y:0}).length,5)
+})
+
+test('пол и потолок получают свои зоны, за границами помещения зона скрывается',()=>{
+  const plan=survey(),[room]=plan.rooms
+  const areaBox={from:'n0',dx:.1,dy:.4,w:1,d:1}
+  plan.materials=[
+    {id:'tile',room:room.id,name:'Плитка',surface:'floor',areaBox},
+    {id:'paint',room:room.id,name:'Краска',surface:'ceiling',areaBox:{...areaBox,dx:1.5}},
+  ]
+  const zones=model.sheetFinishZones(plan,room)
+  assert.equal(zones.length,2)
+  assert.notEqual(zones[0].color,zones[1].color)
+  const svg=svgNode()
+  model.drawWorkSheet(svg,plan,plan,'finish')
+  const rects=svg.children.filter(el=>el.attrs['data-finish-zone'])
+  assert.deepEqual(rects.map(el=>el.attrs.fill),Array.from(zones,z=>z.color))
+  plan.wallWidths={'n0|n3':400}
+  assert.deepEqual(Array.from(model.sheetFinishZones(plan,room),z=>z.id),['paint'])
 })

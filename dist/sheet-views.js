@@ -147,6 +147,12 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':'Объёмный вид · '+room.name})
   const {ring,panels}=room3DGeometry(plan,room)
   const winding=plannerWinding(ring)
+  const zones=sheetFinishZones(plan,room)
+  const legend=document.createElement('ul')
+  if(zones.length){
+    legend.setAttribute('aria-label','Зоны отделки')
+    stage.append(legend)
+  }
   function draw(){
     svg.replaceChildren()
     const rad=angle.value*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
@@ -160,7 +166,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       camera={x:(hits[0]+hits[1])/2,y}
     }
     const eye=Math.min(1.6,room.height*.65)
-    function face(points,fill){
+    function face(points,fill,zone){
       if(interior){
         const local=points.map(([x,y,z])=>[(x-camera.x)*cos-(y-camera.y)*sin,eye-z,(x-camera.x)*sin+(y-camera.y)*cos])
         const clipped=[]
@@ -171,14 +177,32 @@ function drawSheet3D(stage,plan,roomId,editable=false){
             const t=(near-p[2])/(q[2]-p[2]);clipped.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t,near])
           }
         })
-        if(clipped.length>=3)faces.push({projected:clipped.map(([x,y,z])=>[x/z,y/z]),fill,depth:-clipped.reduce((n,p)=>n+p[2],0)/clipped.length})
+        if(clipped.length>=3)faces.push({projected:clipped.map(([x,y,z])=>[x/z,y/z]),fill,zone,depth:-clipped.reduce((n,p)=>n+p[2],0)/clipped.length})
         return
       }
       const projected=points.map(([x,y,z])=>[x*cos-y*sin,(x*sin+y*cos)*.52-z*.85,(x*sin+y*cos)*.85+z*.52])
-      faces.push({projected,fill,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
+      faces.push({projected,fill,zone,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
     }
-    face(ring.map(p=>[p.x,p.y,0]),roomSurfaceColor(room,'floor'))
-    if(interior)face(ring.map(p=>[p.x,p.y,room.height]),roomSurfaceColor(room,'ceiling'))
+    const surfaces=interior?['floor','ceiling']:['floor']
+    for(const surface of surfaces){
+      const z=surface==='floor'?0:room.height
+      face(ring.map(p=>[p.x,p.y,z]),roomSurfaceColor(room,surface))
+      for(const {x,y,w,d,color,id} of zones.filter(zone=>zone.surface===surface)){
+        face([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],color,id)
+      }
+    }
+    const surfaceCount=faces.length
+    const visibleZones=new Set(faces.map(panel=>panel.zone).filter(Boolean))
+    legend.replaceChildren()
+    legend.hidden=!visibleZones.size
+    for(const zone of zones.filter(zone=>visibleZones.has(zone.id))){
+      const item=document.createElement('li'), swatch=document.createElement('span')
+      swatch.setAttribute('aria-hidden','true')
+      swatch.style.cssText='display:inline-block;width:.8em;height:.8em;margin-inline-end:.4em;border:1px solid currentColor'
+      swatch.style.backgroundColor=zone.color
+      item.append(swatch, sheetSurfaces[zone.surface]+' · '+zone.name+' · '+rnd(zone.w*zone.d)+' м²')
+      legend.append(item)
+    }
     function wallPanels(a,b,cuts){
       if(!interior&&((b.y-a.y)*sin-(b.x-a.x)*cos)*winding>0)return
       const len=length2d(a,b)
@@ -201,9 +225,12 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     const coords=faces.flatMap(f=>f.projected),xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1])
     const x=Math.min(...xs),y=Math.min(...ys)
     svg.setAttribute('viewBox',interior?'-1.2 -0.75 2.4 1.5':[x-.3,y-.3,Math.max(...xs)-x+.6,Math.max(...ys)-y+.6].join(' '))
-    // Draw the floor first; the open front exposes furnishings and wall apertures.
-    const floor=faces.shift()
-    for(const f of [floor,...faces.sort((a,b)=>a.depth-b.depth)])plannerSvg(svg,'polygon',{points:f.projected.map(p=>p.slice(0,2).join(',')).join(' '),fill:f.fill,stroke:'#58675c','stroke-width':.016})
+    const backgrounds=faces.splice(0,surfaceCount)
+    for(const f of [...backgrounds,...faces.sort((a,b)=>a.depth-b.depth)]){
+      const attributes={points:f.projected.map(p=>p.slice(0,2).join(',')).join(' '),fill:f.fill,stroke:'#58675c','stroke-width':.016}
+      if(f.zone)attributes['data-finish-zone']=f.zone
+      plannerSvg(svg,'polygon',attributes)
+    }
   }
   angle.oninput=draw;view.onchange=draw;draw()
 }

@@ -174,6 +174,16 @@ function sheetAreaBox(room, box, widths, sides) {
   }
   return {x,y,w:box.w,d:box.d}
 }
+const finishZonePalette = ['#bfd9ca','#eed3aa','#bddae9','#e7c7ce','#d3c9e6','#dce2a8']
+function sheetFinishZones(plan,room) {
+  const materials=(plan.materials||[]).filter(m=>m.room===room.id && m.areaBox &&
+    ['floor','ceiling'].includes(m.surface))
+  return materials.flatMap((material,index)=>{
+    const box=sheetAreaBox(room,material.areaBox,plan.wallWidths,plan.wallSides)
+    return box?[{...box,id:material.id,surface:material.surface,name:material.name,
+      color:finishZonePalette[index%finishZonePalette.length]}]:[]
+  })
+}
 function materialLines(plan) {
   return (plan.materials || []).map((m) => {
     const room = plan.rooms.find((r) => r.id === m.room && r.closed)
@@ -311,11 +321,11 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
       if(dimensions)label(center.x,center.y+font*1.25,sheetMetrics(source,room).floor+' м²',font*.82)
     }
     if(sheet==='finish'){
-      for(const m of (plan.materials||[]).filter(m=>m.room===room.id && m.areaBox)){
-        const box=sheetAreaBox(room,m.areaBox,plan.wallWidths,plan.wallSides)
-        if(!box)continue
-        plannerSvg(svg,'rect',{x:box.x,y:box.y,width:box.w,height:box.d,fill:'#b7d5c1','fill-opacity':.55,stroke:'#557d64','stroke-width':font*.12,'stroke-dasharray':font+' '+font*.35})
-        label(box.x+box.w/2,box.y+box.d/2,m.name+' · '+rnd(box.w*box.d)+' м²',font*.85)
+      for(const zone of sheetFinishZones(plan,room)){
+        const {x,y,w,d}=zone
+        plannerSvg(svg,'rect',{x,y,width:w,height:d,fill:zone.color,'fill-opacity':.8,stroke:'#557d64',
+          'stroke-width':font*.12,'stroke-dasharray':font+' '+font*.35,'data-finish-zone':zone.id})
+        label(x+w/2,y+d/2,zone.name+' · '+sheetSurfaces[zone.surface]+' · '+rnd(w*d)+' м²',font*.85)
       }
       const names=(plan.materials||[]).filter((m)=>m.room===room.id&&!m.areaBox).map((m)=>m.name)
       names.forEach((name,i)=>label(center.x,center.y+(i+1)*font*1.35,name,font*.85))
