@@ -677,9 +677,10 @@ async function threadAction(path, b, user, sql) {
   if (kind === 'pin') {
     extra.map = b.map === 'actual' ? 'actual' : 'typical'
     if (extra.map === 'actual') {
-      const issued = await sql(`SELECT blob, (SELECT COUNT(*) FROM request_plan_history WHERE request_id=?) AS previousCount
+      const issued = await sql(`SELECT blob, shared_offer, (SELECT COUNT(*) FROM request_plan_history WHERE request_id=?) AS previousCount
         FROM request_plans WHERE request_id=?`, r.id,r.id).first()
       requireValue(issued, 'Для заявки ещё не передан план.')
+      if (issued.shared_offer !== r.chosen) throw new Problem(403, 'Доступ к плану закрыт.')
       extra.revisionKey = issued.blob.split('/').pop()
       extra.planNumber = issued.previousCount + 1
       requireValue(b.revisionKey === extra.revisionKey || (!issued.previousCount && !b.revisionKey),
@@ -716,8 +717,11 @@ async function threadAction(path, b, user, sql) {
       'Загрузите фотографию меньшего размера.',
     )
   }
-  await sql(
-    'INSERT INTO board_events(id,request_id,peer,from_owner,kind,note,extra,photo) VALUES(?,?,?,?,?,?,?,?)',
+  const onPlan = kind === 'pin' && extra.map === 'actual'
+  const inserted = await sql(
+    'INSERT INTO board_events(id,request_id,peer,from_owner,kind,note,extra,photo) SELECT ?,?,?,?,?,?,?,?' +
+      (onPlan ? ` WHERE EXISTS (SELECT 1 FROM request_plans p JOIN board_requests r ON r.id=p.request_id
+        WHERE p.request_id=? AND p.blob=? AND p.shared_offer=r.chosen AND r.chosen=?)` : ''),
     eventId,
     r.id,
     profile.account,
@@ -726,6 +730,8 @@ async function threadAction(path, b, user, sql) {
     note,
     JSON.stringify(extra),
     photo,
+    ...(onPlan ? [r.id,'plans/'+extra.revisionKey,r.chosen] : []),
   ).run()
+  if (onPlan && !inserted.meta.changes) throw new Problem(409,'План или доступ изменились. Откройте план заново.')
   return reply({ ok: true })
 }

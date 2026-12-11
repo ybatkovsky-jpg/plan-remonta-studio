@@ -45,7 +45,14 @@ function sharedLegendHtml(text) {
   return html + (opened ? '</ul></details>' : '') + '</div>'
 }
 
-function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend, history = [], canUpdate}) {
+function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend, history = [], canUpdate, planAccess}) {
+  const closed = planAccess?.shared === false
+  const accessControls = planAccess ? '<details class="shared-plan-file"><summary>' +
+    (closed ? 'Доступ мастера закрыт' : 'Доступ мастера открыт') + '</summary><p>' +
+    (closed ? 'Назначенный мастер снова получит доступ ко всем версиям, обмерам и PDF.' :
+      'Мастер потеряет доступ ко всем версиям, обмерам и PDF. Переписка и ранее скачанные файлы останутся у мастера.') +
+    '</p><button type="button" class="button" data-plan-access>' +
+    (closed ? 'Вернуть доступ мастеру' : 'Закрыть доступ мастеру') + '</button></details>' : ''
   const archived = history.length > 0 && history[0].key !== revisionKey
   const first = !history.length || history.at(-1).key === revisionKey
   const versions = history.length > 1 ? '<label>Версия плана<select data-plan-history>' +
@@ -54,10 +61,10 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (e.extra.revisionKey ? e.extra.revisionKey === revisionKey : first))
   show(
     'Фото и замечания · ' + r.title,
-    versions + (canUpdate ? '<button type="button" class="button" data-next-plan>Передать новую версию</button>' : '') +
+    versions + accessControls + (canUpdate ? '<button type="button" class="button" data-next-plan>Передать новую версию</button>' : '') +
     (revisionTitle ? '<p class="shared-plan-file">' + esc(revisionTitle) + '</p>' : '') +
       (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'&amp;revision='+encodeURIComponent(revisionKey)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
-      (archived ? '<p><strong>Архивная версия.</strong> Здесь сохранены прежние замечания. Для новой отметки выберите текущую версию.</p>' :
+      (closed ? '<p>План доступен только вам. Чтобы передать новую версию или поставить отметку, верните доступ мастеру.</p>' : archived ? '<p><strong>Архивная версия.</strong> Здесь сохранены прежние замечания. Для новой отметки выберите текущую версию.</p>' :
         '<p>Нажмите на план, чтобы оставить замечание. Увеличенный лист можно перемещать пальцем или мышью.</p>') +
       '<div class="shared-zoom"><button type="button" data-zoom-out aria-label="Уменьшить план" disabled>−</button>' +
       '<output aria-live="polite">100%</output><button type="button" data-zoom-in aria-label="Увеличить план">+</button>' +
@@ -97,6 +104,16 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
         .join('') +
       btn('Типовая схема и её отметки', 'data-typical="' + r.id + '"'),
   )
+  const accessButton = dialog.querySelector('[data-plan-access]')
+  if (accessButton) accessButton.onclick = async () => {
+    accessButton.disabled = true
+    try {
+      await cloudRequest('plan-access',{request:r.id, revisionKey:history[0].key, version:planAccess.version, shared:closed})
+      await pinMap(r,false,revisionKey)
+      toast(closed ? 'Мастер снова видит план и архив.' : 'Доступ к плану и архиву закрыт.')
+    } catch (error) { toast(error.message) }
+    finally { accessButton.disabled = false }
+  }
   const picker = dialog.querySelector('[data-plan-history]')
   if (picker) picker.onchange = async () => {
     picker.disabled = true
@@ -105,7 +122,7 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
   }
   if (canUpdate) dialog.querySelector('[data-next-plan]').onclick = () => selectSharedPlan(r, revisionKey)
   const surface = dialog.querySelector('.actual-plan')
-  if (archived) {
+  if (archived || closed) {
     surface.removeAttribute('role')
     surface.removeAttribute('tabindex')
     surface.removeAttribute('aria-label')
@@ -149,12 +166,12 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
   surface.onclick = (e) => {
     if (moved && e.detail) return
     if (e.target.dataset.jump) return dialog.querySelector('#pin-' + e.target.dataset.jump)?.scrollIntoView()
-    if (archived) return
+    if (archived || closed) return
     const bounds = surface.getBoundingClientRect()
     pin((e.clientX - bounds.left) / bounds.width, (e.clientY - bounds.top) / bounds.height)
   }
   surface.onkeydown = (e) => {
-    if (!archived && e.target === surface && ['Enter', ' '].includes(e.key)) {
+    if (!archived && !closed && e.target === surface && ['Enter', ' '].includes(e.key)) {
       e.preventDefault()
       pin(0.5, 0.5)
     }

@@ -36,7 +36,8 @@ function discussionActions(r, owner) {
     btn('Обсуждение', 'data-thread="' + r.id + '"') +
     (owner && r.offers?.length ? btn('Сравнить КП', 'data-compare="' + r.id + '"') : '') +
     (!owner && r.status === 'open' ? btn('Предложить замер', 'data-event="visit" data-r="' + r.id + '"') : '') +
-    (selected ? btn('Фото и замечания', 'data-map="' + r.id + '"') : '') +
+    (selected ? btn('Фото и замечания', 'data-map="' + r.id + '"') :
+      owner && r.status === 'done' ? btn('Доступ к плану', 'data-map="' + r.id + '"') : '') +
     (!owner && selected ? btn('Согласовать допработы', 'data-event="change" data-r="' + r.id + '"') : '') +
     '</div>'
   )
@@ -393,6 +394,7 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
 async function pinMap(r, typical = false, revision = '') {
   const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id) + (revision ? '&revision=' + encodeURIComponent(revision) : ''))
   if (shared.available && !typical) return actualMap(r, shared)
+  if (!shared.available && r.status === 'done') return toast('По этой заявке план не передавался.')
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map !== 'actual')
   show(
     'Фото и замечания · ' + r.title,

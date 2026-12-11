@@ -133,9 +133,12 @@ export async function workspace(request, env) {
       if (path === 'plan' || path === 'plan-album') {
         const { r } = await access(rid)
         demand(r.owner === user || r.selected === user, 403, 'План доступен назначенному мастеру.')
-        const versions = await list(`SELECT blob,revision_title,1 AS current,0 AS id FROM request_plans WHERE request_id=?
-          UNION ALL SELECT blob,revision_title,0 AS current,id FROM request_plan_history WHERE request_id=?
+        const versions = await list(`SELECT blob,revision_title,1 AS current,0 AS id,shared_offer,access_version FROM request_plans WHERE request_id=?
+          UNION ALL SELECT blob,revision_title,0 AS current,id,NULL,NULL FROM request_plan_history WHERE request_id=?
           ORDER BY current DESC,id DESC`,rid,rid)
+        const current = versions[0]
+        const shared = Boolean(current && r.chosen && current.shared_offer === r.chosen)
+        demand(!current || r.owner === user || shared,403,'Заказчик закрыл доступ к плану и альбомам.')
         const revision = url.searchParams.get('revision')
         const rec = revision ? versions.find(row => row.blob === 'plans/' + revision) : versions[0]
         if (revision && !rec) return send({error:'Версия плана не найдена.'},404)
@@ -156,7 +159,8 @@ export async function workspace(request, env) {
           key:row.blob.split('/').pop(), title:row.revision_title, number:versions.length-i,
         }))
         return send({ available: true, ...sheet, revisionKey: rec.blob.split('/').pop(), history,
-          canUpdate: r.owner === user && r.status === 'accepted' && Boolean(rec.current) })
+          planAccess: r.owner === user ? {shared, version:current.access_version} : undefined,
+          canUpdate: r.owner === user && shared && r.status === 'accepted' && Boolean(rec.current) })
       }
       if (path === 'attachment') {
         const f = await get(
@@ -318,6 +322,18 @@ export async function workspace(request, env) {
       if (last?.blob) await env.BUCKET.delete(last.blob)
       return send({ version: b.version + 1 })
     }
+    if (path === 'plan-access') {
+      const { r } = await access(b.request)
+      demand(r.owner === user && r.chosen,403,'Доступ к плану меняет заказчик.')
+      demand(typeof b.shared === 'boolean' && Number.isSafeInteger(b.version) && typeof b.revisionKey === 'string',
+        400,'Откройте план и повторите действие.')
+      const result = await sql(`UPDATE request_plans SET shared_offer=?,access_version=access_version+1
+        WHERE request_id=? AND access_version=? AND blob=? AND
+          EXISTS (SELECT 1 FROM board_requests WHERE id=? AND owner=? AND chosen=?)`,
+        b.shared ? r.chosen : null,r.id,b.version,'plans/'+b.revisionKey,r.id,user,r.chosen).run()
+      demand(result.meta.changes,409,'План или доступ изменились. Откройте план заново.')
+      return send({ok:true})
+    }
     if (path === 'plan') {
       const { r } = await access(b.request)
       demand(r.owner === user && r.selected && r.status === 'accepted', 403, 'План передаёт заказчик во время выполнения работы.')
@@ -339,11 +355,11 @@ export async function workspace(request, env) {
         await env.BUCKET.put(key, title||album||fixtureLegend ? JSON.stringify({ data:b.data, revisionTitle:title, fixtureLegend, hasAlbum:Boolean(album), albumName }) : b.data)
         // The trigger archives the previous pointer in the same statement as the conditional update.
         const res = b.previousRevision
-          ? await sql(`UPDATE request_plans SET blob=?,revision_title=? WHERE request_id=? AND blob=?
+          ? await sql(`UPDATE request_plans SET blob=?,revision_title=? WHERE request_id=? AND blob=? AND shared_offer=?
               AND EXISTS (SELECT 1 FROM board_requests WHERE id=? AND status='accepted' AND chosen=?)`,
-              key,title,r.id,'plans/'+b.previousRevision,r.id,r.chosen).run()
-          : await sql(`INSERT OR IGNORE INTO request_plans(request_id,blob,revision_title)
-              SELECT id,?,? FROM board_requests WHERE id=? AND status='accepted' AND chosen=?`,key,title,r.id,r.chosen).run()
+              key,title,r.id,'plans/'+b.previousRevision,r.chosen,r.id,r.chosen).run()
+          : await sql(`INSERT OR IGNORE INTO request_plans(request_id,blob,revision_title,shared_offer)
+              SELECT id,?,?,chosen FROM board_requests WHERE id=? AND status='accepted' AND chosen=?`,key,title,r.id,r.chosen).run()
         demand(res.meta.changes,409,'План или заявка изменились. Откройте текущую версию перед повторной передачей.')
       }catch(error){
         await env.BUCKET.delete(key)
