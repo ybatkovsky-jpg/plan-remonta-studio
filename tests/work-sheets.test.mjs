@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({mergePlannerWall,sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -449,4 +449,29 @@ test('пол и потолок получают свои зоны, за гран
   assert.deepEqual(rects.map(el=>el.attrs.fill),Array.from(zones,z=>z.color))
   plan.wallWidths={'n0|n3':400}
   assert.deepEqual(Array.from(model.sheetFinishZones(plan,room),z=>z.id),['paint'])
+})
+
+test('удаление промежуточной точки объединяет общую стену без смещения привязок',()=>{
+  const plan=survey(),[room]=plan.rooms,[a,b]=room.points
+  plan.rooms.push({id:'hall',name:'Холл',height:3,closed:true,points:[b,a,{x:0,y:-3,node:'ha'},{x:4,y:-3,node:'hb'}]})
+  plan.wallWidths={'n0|n1':200}
+  plan.wallSides={'n0|n1':'n1'}
+  plan.fixtures=[{room:'room',from:b.node,to:a.node,offset:.6,height:.3}]
+  const split=model.splitPlannerWall(plan,a,b,2,'mid')
+  split.fixtures.push({room:'room',from:'mid',dx:.5,dy:1,height:.3})
+  split.materials=[{room:'room',areaBox:{from:'mid',dx:0,dy:.5,w:1,d:1}}]
+  const positions=()=>split.fixtures.map(f=>model.sheetPosition(split,f))
+  const merged=model.mergePlannerWall(split,split.rooms[0],1)
+  assert.deepEqual(Array.from(merged.rooms,r=>r.points.length),[4,4])
+  assert.equal(merged.wallWidths['n0|n1'],200)
+  assert.equal(merged.wallSides['n0|n1'],'n1')
+  assert.deepEqual(Array.from(merged.openings, o=>({...o})),plan.openings)
+  assert.deepEqual(Array.from(merged.fixtures,f=>model.sheetPosition(merged,f)),positions())
+  assert.equal(merged.materials[0].areaBox.dx,2)
+  assert.equal(merged.materials[0].areaBox.from,'n0')
+  split.wallWidths['mid|n1']=150
+  assert.throws(()=>model.mergePlannerWall(split,split.rooms[0],1),/разная толщина/)
+  split.wallWidths['mid|n1']=200
+  split.rooms[1].closed=false
+  assert.throws(()=>model.mergePlannerWall(split,split.rooms[0],1),/примыкает/)
 })

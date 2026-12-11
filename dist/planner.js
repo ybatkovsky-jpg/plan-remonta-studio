@@ -327,6 +327,62 @@ function splitPlannerWall(plan, a, b, distance, node) {
   return { ...plan, rooms, openings, fixtures, wallWidths, wallSides }
 }
 
+function mergePlannerWall(plan, room, index) {
+  if (!room.closed || room.points.length < 4) return null
+  const p = room.points[index]
+  const a = room.points[(index + room.points.length - 1) % room.points.length]
+  const b = room.points[(index + 1) % room.points.length]
+  const left = length2d(a,p), right = length2d(p,b)
+  const span=length2d(a,b)
+  const deviation=Math.abs((b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x))/span
+  if (!span || deviation>1e-8 || Math.abs(span-left-right)>1e-8) return null
+  const ap = plannerWallKey(a,p), pb = plannerWallKey(p,b), ab = plannerWallKey(a,b)
+  const leftWidth = plan.wallWidths?.[ap] || 0, rightWidth = plan.wallWidths?.[pb] || 0
+  const sideA = plan.wallSides?.[ap], sideB = plan.wallSides?.[pb]
+  if (leftWidth !== rightWidth || (leftWidth && (Boolean(sideA) !== Boolean(sideB) ||
+      (sideA && (sideA === a.node) !== (sideB === p.node))))){
+    throw Error('У участков разная толщина или сторона привязки. Задайте одинаковые свойства перед объединением.')
+  }
+  const changed = new Set()
+  const rooms = plan.rooms.map(entry=>{
+    const j = entry.points.findIndex(point=>point.node===p.node)
+    if (j < 0) {
+      if (plannerSharesWall(entry,a,b)) throw Error('На этом месте уже есть другая стена.')
+      return entry
+    }
+    const previous = entry.points[(j + entry.points.length - 1) % entry.points.length]
+    const next = entry.points[(j + 1) % entry.points.length]
+    if (!entry.closed || entry.points.length < 4 || plannerWallKey(previous,next) !== ab)
+      throw Error('К этой точке примыкает другая стена. Измените примыкание перед удалением точки.')
+    changed.add(entry.id)
+    return {...entry,points:entry.points.filter(point=>point.node!==p.node)}
+  })
+  const wallWidths = {...plan.wallWidths}, wallSides = {...plan.wallSides}
+  delete wallWidths[ap]; delete wallWidths[pb]; delete wallSides[ap]; delete wallSides[pb]
+  delete wallWidths[ab]; delete wallSides[ab]
+  if(leftWidth)wallWidths[ab]=leftWidth
+  if(leftWidth && sideA)wallSides[ab]=sideA===a.node?a.node:b.node
+  const reanchorXY=item=>({...item,from:a.node,dx:item.dx+p.x-a.x,dy:item.dy+p.y-a.y})
+  function reanchor(item){
+    if (!item.to) return item.from===p.node && changed.has(item.room) ? reanchorXY(item) : item
+    const key=[item.from,item.to].sort().join('|')
+    if (key!==ap && key!==pb) return item
+    const forward=item.from===a.node || (item.from===p.node && item.to===b.node)
+    return {...item,from:forward?a.node:b.node,to:forward?b.node:a.node,
+      offset:item.offset+(item.from===p.node?(forward?left:right):0)}
+  }
+  const next = {...plan,rooms,wallWidths,wallSides,openings:plan.openings.map(reanchor)}
+  if(plan.fixtures)next.fixtures=plan.fixtures.map(reanchor)
+  if(plan.materials)next.materials=plan.materials.map(item=>{
+    if(item.areaBox?.from!==p.node || !changed.has(item.room))return item
+    return {...item,areaBox:reanchorXY(item.areaBox)}
+  })
+  for(const entry of rooms)if(changed.has(entry.id))polygonStats(plannerInsidePoints(entry,wallWidths,wallSides),1)
+  plannerCheckOpenings(rooms,next.openings,next)
+  plannerCheckRoomOverlap(next,changed)
+  return next
+}
+
 function plannerMoveNodes(rooms, changes) {
   return rooms.map((room) => {
     if (!room.points.some((point) => changes.has(point.node))) return room
@@ -804,7 +860,7 @@ function openApartmentPlanner() {
   function remember() {
     saveDraft()
     actions.push({
-      rooms: structuredClone(draft.rooms), openings: draft.openings, fixtures: draft.fixtures, wallWidths: draft.wallWidths, wallSides: draft.wallSides,
+      rooms: structuredClone(draft.rooms), openings: draft.openings, fixtures: draft.fixtures, materials: draft.materials, wallWidths: draft.wallWidths, wallSides: draft.wallSides,
       underlay: draft.underlay, activeRoom, selected, selectedWall, selectedOpening,
     })
     if (actions.length > 40) actions.shift()
@@ -1232,6 +1288,17 @@ function openApartmentPlanner() {
   function removePoint() {
     const current = room()
     if (calibration || !current?.points[selected]) return
+    try {
+      const merged = mergePlannerWall(draft,current,selected)
+      if (merged){
+        remember()
+        draft=merged
+        selected=null
+        render()
+        message('Участки стены объединены. Проёмы и монтажные привязки сохранены.')
+        return
+      }
+    } catch (error) { return message(error.message) }
     const candidate = { ...current, points: current.points.filter((_, index) => index !== selected) }
     if (candidate.closed) {
       try {
@@ -1893,6 +1960,7 @@ function openApartmentPlanner() {
     draft.rooms = last.rooms
     draft.openings = last.openings
     draft.fixtures = last.fixtures
+    draft.materials = last.materials
     draft.underlay = last.underlay
     activate(last.activeRoom)
     selected = last.selected
