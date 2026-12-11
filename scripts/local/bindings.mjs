@@ -64,7 +64,7 @@ class Statement {
 
 const connect = (db) => ({ prepare: (sql) => new Statement(db, sql) })
 
-export const fakeD1 = () => connect(applyMigrations(new DatabaseSync(':memory:')))
+export const fakeD1 = (database = new DatabaseSync(':memory:')) => connect(applyMigrations(database))
 
 export function openDatabase(file) {
   mkdirSync(dirname(file), { recursive: true })

@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
 import worker from '../worker/board.mjs'
-import { api, board, fakeD1, profileData, requestData, offerData, expect } from './helpers.mjs'
+import { api, board, fakeD1, profileData, requestData, offerData, expect, migrations } from './helpers.mjs'
 const origin = 'https://remont.example'
-function setup() {
+function setup(DB = fakeD1()) {
   const files = new Map()
   const env = {
-    DB: fakeD1(),
+    DB,
     BUCKET: {
       async put(k, v) {
         files.set(k, Buffer.from(v))
@@ -348,4 +349,56 @@ test('закрытие доступа к плану после приёмки и
   assert.equal((await read('m')).status,403)
   assert.equal((await toggle(true,2)).status,409)
   assert.equal((await (await read('customer')).json()).data,data)
+})
+
+test('обновление со схемы main сохраняет старый лист, альбом, замечание и доступ мастера',async()=>{
+  const db=new DatabaseSync(':memory:')
+  try {
+    db.exec('CREATE TABLE local_migrations (tag TEXT PRIMARY KEY NOT NULL)')
+    const previous=migrations().filter(m=>m.name<'0008_plan_history')
+    for(const migration of previous){
+      db.exec(migration.sql)
+      db.prepare('INSERT INTO local_migrations(tag) VALUES(?)').run(migration.name)
+    }
+    const requestId='old-request', jobId='old-job', offerId='old-offer'
+    const revision='11111111-2222-4333-8444-555555555555', blob='plans/'+revision
+    const data='data:image/jpeg;base64,/9j/AAAA', pdf='%PDF-1.6 old original'
+    db.prepare('INSERT INTO board_profiles(account,public_id,name,city,skills) VALUES(?,?,?,?,?)')
+      .run('master','master-public','Мастер','Владивосток','[1]')
+    db.prepare("INSERT INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,status) VALUES(?,?,?,?,?,?,?,?,?,?,'accepted')")
+      .run(requestId,'customer','project',jobId,'Владивосток',1,'Тест','Замер','Квартира','')
+    db.prepare('INSERT INTO board_offers(id,request_id,maker,name,cents,start,end,note) VALUES(?,?,?,?,?,?,?,?)')
+      .run(offerId,requestId,'master','Мастер',10000,'2026-12-01','2026-12-02','')
+    db.prepare('UPDATE board_requests SET chosen=? WHERE id=?').run(offerId,requestId)
+    db.prepare('INSERT INTO request_plans(request_id,blob) VALUES(?,?)').run(requestId,blob)
+    const extra=JSON.stringify({map:'actual',revisionKey:revision,x:.2,y:.6,room:'Кухня'})
+    db.prepare("INSERT INTO board_events(id,request_id,peer,from_owner,kind,note,extra) VALUES(?,?,?,1,'pin',?,?)")
+      .run('legacy-pin',requestId,'master','Проверить окно',extra)
+
+    const {env,call}=setup(fakeD1(db))
+    await env.BUCKET.put(blob,JSON.stringify({data,revisionTitle:'Первая передача',hasAlbum:true,albumName:'legacy.pdf'}))
+    await env.BUCKET.put(blob+'.pdf',pdf)
+    const read=(user,version='')=>call('work/plan?request='+requestId+'&revision='+version,user)
+    const download=(user,version)=>call('work/plan-album?request='+requestId+'&revision='+version,user)
+    const first=await (await read('master')).json()
+    assert.equal(first.revisionKey,revision)
+    assert.equal(first.data,data)
+    assert.equal(first.revisionTitle,'Первая передача')
+    assert.equal(first.history.length,1)
+    assert.equal(await (await download('master',revision)).text(),pdf)
+    assert.equal((await read('other',revision)).status,403)
+
+    const next=await call('work/plan','customer',{request:requestId,previousRevision:revision,data,revisionTitle:'Вторая передача'})
+    assert.equal(next.status,200)
+    const archived=await (await read('master',revision)).json()
+    assert.equal(archived.history.at(-1).key,revision)
+    assert.equal(archived.albumName,'legacy.pdf')
+    assert.equal(await (await download('master',revision)).text(),pdf)
+    const boardData=await board(api(env),'master')
+    assert.deepEqual(boardData.events.find(event=>event.id==='legacy-pin')?.extra,JSON.parse(extra))
+    const current=await (await read('customer')).json()
+    assert.equal((await call('work/plan-access','customer',{request:requestId,revisionKey:current.revisionKey,version:0,shared:false})).status,200)
+    assert.equal((await download('master',revision)).status,403)
+    assert.equal(await (await download('customer',revision)).text(),pdf)
+  } finally { db.close() }
 })
