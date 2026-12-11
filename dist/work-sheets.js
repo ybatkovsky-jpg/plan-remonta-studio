@@ -212,22 +212,29 @@ function faceDimensionLegend(plan) {
 }
 
 // Use both faces of a shared wall. Their lengths can differ at the corners.
-function drawFaceDimensions(svg, source, walls, font) {
+function drawFaceDimensions(svg, source, walls, font, roomMarkers) {
   const numbers = new Map([...walls.keys()].map((key, i) => [key, i + 1]))
   const compact = []
   for (const room of source.rooms.filter(r => r.closed)) {
     const side = plannerWinding(room.points)
     const ring = plannerInsidePoints(room, source.wallWidths, source.wallSides)
+    const marker = roomMarkers.get(room.id)
+    const name = marker ? marker.number + ' ' + room.name : room.name
+    const dimensions = []
     for (const face of plannerRoomFaces(room, source.wallWidths, source.wallSides)) {
       const { start, end, length } = face
       const dx = (end.x - start.x) / length, dy = (end.y - start.y) / length
       const number = 'С' + numbers.get(face.key)
       const title = number + ' · ' + rnd(length) + ' м'
+      if (marker?.tight) {
+        dimensions.push(title)
+        continue
+      }
       const unit = Math.min(font, length / 5)
       const inset = unit * side * 1.12
       const mid = { x: (start.x + end.x)/2 - dy*inset, y: (start.y + end.y)/2 + dx*inset }
       const small = length < font * 5
-      if (small || !sheetPointInside(mid, ring)) compact.push(room.name + ' · ' + title)
+      if (small || !sheetPointInside(mid, ring)) compact.push(name + ' · ' + title)
       if (!sheetPointInside(mid, ring)) continue
       const angle = Math.atan2(dy, dx) * 180 / Math.PI
       const group = plannerSvg(svg, 'g', { transform: 'translate(' + start.x + ' ' + start.y + ') rotate(' + angle + ')',
@@ -242,6 +249,7 @@ function drawFaceDimensions(svg, source, walls, font) {
         transform:angle > 90 || angle <= -90 ? 'rotate(180 '+length/2+' '+inset+')' : 'rotate(0)' })
       text.textContent = small ? number : title
     }
+    if (marker) compact.push(name + ', ' + sheetMetrics(source,room).floor + ' м²' + (dimensions.length ? ' · ' + dimensions.join(', ') : ''))
   }
   return compact
 }
@@ -272,12 +280,36 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
     node.textContent=text
     return node
   }
-  for(const room of source.rooms.filter((r)=>r.closed)){
+  const roomMarkers = new Map()
+  const closedRooms = source.rooms.filter(r=>r.closed)
+  for(const [index,room] of closedRooms.entries()){
     const fill=room.id===options.room?'#eff6ef':'#f8faf7'
+    const ring=dimensions?plannerInsidePoints(room,source.wallWidths,source.wallSides):room.points
     plannerSvg(svg,'polygon',{ points:room.points.map((p)=>p.x+','+p.y).join(' '),fill:sheet==='finish'?roomSurfaceColor(room,'floor',fill):fill })
-    const center=room.points.reduce((v,p)=>({x:v.x+p.x/room.points.length,y:v.y+p.y/room.points.length}),{x:0,y:0})
-    label(center.x,center.y,room.name)
-    if(dimensions)label(center.x,center.y+font*1.25,sheetMetrics(source,room).floor+' м²',font*.82)
+    let center=ring.reduce((v,p)=>({x:v.x+p.x/ring.length,y:v.y+p.y/ring.length}),{x:0,y:0})
+    let marker
+    if(dimensions){
+      // A room label and wall dimensions need clearance from all sides on a printed sheet.
+      const roomXs=ring.map(p=>p.x), roomYs=ring.map(p=>p.y)
+      const left=Math.min(...roomXs), top=Math.min(...roomYs)
+      const width=Math.max(...roomXs)-left, height=Math.max(...roomYs)-top
+      const tight=width<7*font || height<7*font
+      if(tight || width<(room.name.length*.62+3)*font || !sheetPointInside(center,ring)){
+        marker='№'+(index+1)
+        roomMarkers.set(room.id,{number:marker,tight})
+        if(!sheetPointInside(center,ring)){
+          outer: for(let y=.1;y<1;y+=.1)for(let x=.1;x<1;x+=.1){
+            const candidate={x:left+width*x,y:top+height*y}
+            if(sheetPointInside(candidate,ring)){center=candidate;break outer}
+          }
+        }
+      }
+    }
+    if(marker)label(center.x,center.y,marker)
+    else {
+      label(center.x,center.y,room.name)
+      if(dimensions)label(center.x,center.y+font*1.25,sheetMetrics(source,room).floor+' м²',font*.82)
+    }
     if(sheet==='finish'){
       for(const m of (plan.materials||[]).filter(m=>m.room===room.id && m.areaBox)){
         const box=sheetAreaBox(room,m.areaBox,plan.wallWidths,plan.wallSides)
@@ -338,7 +370,7 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
     }else plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:'#c8ebf3',stroke:'#427583','stroke-width':font*.1})
   }
   if (dimensions) {
-    const short = drawFaceDimensions(svg, source, walls, font)
+    const short = drawFaceDimensions(svg, source, walls, font, roomMarkers)
     if (short.length) svg.setAttribute('data-compact-faces', short.join(' • '))
     else svg.removeAttribute('data-compact-faces')
   }

@@ -406,3 +406,14 @@ test('сводка выдачи перечисляет только потеря
   const issues=Array.from(model.sheetPlacementIssues(plan),entry=>[entry.label,entry.roomName,entry.issue])
   assert.deepEqual(issues,[['2. Розетка','Кухня','отметка выше потолка'],['Порог','Кухня','потерян дверной проём']])
 })
+
+test('на тесном плане номер заменяет длинное имя, размеры и площадь остаются в легенде',()=>{
+  const plan=survey()
+  const room=plan.rooms[0]
+  Object.assign(room,{name:'Помещение с длинным названием',points:room.points.map(p=>({...p,x:p.x/30,y:p.y/3}))})
+  const svg=svgNode()
+  model.drawWorkSheet(svg,plan,plan,'layout')
+  assert.ok(svg.children.some(el=>el.textContent==='№1'))
+  assert.ok(!svg.children.some(el=>el.textContent===room.name || el.attrs['data-face-wall']))
+  assert.match(model.drawingLegend(svg,plan),/№1 Помещение с длинным названием, 0.133 м².*С1 · 0.133 м/)
+})
