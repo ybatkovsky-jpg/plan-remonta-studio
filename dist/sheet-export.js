@@ -73,6 +73,10 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
   add(cover,'h1',name);add(cover,'p',rev+' · '+new Date(date).toLocaleDateString('ru-RU'))
   add(cover,'h2','Состав альбома')
   list.forEach((id,i)=>add(cover,'p','Лист '+(i+1)+' · '+sheetNames[id]))
+  const currentScale=plannerScaleText(plannerSourceScale(plan))
+  const originalScale=list.includes('survey')?plannerScaleText(plannerSourceScale(base)):''
+  if(originalScale && originalScale!==currentScale)add(cover,'p','Масштаб подложки исходного плана. '+originalScale)
+  if(currentScale)add(cover,'p','Масштаб подложки этой ревизии. '+currentScale)
   const issues=sheetPlacementIssues(plan)
   if(issues.length){
     add(cover,'p','В этой ревизии есть позиции без привязки — '+issues.length+'. См. раздел «Проверка привязок».')

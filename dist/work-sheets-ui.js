@@ -42,10 +42,15 @@ function workDataTables(plan, workRows) {
   const walls=[...wallInventory(plan).values()]
   const wallNumbers=new Map(walls.map((w,i)=>[w.key,i+1]))
   const openingNumbers=new Map(plan.openings.map((o,i)=>[o.id,i+1]))
+  const sourceScale=plannerSourceScale(plan)
   const reviewedRooms=plan.rooms.filter(r=>r.closed && (r.surveyArea!=null || r.surveyNote))
   return [
     {name:'Объёмы', headers:['Помещение','Пол, м²','Потолок, м²','Периметр, м','Стены, м²','Плинтус, м'],
       rows:plan.rooms.filter(r=>r.closed).map(r=>{const m=sheetMetrics(plan,r);return [r.name,m.floor,m.ceiling,m.perimeter,m.walls,m.baseboard]})},
+    ...(sourceScale?[{name:'Масштаб подложки',
+      headers:['Страница исходного PDF','Опорный отрезок, м','Контроль по подписи, м','Контроль по точкам, м','Разница, мм'],
+      rows:[[sourceScale.page??null,sourceScale.reference??null,sourceScale.expected??null,
+        sourceScale.measured==null?null:rnd(sourceScale.measured),plannerScaleDifference(sourceScale)]]}]:[]),
     ...(reviewedRooms.length?[{name:'Сверка обмеров',headers:['Помещение','По исходному чертежу, м²','По контуру, м²','Контур минус чертёж, м²','Примечание к обмеру'],
       rows:reviewedRooms.map(room=>{
         const area=sheetMetrics(plan,room).floor
@@ -100,8 +105,9 @@ function workDataTables(plan, workRows) {
   ]
 }
 function compactSheetPlan(plan) {
-  const { underlay, surveyReference, ...geometry } = plan
-  return structuredClone(geometry)
+  const { underlay, surveyReference, sourceScale:previousScale, ...geometry } = plan
+  const sourceScale=underlay?plannerSourceScale(plan):previousScale
+  return structuredClone(sourceScale?{...geometry,sourceScale}:geometry)
 }
 function openWorkSheets() {
   const projectId=project()?.id

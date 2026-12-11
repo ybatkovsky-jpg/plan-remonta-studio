@@ -5,7 +5,9 @@ function sharedMeasurementLines(album, sheet) {
   const walls = new Map([...wallInventory(plan)].map(([key,wall],i) => [key,{...wall,number:i+1}]))
   const openings = new Map(plan.openings.map((o,i) => [o.id,i+1]))
   const mm = value => Math.round(value * 1000) + ' мм'
-  const lines = ['Обмеры по помещениям', 'Размеры по внутренним граням. Для стен без толщины принято 0 мм.']
+  const scale=plannerScaleText(plannerSourceScale(plan))
+  const summary='Размеры по внутренним граням. Для стен без толщины принято 0 мм.'
+  const lines = ['Обмеры по помещениям',summary+(scale?' Масштаб подложки. '+scale:'')]
   for (const room of plan.rooms.filter(r => r.closed)) {
     const m = sheetMetrics(plan,room)
     lines.push('Помещение · ' + room.name.replace(/[\r\n]+/g,' ') + ' · пол ' + m.floor + ' м² · высота ' + mm(room.height) +

@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({mergePlannerWall,sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({compactSheetPlan,mergePlannerWall,sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -487,4 +487,23 @@ test('копия восстанавливает контрольный отре�
   assert.throws(()=>model.checkPlanBackup(backup))
   delete backup.active.plan.underlay.sizeCheck.points
   assert.doesNotThrow(()=>model.checkPlanBackup(backup))
+})
+
+test('ревизия хранит результат проверки масштаба без скана и без точек подложки',()=>{
+  const plan=survey()
+  plan.underlay={data:'data:image/jpeg;base64,AAAA',x:0,y:0,width:4,ratio:1,pageNumber:2,
+    reference:{length:2.53,points:[{x:0,y:0},{x:2.53,y:0}]},
+    sizeCheck:{expected:3.755,measured:3.768,points:[{x:0,y:0},{x:0,y:3.768}]}}
+  const compact=model.compactSheetPlan(plan)
+  assert.equal(compact.underlay,undefined)
+  assert.deepEqual({...compact.sourceScale},{reference:2.53,expected:3.755,measured:3.768,page:2})
+  assert.deepEqual(model.compactSheetPlan(compact).sourceScale,compact.sourceScale)
+  plan.underlay.sizeCheck.measured=3.755
+  const table=model.workDataTables(compact,[]).find(t=>t.name==='Масштаб подложки')
+  assert.deepEqual(Array.from(table.rows[0]),[2,2.53,3.755,3.768,13])
+  assert.match(model.sharedMeasurementLines({plan:compact},'layout')[1],/Страница исходного PDF 2.*Разница \+13 мм/)
+  const backup=model.makePlanBackup({name:'Проект',apartmentPlan:compact})
+  assert.doesNotThrow(()=>model.checkPlanBackup(backup))
+  backup.active.plan.sourceScale.measured='повреждено'
+  assert.throws(()=>model.checkPlanBackup(backup))
 })

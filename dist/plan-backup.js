@@ -41,6 +41,13 @@ function checkPlanBackup(data) {
         if(u.sizeCheck.points!=null)ensure(list(u.sizeCheck.points,2)&&u.sizeCheck.points.length===2&&u.sizeCheck.points.every(point))
       }
     }
+    if(plan.sourceScale!=null){
+      const scale=plan.sourceScale
+      ensure(typeof scale==='object' && (scale.reference!=null||scale.expected!=null))
+      if(scale.reference!=null)ensure(num(scale.reference,.000001,1e5))
+      if(scale.page!=null)ensure(Number.isSafeInteger(scale.page)&&scale.page>0)
+      if(scale.expected!=null || scale.measured!=null)ensure(num(scale.expected,.05,100)&&num(scale.measured,0,1e5))
+    }
     ensure(list(plan.fixtures||[],10000)&&list(plan.materials||[],10000))
     for(const f of plan.fixtures||[])ensure(id(f.id)&&id(f.room)&&id(f.from)&&Object.hasOwn(sheetCatalog,f.sheet)&&sheetCatalog[f.sheet].some(row=>row[0]===f.name)&&num(f.height,0,20)&&num(f.w,.001,20)&&num(f.d,.001,20)&&num(f.angle,-360,360)&&text(f.group,60)&&(f.to?id(f.to)&&num(f.offset,0,1e5):num(f.dx,-1e5,1e5)&&num(f.dy,-1e5,1e5)))
     const thresholds=new Set()

@@ -69,6 +69,31 @@ function plannerDocument(saved) {
   return { version: 3, rooms, openings: [], underlay: saved?.underlay ? structuredClone(saved.underlay) : null }
 }
 
+function plannerSourceScale(plan){
+  const image=plan.underlay
+  if(!image)return plan.sourceScale
+  if(!image.reference && !image.sizeCheck)return null
+  return {
+    ...(image.reference?{reference:image.reference.length}:{}),
+    ...(image.sizeCheck?{expected:image.sizeCheck.expected,measured:image.sizeCheck.measured}:{}),
+    ...(image.pageNumber?{page:image.pageNumber}:{}),
+  }
+}
+
+function plannerScaleDifference(scale){
+  return scale.expected==null?null:Math.round((scale.measured-scale.expected)*1000)
+}
+
+function plannerScaleText(scale){
+  if(!scale)return ''
+  const reference=scale.reference==null?'':'Опорный отрезок '+rnd(scale.reference)+' м.'
+  const difference=plannerScaleDifference(scale)
+  const check=difference==null?'':'Контроль по подписи '+rnd(scale.expected)+' м, по точкам '+
+    rnd(scale.measured)+' м. Разница '+(difference>0?'+':'')+difference+' мм.'
+  const page=scale.page==null?'':'Страница исходного PDF '+scale.page+'.'
+  return [page,reference,check].filter(Boolean).join(' ')
+}
+
 function plannerWallKey(a, b) {
   return [a.node, b.node].sort().join('|')
 }
@@ -504,8 +529,7 @@ function savePlanVariants(project, current, others) {
   })
   const survey = [current, ...others].find(v => v.id === 'base')
   if (!project.surveyPlan && others.length && survey?.plan.rooms.some(r => r.closed)) {
-    const { underlay, ...geometry } = survey.plan
-    project.surveyPlan = structuredClone(geometry)
+    project.surveyPlan = compactSheetPlan(survey.plan)
   }
   Object.assign(project, {
     apartmentPlan: current.plan, planVariantId: current.id, planVariantName: current.name,
@@ -1738,6 +1762,10 @@ function openApartmentPlanner() {
     drawing.setAttribute('class', 'planner-board')
     drawWorkSheet(drawing, plan, plan, 'layout')
     note.textContent = new Date().toLocaleDateString('ru-RU') + ' · Подгонка под лист · ' + drawingLegend(drawing, plan)
+    const scaleText=plannerScaleText(plannerSourceScale(plan))
+    const sourceNote=doc.createElement('p')
+    sourceNote.textContent=scaleText?'Масштаб подложки. '+scaleText:''
+    sourceNote.hidden=!scaleText
     const table = doc.createElement('table')
     for (const values of [
       ['Помещение', 'Пол, м²', 'Периметр, м', 'Стены без проёмов, м²', 'Плинтус, м'],
@@ -1749,7 +1777,7 @@ function openApartmentPlanner() {
     const print = doc.createElement('button')
     print.textContent = 'Печать / Сохранить в PDF'
     print.onclick = () => sheet.print()
-    doc.body.append(print, heading, note, drawing, table)
+    doc.body.append(print, heading, note, sourceNote, drawing, table)
     const css = doc.createElement('link')
     css.rel = 'stylesheet'
     css.href = new URL('planner.css', document.baseURI).href
