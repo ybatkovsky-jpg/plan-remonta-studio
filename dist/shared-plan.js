@@ -194,5 +194,9 @@ async function sharedAlbumImage(name, album, sheet='layout') {
   ctx.font = '32px sans-serif'
   ctx.fillText(name + ' · ' + album.title + ' · ' + sheetNames[sheet], 40, 50, 1720)
   ctx.drawImage(im, 0, 80)
+  if(sheet==='layout'||sheet==='survey'){
+    ctx.font='24px sans-serif'
+    ctx.fillText(drawingLegend(svg,sheet==='survey'?album.base:album.plan),40,1335,1720)
+  }
   return canvas.toDataURL('image/jpeg', 0.9)
 }

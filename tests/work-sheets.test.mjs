@@ -3,10 +3,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
+function svgNode(){
+  return {children:[],attrs:{},setAttribute(k,v){this.attrs[k]=v},getAttribute(k){return this.attrs[k]},
+    removeAttribute(k){delete this.attrs[k]},append(el){this.children.push(el)},replaceChildren(){this.children=[]}}
+}
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
-  {structuredClone,document:{addEventListener(){}}})
+  '\n;({drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
   return {version:3,rooms:[{id:'room',name:'Кухня',points,closed:true,height:2.7}],
@@ -266,4 +270,31 @@ test('пристройка вдоль наклонной стены, касан�
   let n=0
   const points=model.plannerNeighborPoints(plan,room,1,4,()=>String(++n))
   assert.equal(model.sheetMetrics(plan,{...room,id:'new',points}).floor,12)
+})
+
+test('обмерный лист и итоговый план показывают размеры со стороны каждой комнаты',()=>{
+  const plan=survey(), [room]=plan.rooms
+  plan.wallWidths={'n1|n2':200}
+  plan.wallSides={'n1|n2':'n2'}
+  let n=0
+  const points=model.plannerNeighborPoints(plan,room,1,4,()=>String(++n))
+  plan.rooms.push({...room,name:'Спальня',id:'second',points})
+  const svg=svgNode()
+  const labels=()=>svg.children.filter(g=>g.attrs['data-face-wall']).map(g=>g.children.at(-1).textContent)
+  model.drawWorkSheet(svg,plan,survey(),'layout')
+  assert.equal(labels().length,8)
+  assert.equal(labels().filter(l=>l==='С2 · 3 м').length,2)
+  assert.ok(labels().includes('С5 · 4 м'))
+  assert.ok(labels().every(l=>!l.includes('4.2')))
+  assert.equal(svg.children.filter(el=>el.textContent==='12 м²').length,2)
+  assert.match(model.drawingLegend(svg,plan),/0 мм/)
+  plan.wallWidths['1|n1']=100
+  plan.wallSides['1|n1']='n1'
+  model.drawWorkSheet(svg,plan,survey(),'layout')
+  assert.ok(labels().includes('С2 · 2.9 м'))
+  assert.ok(labels().includes('С2 · 3 м'))
+  model.drawWorkSheet(svg,plan,survey(),'survey')
+  assert.equal(labels().length,4)
+  model.drawWorkSheet(svg,plan,survey(),'build')
+  assert.equal(labels().length,0)
 })

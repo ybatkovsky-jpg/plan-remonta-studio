@@ -306,6 +306,11 @@ function openWorkSheets() {
     if(sheet==='elevation'){ drawElevations(stage,source(),room());return }
     const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':sheetNames[sheet]})
     drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected})
+    if(sheet==='survey'||sheet==='layout'){
+      const note=document.createElement('p')
+      note.textContent=drawingLegend(svg,sheet==='survey'?reference():source())
+      stage.append(note)
+    }
     if(sheet==='removal'||sheet==='build'){
       const note=document.createElement('p');note.textContent=sheet==='removal'?'Красный пунктир — стены исходного плана, которые убираются или меняются.':'Зелёный — новые стены и новое положение изменённых стен.'
       stage.append(note)

@@ -1410,7 +1410,9 @@ function openApartmentPlanner() {
   get('[data-delete-opening]').onclick = deleteOpening
 
   function printPlan() {
-    const rooms = draft.rooms.filter((entry) => entry.closed)
+    let plan
+    try { plan = validatedPlan() } catch (error) { return message(error.message) }
+    const rooms = plan.rooms.filter((entry) => entry.closed)
     const sheet = window.open('', '_blank')
     if (!sheet) return message('Разрешите открытие окна для печати плана.')
     sheet.opener = null
@@ -1421,37 +1423,14 @@ function openApartmentPlanner() {
     const heading = doc.createElement('h1')
     heading.textContent = doc.title
     const note = doc.createElement('p')
-    note.textContent = new Date().toLocaleDateString('ru-RU') + ' · Размеры по линиям обводки в метрах · Площади по внутреннему контуру · Подгонка под лист'
-    const previous = view
-    const points = rooms.flatMap(entry =>
-      [...entry.points, ...plannerWallCorners(entry, draft.wallWidths, draft.wallSides, true).flat()])
-    const xs = points.map((point) => point.x)
-    const ys = points.map((point) => point.y)
-    const left = Math.min(...xs), top = Math.min(...ys)
-    const width = Math.max(...xs) - left, height = Math.max(...ys) - top
-    const margin = Math.max(0.4, Math.max(width, height) * 0.08)
-    view = { x: left - margin, y: top - margin, width: width + 2 * margin, height: height + 2 * margin }
-    draw()
-    const drawing = board.cloneNode(true)
-    view = previous
-    draw()
-    drawing.removeAttribute('tabindex')
-    drawing.querySelectorAll('[data-join-node],.planner-marker,.planner-wall-hit-area,.planner-wall-target,.planner-wall-highlight,.planner-reference,.planner-reference-mark,.planner-calibration-label,.planner-preview,.planner-grid-line,polyline.planner-outline,image').forEach((node) => node.remove())
-    drawing.querySelectorAll('.planner-dimension').forEach((node) => node.remove())
-    const printedWalls = new Set()
-    for (const room of rooms) {
-      room.points.forEach((point, index) => {
-        const next = room.points[(index + 1) % room.points.length]
-        const key = [point.node, next.node].sort().join('|')
-        if (printedWalls.has(key)) return
-        printedWalls.add(key)
-        plannerSvg(drawing, 'text', { x: (point.x + next.x) / 2, y: (point.y + next.y) / 2 - 0.12, class: 'planner-dimension' }).textContent = number(length2d(point, next)) + ' м'
-      })
-    }
+    const drawing = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    drawing.setAttribute('class', 'planner-board')
+    drawWorkSheet(drawing, plan, plan, 'layout')
+    note.textContent = new Date().toLocaleDateString('ru-RU') + ' · Подгонка под лист · ' + drawingLegend(drawing, plan)
     const table = doc.createElement('table')
     for (const values of [
       ['Помещение', 'Пол, м²', 'Периметр, м', 'Стены без проёмов, м²', 'Плинтус, м'],
-      ...rooms.map((entry) => { const m = measure(entry); return [entry.name, m.floor, m.perimeter, m.walls, m.baseboard] }),
+      ...rooms.map((entry) => { const m = sheetMetrics(plan, entry); return [entry.name, m.floor, m.perimeter, m.walls, m.baseboard] }),
     ]) {
       const row = table.insertRow()
       for (const value of values) row.insertCell().textContent = value

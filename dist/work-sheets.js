@@ -179,8 +179,55 @@ function materialLines(plan) {
     return { ...m, label:lost?label+' · требуется привязка':label, qty, packs, sum:Math.round(packs*m.price*100)/100 }
   })
 }
+function faceDimensionLegend(plan) {
+  const missing = [...wallInventory(plan).values()].some(wall => !wall.width)
+  return 'Размеры по внутренним граням в метрах. С — стена, П — проём.' +
+    (missing ? ' Незаданная толщина принята за 0 мм.' : '')
+}
+
+// Use both faces of a shared wall. Their lengths can differ at the corners.
+function drawFaceDimensions(svg, source, walls, font) {
+  const numbers = new Map([...walls.keys()].map((key, i) => [key, i + 1]))
+  const compact = []
+  for (const room of source.rooms.filter(r => r.closed)) {
+    const side = plannerWinding(room.points)
+    const ring = plannerInsidePoints(room, source.wallWidths, source.wallSides)
+    for (const face of plannerRoomFaces(room, source.wallWidths, source.wallSides)) {
+      const { start, end, length } = face
+      const dx = (end.x - start.x) / length, dy = (end.y - start.y) / length
+      const number = 'С' + numbers.get(face.key)
+      const title = number + ' · ' + rnd(length) + ' м'
+      const unit = Math.min(font, length / 5)
+      const inset = unit * side * 1.12
+      const mid = { x: (start.x + end.x)/2 - dy*inset, y: (start.y + end.y)/2 + dx*inset }
+      const small = length < font * 5
+      if (small || !sheetPointInside(mid, ring)) compact.push(room.name + ' · ' + title)
+      if (!sheetPointInside(mid, ring)) continue
+      const angle = Math.atan2(dy, dx) * 180 / Math.PI
+      const group = plannerSvg(svg, 'g', { transform: 'translate(' + start.x + ' ' + start.y + ') rotate(' + angle + ')',
+        'data-face-wall': number, 'pointer-events': 'none' })
+      const tick = unit * .18
+      const path = 'M0 '+inset+'H'+length + [0,length].map(x =>
+        ' M'+x+' '+(side*tick)+'V'+(inset+side*tick*2)+' M'+(x-tick)+' '+(inset+tick)+'l'+(2*tick)+' '+(-2*tick)).join('')
+      plannerSvg(group, 'path', { d:path, fill:'none', stroke:'#537466', 'stroke-width':unit*.055 })
+      const text = plannerSvg(group, 'text', { x:length/2, y:inset, 'text-anchor':'middle','dominant-baseline':'central',
+        'font-size':small ? Math.min(font*.63, length*.44) : Math.min(font*.78, length/(title.length*.6+1)),
+        'font-family':'Arial, sans-serif',fill:'#173f35','paint-order':'stroke',stroke:'#fff','stroke-width':unit*.24,
+        transform:angle > 90 || angle <= -90 ? 'rotate(180 '+length/2+' '+inset+')' : 'rotate(0)' })
+      text.textContent = small ? number : title
+    }
+  }
+  return compact
+}
+
+function drawingLegend(svg, plan) {
+  const short = svg.getAttribute('data-compact-faces')
+  return faceDimensionLegend(plan) + (short ? ' ' + short : '')
+}
+
 function drawWorkSheet(svg, plan, base, sheet, options = {}) {
   const source = ['survey','removal'].includes(sheet) ? base : plan
+  const dimensions = sheet === 'layout' || sheet === 'survey'
   const walls = wallInventory(source)
   const comparison = wallInventory(sheet === 'removal' ? plan : base)
   const coords = [...walls.values()].flatMap((w) => [w.a,w.b])
@@ -204,6 +251,7 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
     plannerSvg(svg,'polygon',{ points:room.points.map((p)=>p.x+','+p.y).join(' '),fill:sheet==='finish'?roomSurfaceColor(room,'floor',fill):fill })
     const center=room.points.reduce((v,p)=>({x:v.x+p.x/room.points.length,y:v.y+p.y/room.points.length}),{x:0,y:0})
     label(center.x,center.y,room.name)
+    if(dimensions)label(center.x,center.y+font*1.25,sheetMetrics(source,room).floor+' м²',font*.82)
     if(sheet==='finish'){
       for(const m of (plan.materials||[]).filter(m=>m.room===room.id && m.areaBox)){
         const box=sheetAreaBox(room,m.areaBox,plan.wallWidths,plan.wallSides)
@@ -235,7 +283,7 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
       plannerSvg(svg,'line',{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:changed?highlight:'#53645d',transform:wallTranslation(a,b,wall.offset),
         'stroke-width':Math.max(wall.width, font*.24), 'stroke-dasharray':sheet==='removal'&&changed?font+' '+font*.6:'none'})
     }
-    if(['layout','survey','build','removal'].includes(sheet)){
+    if(['build','removal'].includes(sheet)){
       const vertical=Math.abs(wall.b.y-wall.a.y)>Math.abs(wall.b.x-wall.a.x)
       const x=(wall.a.x+wall.b.x)/2+(vertical?wall.width/2+font*.45:0)
       const y=(wall.a.y+wall.b.y)/2-(vertical?0:wall.width/2+font*.65)
@@ -262,6 +310,11 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
       const y=o.w*o.inside*o.swing
       plannerSvg(g,'path',{d:'M0 0 V'+y+' A'+o.w+' '+o.w+' 0 0 '+(y>0?0:1)+' '+o.w+' 0',fill:'none',stroke:'#58615e','stroke-width':font*.13})
     }else plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:'#c8ebf3',stroke:'#427583','stroke-width':font*.1})
+  }
+  if (dimensions) {
+    const short = drawFaceDimensions(svg, source, walls, font)
+    if (short.length) svg.setAttribute('data-compact-faces', short.join(' • '))
+    else svg.removeAttribute('data-compact-faces')
   }
   // A graphic scale remains valid when a PDF is resized or printed to fit.
   const scaleLength=10**Math.floor(Math.log10(Math.max(w,h)/3))

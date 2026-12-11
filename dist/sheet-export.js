@@ -67,7 +67,7 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
   const doc=tab.document
   doc.documentElement.lang='ru';doc.title=name+' — '+rev
   const add=(parent,tag,text)=>{const el=doc.createElement(tag);el.textContent=text;parent.append(el);return el}
-  add(doc.head,'style','@page{size:A4 landscape;margin:12mm;@bottom-right{content:"Стр. " counter(page) " / " counter(pages);font:9pt Arial;color:#526357}}body{font:14px Arial,sans-serif;color:#233f36;margin:1rem}section{break-before:page}section:first-of-type{break-before:auto}h1{font-size:30px}svg{display:block;width:100%;height:140mm}table{border-collapse:collapse;font-size:12px;width:100%;margin-bottom:1em}td,th{border:1px solid #aaa;padding:4px}tr,figure{break-inside:avoid}figure svg{height:65mm}figure{margin:8px}button{padding:.75em}@media print{body{margin:0}button{display:none}}')
+  add(doc.head,'style','@page{size:A4 landscape;margin:12mm;@bottom-right{content:"Стр. " counter(page) " / " counter(pages);font:9pt Arial;color:#526357}}body{font:14px Arial,sans-serif;color:#233f36;margin:1rem}section{break-before:page}section:first-of-type{break-before:auto}h1{font-size:30px}svg{display:block;width:100%;height:140mm}table{border-collapse:collapse;font-size:12px;width:100%;margin-bottom:1em}td,th{border:1px solid #aaa;padding:4px}tr,figure{break-inside:avoid}figure svg{height:65mm}figure{margin:8px}button{padding:.75em}@media print{body{margin:0}button{display:none}section:has(>svg) p{margin:1.5mm 0;font-size:10pt}section:has(>svg) h2{margin:2mm 0}}')
   const print=add(doc.body,'button','Печать / Сохранить PDF');print.onclick=()=>tab.print()
   const cover=add(doc.body,'section','')
   add(cover,'h1',name);add(cover,'p',rev+' · '+new Date(date).toLocaleDateString('ru-RU'))
@@ -91,7 +91,8 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
       if(!drawing.hasAttribute('viewBox'))add(page,'p','На этом листе пока нет замкнутых помещений.')
       else if(scale)add(page,'p','Масштаб 1:'+scale+' · Печать на A4 в альбомной ориентации при 100 %. Контроль: 1 м на плане = '+(1000/scale)+' мм на бумаге.')
       else add(page,'p','Подгонка под лист · Размеры указаны в метрах.')
-      if(['survey','removal','build','layout'].includes(id))add(page,'p','С — номер стены, П — номер проёма. Длины указаны по линиям обводки. Чистовые площади и периметры приведены в ведомости.')
+      if(id==='survey'||id==='layout')add(page,'p',drawingLegend(drawing,id==='survey'?base:plan))
+      if(['removal','build'].includes(id))add(page,'p','С — номер стены. Длины указаны по линиям обводки. Внутренние размеры смотрите на исходном и итоговом планах.')
       if(id==='removal')add(page,'p','Красный пунктир — демонтируемые и изменяемые стены.')
       if(id==='build')add(page,'p','Зелёный цвет — новые и изменённые стены.')
       const rows=sheetFixtureRows(plan,id)
