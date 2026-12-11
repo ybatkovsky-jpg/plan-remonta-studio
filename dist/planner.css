@@ -170,6 +170,14 @@ polyline.planner-outline {
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
+.planner-reference.is-control {
+  stroke: #1f6599;
+  stroke-dasharray: 4 3;
+}
+.planner-reference-mark.is-control,
+.planner-calibration-label.is-control {
+  fill: #1f6599;
+}
 .planner-reference-mark,
 .planner-calibration-label {
   fill: #ad481e;

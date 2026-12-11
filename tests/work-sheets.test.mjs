@@ -475,3 +475,16 @@ test('удаление промежуточной точки объединяе�
   split.rooms[1].closed=false
   assert.throws(()=>model.mergePlannerWall(split,split.rooms[0],1),/примыкает/)
 })
+
+test('копия восстанавливает контрольный отрезок и поддерживает старые обмеры без его точек',()=>{
+  const plan=survey()
+  const check={expected:3,measured:2.99,points:[{x:0,y:0},{x:0,y:2.99}]}
+  plan.underlay={data:'data:image/jpeg;base64,AAAA',x:0,y:0,width:4,ratio:1,sizeCheck:check}
+  const backup=model.makePlanBackup({name:'Проект',apartmentPlan:plan})
+  const restored=model.checkPlanBackup(JSON.parse(JSON.stringify(backup)))
+  assert.deepEqual(restored.active.plan.underlay.sizeCheck,check)
+  backup.active.plan.underlay.sizeCheck.points=[{x:0,y:0}]
+  assert.throws(()=>model.checkPlanBackup(backup))
+  delete backup.active.plan.underlay.sizeCheck.points
+  assert.doesNotThrow(()=>model.checkPlanBackup(backup))
+})

@@ -1050,17 +1050,28 @@ function openApartmentPlanner() {
         plannerSvg(graphic, 'line', { x1: 0, x2: item.w, class: 'planner-opening-hit' })
       }
     }
-    const marks = calibration ? calibration.points : !hideUnderlay && image?.reference ? image.reference.points : []
-    if (marks.length === 2) {
-      const [a, b] = marks
-      plannerSvg(layer, 'line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: 'planner-reference' })
-      if (!calibration) caption({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 17 * pixel },
-        image.reference.length + ' м', 'planner-calibration-label')
+    function drawReference(marks, control, length){
+      const kind=control?'control':'scale'
+      const group=plannerSvg(layer,'g',{'data-underlay-measure':kind,'pointer-events':'none'})
+      const suffix=control?' is-control':''
+      const labels=control?['В','Г']:['А','Б']
+      if(marks.length===2){
+        const [a,b]=marks
+        plannerSvg(group,'line',{x1:a.x,y1:a.y,x2:b.x,y2:b.y,class:'planner-reference'+suffix})
+        if(length!=null)plannerSvg(group,'text',{
+          x:(a.x+b.x)/2,y:(a.y+b.y)/2+17*pixel,class:'planner-calibration-label'+suffix,
+        }).textContent=(control?'Контроль ':'Масштаб ')+rnd(length)+' м'
+      }
+      for(const [index,point] of marks.entries()){
+        plannerSvg(group,'circle',{cx:point.x,cy:point.y,r:5*pixel,class:'planner-reference-mark'+suffix})
+        plannerSvg(group,'text',{x:point.x,y:point.y-12*pixel,class:'planner-calibration-label'+suffix}).textContent=labels[index]
+      }
     }
-    for (const [index, point] of marks.entries()) {
-      plannerSvg(layer, 'circle', { cx: point.x, cy: point.y, r: 5 * pixel, class: 'planner-reference-mark' })
-      caption({ x: point.x, y: point.y - 12 * pixel }, index === 0 ? 'А' : 'Б', 'planner-calibration-label')
+    if(!hideUnderlay && image?.reference && (!calibration || calibration.verify)){
+      drawReference(image.reference.points,false,image.reference.length)
     }
+    if(calibration)drawReference(calibration.points,Boolean(calibration.verify))
+    else if(!hideUnderlay && image?.sizeCheck?.points)drawReference(image.sizeCheck.points,true,image.sizeCheck.measured)
   }
 
   function describeWall(current, start, end) {
@@ -1183,7 +1194,13 @@ function openApartmentPlanner() {
     get('[data-check-scale]').hidden = !draft.underlay?.reference
     const check=draft.underlay?.sizeCheck
     get('[data-scale-result]').hidden=!check
-    if(check)get('[data-scale-result]').textContent='Контроль подложки: по подписи '+check.expected+' м, по точкам '+rnd(check.measured)+' м. Разница '+Math.round((check.measured-check.expected)*1000)+' мм.'
+    if(check){
+      const difference=check.measured-check.expected
+      const signed=value=>value>0?'+'+value:String(value)
+      get('[data-scale-result]').textContent='Контроль В–Г: по подписи '+check.expected+
+        ' м, по точкам '+rnd(check.measured)+' м. Разница '+signed(Math.round(difference*1000))+
+        ' мм ('+signed(rnd(difference/check.expected*100))+' %).'
+    }
     get('[data-underlay]').hidden = !draft.underlay
     get('[data-underlay]').textContent = hideUnderlay ? 'Показать подложку' : 'Скрыть подложку'
     get('[data-add-room]').hidden = Boolean(calibration || drawing || needsScale || selectedWall !== null || currentOpening)
@@ -2093,7 +2110,7 @@ function openApartmentPlanner() {
     if (!(length >= 0.05 && length <= 100)) return message('Введите фактическую длину отрезка от 0,05 до 100 м.')
     if(calibration.verify){
       remember()
-      draft.underlay={...draft.underlay,sizeCheck:{expected:length,measured:length2d(first,second)}}
+      draft.underlay={...draft.underlay,sizeCheck:{expected:length,measured:length2d(first,second),points:[first,second]}}
       calibration=null
       render()
       message('Контрольный размер сохранён.')
