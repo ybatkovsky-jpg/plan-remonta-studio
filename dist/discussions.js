@@ -382,8 +382,10 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
       const uploads = operation ? pinUploads : []
       for (const [index, file] of attachments.entries()) {
         if (uploads[index]) continue
+        const query = new URLSearchParams({ request: r.id, peer: peer || '', name: file.name })
+        if (operation) query.set('uploadKey', operation + '-' + index)
         const uploaded = await cloudRequest(
-          'upload?' + new URLSearchParams({ request: r.id, peer: peer || '', name: file.name }),
+          'upload?' + query,
           null,
           { method: 'POST', body: file },
         )

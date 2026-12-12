@@ -166,6 +166,35 @@ test('повтор отправки отметки после смены рев�
   assert.equal(pins[0].extra.revisionKey, revisionKey)
   assert.equal(pins[0].note, 'Замечание')
 })
+test('повтор загрузки вложения восстанавливает файл и расходует лимит один раз', async () => {
+  const { env, call } = setup(), a = api(env)
+  await a.profile('m', profileData())
+  await a.publish('customer', requestData())
+  const request = (await board(a, 'm')).available[0].id
+  await a.offer('m', offerData({ request }))
+  await a.accept('customer', { request, offer: (await board(a, 'm')).sent[0].offer_id })
+  const uploadURL = origin + '/api/work/upload?' + new URLSearchParams({
+    request, name: 'photo.pdf', uploadKey: 'a'.repeat(32) + '-0',
+  })
+  const bytes = '%PDF-1.6 attachment'
+  const upload = (body = bytes) => worker.fetch(new Request(uploadURL, {
+    method: 'POST', headers: { Origin: origin, 'oai-authenticated-user-id': 'm' }, body,
+  }), env)
+  const put = env.BUCKET.put
+  env.BUCKET.put = async () => { throw Object.assign(new Error('Хранилище недоступно.'), { status: 503 }) }
+  assert.equal((await upload()).status, 503)
+  env.BUCKET.put = put
+  const [first, second] = await Promise.all([upload(), upload()])
+  assert.equal(first.status, 200)
+  const file = await first.json()
+  await expect(second, 200, file)
+  const count = await env.DB.prepare("SELECT count FROM board_limits WHERE account='m' AND kind='attachment'").first()
+  assert.equal(count.count, 1)
+  await expect(await call('board/event', 'm', { request, kind: 'reply', note: 'Фото для сверки', files: [file.id] }), 200)
+  assert.equal(await (await call('work/attachment?id=' + file.id, 'customer')).text(), bytes)
+  const updated = await (await upload('%PDF-1.6 updated')).json()
+  assert.notEqual(updated.id, file.id)
+})
 test('полный PDF и страница для замечаний выдаются единым неизменяемым комплектом',async()=>{
   const {env,call}=setup(),a=api(env)
   await a.profile('m',profileData())

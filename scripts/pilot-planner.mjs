@@ -236,32 +236,43 @@ const attachmentInput=(await call('DOM.querySelector',{nodeId:pinFormRoot,select
 await call('DOM.setFileInputFiles',{nodeId:attachmentInput,files:[photoPath]})
 await ev(`(() => {
   const fetchNormally = window.fetch
-  const attempts = window.pinRetryProbe = { events:0, uploads:0 }
+  const attempts = window.pinRetryProbe = { events:0, uploads:[] }
   window.fetch = async (...args) => {
     const response = await fetchNormally(...args)
-    if (args[0].startsWith?.('/api/work/upload?')) attempts.uploads++
+    if (args[0].startsWith?.('/api/work/upload?') && response.ok) {
+      attempts.uploads.push((await response.clone().json()).id)
+      if (attempts.uploads.length === 1) throw new Error('Simulated lost upload acknowledgement')
+    }
     if (args[0] === '/api/board/event' && response.ok && ++attempts.events === 1)
       throw new Error('Simulated lost acknowledgement')
     return response
   }
   window.restorePinFetch = () => { window.fetch = fetchNormally }
 })()`)
-await click('dialog form > button.primary')
-await waitFor('document.querySelector("#toast").textContent.includes("Нет связи") && !dialog.querySelector("form > button.primary")?.disabled',
-  'Failed acknowledgement did not leave the form open')
-assert.equal(await ev('dialog.querySelector("[name=note]").value'),'Вторая отметка для сверки')
+for(const attempts of [
+  'pinRetryProbe.uploads.length === 1',
+  'pinRetryProbe.uploads.length === 2 && pinRetryProbe.events === 1',
+]){
+  await click('dialog form > button.primary')
+  await waitFor(attempts+' && document.querySelector("#toast").textContent.includes("Нет связи") && !dialog.querySelector("form > button.primary")?.disabled',
+    'Failed acknowledgement did not leave the form open')
+  assert.equal(await ev('dialog.querySelector("[name=note]").value'),'Вторая отметка для сверки')
+}
 await click('dialog form > button.primary')
 const secondPin='eventsFor('+JSON.stringify(id)+').find(e=>e.kind==="pin" && e.note==="Вторая отметка для сверки")'
 await waitFor(showingThread+' && Boolean('+secondPin+')','Second master pin was not saved')
 const secondPinId=await ev(secondPin+'.id')
 assert.match(await ev('document.querySelector("#toast").textContent'),/замечание уже отправлено/)
-assert.deepEqual(await ev('window.pinRetryProbe'),{events:2,uploads:1})
+const attempts=await ev('pinRetryProbe')
+assert.equal(attempts.events,2)
+assert.equal(attempts.uploads.length,2)
+assert.equal(attempts.uploads[0],attempts.uploads[1])
 await ev('restorePinFetch()')
 const storedPhoto=await ev(secondPin+'.extra.files[0].id')
 const photoResponse=await fetch(origin+'/api/work/attachment?id='+storedPhoto,{headers:{Cookie:'dev_account=owner'}})
 assert.equal(photoResponse.status,200)
 assert.deepEqual(Buffer.from(await photoResponse.arrayBuffer()),readFileSync(photoPath))
-console.log('PASS lost acknowledgement: retried one pin with its original photo, one upload')
+console.log('PASS lost upload and pin acknowledgements: one stored pin and one attachment')
 
 await signin('owner')
 await ev('refreshMarket()')

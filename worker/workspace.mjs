@@ -3,10 +3,11 @@ function demand(test, status, error) {
   if (!test) throw Object.assign(new Error(error), { status })
 }
 const moneyByTier = ['500.00', '1490.00', '2900.00']
-async function accountTag(user) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(user))
+async function hashBytes(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
   return [...new Uint8Array(digest)].map((n) => n.toString(16).padStart(2, '0')).join('')
 }
+const accountTag = user => hashBytes(new TextEncoder().encode(user))
 async function webshop(env, method, path, order, body) {
   const headers = {
     Authorization: 'Basic ' + btoa(env.YOOKASSA_SHOP_ID + ':' + env.YOOKASSA_SECRET_KEY),
@@ -188,6 +189,8 @@ export async function workspace(request, env) {
       return send({ error: 'Аккаунт изменился. Обновите страницу.' }, 403)
     if (path === 'upload') {
       const { peer } = await access(rid, url.searchParams.get('peer'))
+      const uploadKey = url.searchParams.get('uploadKey')
+      demand(uploadKey === null || /^[a-f0-9]{32}-[0-5]$/.test(uploadKey), 400, 'Откройте форму замечания заново.')
       const name = (url.searchParams.get('name') || 'Файл').slice(0, 160)
       const bytes = new Uint8Array(await request.arrayBuffer())
       demand(bytes.length > 0 && bytes.length <= 5 * 1024 * 1024, 400, 'Один файл может занимать до 5 МБ.')
@@ -200,11 +203,14 @@ export async function workspace(request, env) {
               ? 'application/pdf'
               : null
       demand(mime, 400, 'Прикрепите PDF, PNG или JPEG.')
-      const key = crypto.randomUUID()
-      await env.BUCKET.put('attachments/' + key, bytes)
+      const key = uploadKey ? await accountTag(JSON.stringify(['attachment', user, rid, peer, uploadKey, name, await hashBytes(bytes)]))
+        : crypto.randomUUID()
+      const blobPath = 'attachments/' + key
+      if (!uploadKey) await env.BUCKET.put(blobPath, bytes)
       try {
-        await sql(
-          'INSERT INTO message_files(id,owner,request_id,peer,name,mime) VALUES(?,?,?,?,?,?)',
+        const saved = await sql(
+          'INSERT INTO message_files(id,owner,request_id,peer,name,mime) VALUES(?,?,?,?,?,?)' +
+            (uploadKey ? ' ON CONFLICT(id) DO NOTHING' : ''),
           key,
           user,
           rid,
@@ -212,8 +218,10 @@ export async function workspace(request, env) {
           name,
           mime,
         ).run()
+        // A retry can recover a reserved file if storage failed after the database write.
+        if (uploadKey && (saved.meta.changes || !await env.BUCKET.get(blobPath))) await env.BUCKET.put(blobPath, bytes)
       } catch (error) {
-        await env.BUCKET.delete('attachments/' + key)
+        if (!uploadKey) await env.BUCKET.delete(blobPath)
         if (error.message.includes('discussion-file-limit')) return send({ error: 'До 120 файлов в сутки.' }, 429)
         throw error
       }
