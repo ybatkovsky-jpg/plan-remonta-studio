@@ -327,54 +327,80 @@ function openWorkSheets() {
     return put
   }
   function finishFields(svg){
-    let areaBox=null, first=null, drawingZone=false
-    const surface=choice('Поверхность',Object.entries(sheetSurfaces),'floor')
+    const item=plan.materials.find(m=>m.id===selected && m.room===roomId)
+    let areaBox=item?.areaBox||null, first=null, drawingZone=false
+    const surface=choice('Поверхность',Object.entries(sheetSurfaces),item?.surface||'floor')
     const doors=plan.openings.filter(o=>o.kind==='door' && plannerSharesWall(room(),{node:o.from},{node:o.to}) &&
-      !plan.materials.some(m=>m.surface==='threshold' && m.opening===o.id))
-    const doorField=choice('Дверной проём',doors.map(o=>[o.id,'П'+(plan.openings.indexOf(o)+1)+' · '+o.w+' м']),doors[0]?.id||'')
+      !plan.materials.some(m=>m!==item && m.surface==='threshold' && m.opening===o.id))
+    const doorField=choice('Дверной проём',doors.map(o=>[o.id,'П'+(plan.openings.indexOf(o)+1)+' · '+o.w+' м']),item?.opening||doors[0]?.id||'')
     doorField.parentElement.hidden=true
-    const name=control('Материал','text','',{maxLength:80})
-    const zone=control('Объём зоны (пусто — вся поверхность)','number','',{min:'0.001',step:'any'})
-    const usage=control('Расход материала на м² или м','number','1',{min:'0.001',step:'any'})
-    const waste=control('Запас, %','number','0',{min:'0',step:'any'})
-    const pack=control('Количество в упаковке','number','1',{min:'0.001',step:'any'})
-    const price=control('Цена упаковки, ₽','number','0',{min:'0',step:'any'})
+    const name=control('Материал','text',item?.name||'',{maxLength:80})
+    const zone=control('Объём зоны (пусто — вся поверхность)','number',item?.zone||'',{min:'0.001',step:'any'})
+    const usage=control('Расход материала на м² или м','number',item?.usage??1,{min:'0.001',step:'any'})
+    const waste=control('Запас, %','number',item?.waste??0,{min:'0',step:'any'})
+    const pack=control('Количество в упаковке','number',item?.pack??1,{min:'0.001',step:'any'})
+    const price=control('Цена упаковки, ₽','number',item?.price??0,{min:'0',step:'any'})
     const resetBox=()=>{areaBox=null;first=null;drawingZone=false;zone.readOnly=false;zone.value='';svg.querySelector('[data-zone-preview]')?.remove()}
     function showBasis(){
-      resetBox()
       const threshold=surface.value==='threshold'
       doorField.parentElement.hidden=!threshold
       zone.parentElement.hidden=threshold
       drawZone.hidden=!['floor','ceiling'].includes(surface.value)
+      clearZone.hidden=!areaBox
       if(threshold&&!doors.length)report('В этой комнате нет двери без назначенного порога.')
     }
-    surface.onchange=showBasis
+    surface.onchange=()=>{resetBox();showBasis()}
     const drawZone=action('Отметить зону двумя углами',()=>{
       if(!['floor','ceiling'].includes(surface.value))throw Error('На плане можно отметить зону пола или потолка.')
-      resetBox();drawingZone=true;report('Щёлкните по двум противоположным углам прямоугольной зоны внутри выбранной комнаты.')
+      first=null
+      svg.querySelector('[data-zone-preview]')?.remove()
+      drawingZone=true;report('Щёлкните по двум противоположным углам прямоугольной зоны внутри выбранной комнаты.')
     })
+    const clearZone=action('Убрать разметку зоны',()=>{resetBox();showBasis();zone.focus()})
+    if(areaBox){
+      zone.readOnly=true
+      zone.value=rnd(areaBox.w*areaBox.d)
+    }
+    showBasis()
     svg.onclick=e=>{
       if(!drawingZone)return
       const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse())
       if(!first){first=p;plannerSvg(svg,'circle',{cx:p.x,cy:p.y,r:.045,fill:'#407257','data-zone-preview':''});report('Выберите противоположный угол зоны.');return}
       const origin=room().points[0],x=Math.min(first.x,p.x),y=Math.min(first.y,p.y)
       const box={from:origin.node,dx:x-origin.x,dy:y-origin.y,w:Math.abs(first.x-p.x),d:Math.abs(first.y-p.y)}
-      if(box.w*box.d<.001 || !sheetAreaBox(room(),box,plan.wallWidths,plan.wallSides)){resetBox();report('Зона должна целиком помещаться внутри чистового контура. Отметьте углы заново.');return}
+      if(box.w*box.d<.001 || !sheetAreaBox(room(),box,plan.wallWidths,plan.wallSides)){first=null;drawingZone=false;svg.querySelector('[data-zone-preview]')?.remove();report('Зона должна целиком помещаться внутри чистового контура. Отметьте углы заново.');return}
       resetBox();areaBox=box;zone.value=rnd(box.w*box.d);zone.readOnly=true
       plannerSvg(svg,'rect',{x,y,width:box.w,height:box.d,fill:'#b7d5c1','fill-opacity':.6,stroke:'#557d64','stroke-width':.025,'data-zone-preview':''})
-      report('Зона измерена. Укажите материал и нажмите «Добавить материал».')
+      clearZone.hidden=false
+      report(item?'Зона измерена. Нажмите «Применить изменения».':'Зона измерена. Укажите материал и нажмите «Добавить материал».')
     }
-    action('Добавить материал',()=>{
+    action(item?'Применить изменения':'Добавить материал',()=>{
+      if(drawingZone)throw Error('Закончите разметку зоны двумя углами.')
       const values=[usage,waste,pack,price].map(i=>i.valueAsNumber)
       const area=zone.value?zone.valueAsNumber:0
       const threshold=surface.value==='threshold'
       if(threshold&&!doors.some(o=>o.id===doorField.value))throw Error('Для порога выберите свободный дверной проём.')
+      if(areaBox && !sheetAreaBox(room(),areaBox,plan.wallWidths,plan.wallSides))
+        throw Error('Разметьте зону заново. Она должна целиком помещаться внутри чистового контура.')
       if(!name.value.trim()||!values.every(Number.isFinite)||!(values[0]>0&&values[1]>=0&&values[2]>0&&values[3]>=0)||
           (!threshold && !(area>=0&&area<=sheetMetrics(plan,room())[surface.value])))throw Error('Проверьте название, нормы, объём зоны и цену.')
-      plan.materials.push({id:uid(),room:roomId,surface:surface.value,name:name.value.trim(),zone:area,areaBox,...(threshold?{opening:doorField.value}:{}),usage:values[0],waste:values[1],pack:values[2],price:values[3]})
+      const updated={id:item?.id||uid(),room:roomId,surface:surface.value,name:name.value.trim(),
+        zone:area,areaBox,...(threshold?{opening:doorField.value}:{}),usage:values[0],waste:values[1],pack:values[2],price:values[3]}
+      if(item)plan.materials=plan.materials.map(m=>m===item?updated:m)
+      else plan.materials.push(updated)
+      selected=''
       render()
+      report(item?'Материал обновлён.':'Материал добавлен.')
     })
-    for(const m of plan.materials.filter(m=>m.room===roomId))action('Удалить · '+m.name,()=>{plan.materials=plan.materials.filter(v=>v.id!==m.id);render()})
+    if(item)action('Отмена',()=>{selected='';report('');render()})
+    for(const m of plan.materials.filter(m=>m.room===roomId)){
+      action('Изменить · '+m.name,()=>{selected=m.id;report('');render();tools.querySelector('input[type=text]')?.focus()})
+      action('Удалить · '+m.name,()=>{
+        plan.materials=plan.materials.filter(v=>v!==m)
+        if(selected===m.id)selected=''
+        render()
+      })
+    }
   }
   function renderPlacementIssues(){
     const region=get('[data-placement-issues]')
@@ -395,7 +421,7 @@ function openWorkSheets() {
         sheet=entry.sheet
         get('[data-sheet]').value=sheet
         if(rooms().some(room=>room.id===entry.room))roomId=entry.room
-        selected=sheetCatalog[sheet]?entry.id:''
+        selected=sheetCatalog[sheet] || sheet==='finish'?entry.id:''
         render()
         tools.scrollIntoView({block:'nearest'})
       },row)
