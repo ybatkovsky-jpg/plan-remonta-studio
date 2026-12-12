@@ -143,6 +143,29 @@ test('план и вложения доступны участникам наз�
   assert.equal(JSON.parse(pin.extra).revisionKey, shared.revisionKey)
   assert.equal((await call('work/plan?request=' + r, 'other')).status, 403)
 })
+test('повтор отправки отметки после смены ревизии подтверждает исходную запись', async () => {
+  const { env, call } = setup(), a = api(env)
+  await a.profile('m', profileData())
+  await a.publish('customer', requestData())
+  const request = (await board(a, 'm')).available[0].id
+  await a.offer('m', offerData({ request }))
+  await a.accept('customer', { request, offer: (await board(a, 'm')).sent[0].offer_id })
+  const data = 'data:image/jpeg;base64,/9j/AAAA'
+  assert.equal((await call('work/plan', 'customer', { request, data })).status, 200)
+  const { revisionKey } = await (await call('work/plan?request=' + request, 'm')).json()
+  const body = { request, revisionKey, kind: 'pin', map: 'actual', room: 'Кухня', note: 'Замечание', x: .2, y: .6,
+    operation: 'a'.repeat(32) }
+  const send = (payload = body) => call('board/event', 'm', payload)
+  const responses = await Promise.all([send(), send()])
+  assert.deepEqual(responses.map(response => response.status), [200, 200])
+  assert.equal((await call('work/plan', 'customer', { request, data, previousRevision: revisionKey })).status, 200)
+  await expect(await send(), 200, { ok: true, replayed: true })
+  assert.equal((await send({ ...body, operation: 'b'.repeat(32) })).status, 400)
+  const pins = (await board(a, 'm')).events.filter(event => event.request_id === request && event.kind === 'pin')
+  assert.equal(pins.length, 1)
+  assert.equal(pins[0].extra.revisionKey, revisionKey)
+  assert.equal(pins[0].note, 'Замечание')
+})
 test('полный PDF и страница для замечаний выдаются единым неизменяемым комплектом',async()=>{
   const {env,call}=setup(),a=api(env)
   await a.profile('m',profileData())

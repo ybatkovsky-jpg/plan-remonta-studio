@@ -322,6 +322,10 @@ const declinePrompts = {
   change: { heading: 'Допработа не согласована', label: 'Почему (по желанию)', toast: 'Ответ отправлен мастеру' },
 }
 function eventForm(kind, r, peer, pin, location, prompt = false) {
+  const operation = kind === 'pin' && location?.map === 'actual'
+    ? Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
+    : null
+  let pinUploads = []
   const owner = requestOwner(r),
     chosen = r.offers?.find((x) => x.id === r.chosen),
     my = market.sent.find((x) => x.id === r.id)
@@ -371,26 +375,31 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
       if (location) Object.assign(b, { x: location.x, y: location.y })
       if (location) b.map = location.map || 'typical'
       if (location?.revisionKey) b.revisionKey = location.revisionKey
+      if (operation) b.operation = operation
       const attachments = f.getAll('attachments').filter((file) => file.size)
       if (attachments.length + (b.photo ? 1 : 0) > 6 || attachments.some((file) => file.size > 5242880))
         throw Error('До шести файлов по 5 МБ.')
-      b.files = []
-      for (const file of attachments) {
+      const uploads = operation ? pinUploads : []
+      for (const [index, file] of attachments.entries()) {
+        if (uploads[index]) continue
         const uploaded = await cloudRequest(
           'upload?' + new URLSearchParams({ request: r.id, peer: peer || '', name: file.name }),
           null,
           { method: 'POST', body: file },
         )
-        b.files.push(uploaded.id)
+        uploads[index] = uploaded.id
       }
-      await boardApi('/event', b)
+      b.files = uploads.slice(0, attachments.length)
+      const receipt = await boardApi('/event', b)
       await refreshMarket()
       await refreshBehind()
       thread(requestRecord(r.id))
-      toast(prompt ? prompt.toast : owner ? 'Ответ передан мастеру' : 'Запись передана заказчику')
+      toast(receipt.replayed ? 'Это замечание уже отправлено.' :
+        prompt ? prompt.toast : owner ? 'Ответ передан мастеру' : 'Запись передана заказчику')
     },
     'Отправить',
   )
+  if (operation) dialog.querySelector('[name=attachments]').onchange = () => { pinUploads = [] }
 }
 async function pinMap(r, typical = false, revision = '', pinId = '') {
   const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id) + (revision ? '&revision=' + encodeURIComponent(revision) : ''))

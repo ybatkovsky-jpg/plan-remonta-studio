@@ -632,6 +632,16 @@ async function threadAction(path, b, user, sql) {
     // Мастер сообщает о завершении; решение — за заказчиком.
     requireValue(selected && r.status === 'accepted', 'Завершить можно только принятую работу.')
   } else throw new Problem(400, 'Неизвестный тип сообщения.')
+  const pinOperation = kind === 'pin' && b.map === 'actual' && b.operation != null
+  let eventId
+  // A retry can arrive after this very pin was stored or the plan was replaced.
+  if (pinOperation) {
+    requireValue(typeof b.operation === 'string' && /^[a-f0-9]{32}$/.test(b.operation), 'Откройте форму замечания заново.')
+    const key = JSON.stringify(['plan-pin', r.id, profile.account, user, b.operation])
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+    eventId = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
+    if (await sql('SELECT id FROM board_events WHERE id=?', eventId).first()) return reply({ ok: true, replayed: true })
+  } else eventId = crypto.randomUUID()
   if (kind === 'visit') {
     extra.date = date(b.date)
     requireValue(Number.isSafeInteger(b.fee) && b.fee >= 0, 'Укажите стоимость замера.')
@@ -692,7 +702,6 @@ async function threadAction(path, b, user, sql) {
     Array.isArray(files) && files.length <= 6 && new Set(files).size === files.length,
     'Можно приложить до шести файлов.',
   )
-  const eventId = crypto.randomUUID()
   if (files.length) {
     const checked = (
       await sql(
@@ -721,7 +730,8 @@ async function threadAction(path, b, user, sql) {
   const inserted = await sql(
     'INSERT INTO board_events(id,request_id,peer,from_owner,kind,note,extra,photo) SELECT ?,?,?,?,?,?,?,?' +
       (onPlan ? ` WHERE EXISTS (SELECT 1 FROM request_plans p JOIN board_requests r ON r.id=p.request_id
-        WHERE p.request_id=? AND p.blob=? AND p.shared_offer=r.chosen AND r.chosen=?)` : ''),
+        WHERE p.request_id=? AND p.blob=? AND p.shared_offer=r.chosen AND r.chosen=?)` : '') +
+      (pinOperation ? ' ON CONFLICT(id) DO NOTHING' : ''),
     eventId,
     r.id,
     profile.account,
@@ -732,6 +742,10 @@ async function threadAction(path, b, user, sql) {
     photo,
     ...(onPlan ? [r.id,'plans/'+extra.revisionKey,r.chosen] : []),
   ).run()
-  if (onPlan && !inserted.meta.changes) throw new Problem(409,'План или доступ изменились. Откройте план заново.')
+  if (onPlan && !inserted.meta.changes) {
+    if (pinOperation && await sql('SELECT id FROM board_events WHERE id=?', eventId).first())
+      return reply({ ok: true, replayed: true })
+    throw new Problem(409,'План или доступ изменились. Откройте план заново.')
+  }
   return reply({ ok: true })
 }
