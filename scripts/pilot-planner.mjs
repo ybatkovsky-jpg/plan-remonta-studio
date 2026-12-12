@@ -567,6 +567,31 @@ await api('owner','board/rates',{rates:originalRates})
 await ev('refreshMarket()')
 console.log('PASS two rate editors: remote deletion and local edits survived explicit conflict review')
 
+await ev(`(() => {
+  project().jobs[0].volumes[2] = 18
+  project().apartmentPlan.rooms[0].height = 3.9
+  publishForm('rate-qa')
+})()`)
+const publicationNote='Проверка передачи объёма из ревизии'
+await click('.scope-rooms summary')
+assert.match(await ev('dialog.innerText'),/высота 3,9 м/)
+await choose('[name=scope]',ratedRevision)
+await click('.scope-rooms summary')
+assert.match(await ev('dialog.innerText'),/высота 3,4 м/)
+await click('[name=confirmRooms]')
+await choose('[name=note]',publicationNote)
+await click('dialog form > button.primary')
+await waitFor('!dialog.open','Could not publish using a saved revision')
+const scopedRequest=(await api('owner','board')).mine.find(row=>row.description===publicationNote)
+assert.ok(scopedRequest)
+const offeredScope=(await api('master','board')).available.find(row=>row.id===scopedRequest.id)
+assert.equal(JSON.parse(offeredScope.plan_revision).id,ratedRevision)
+assert.equal(JSON.parse(offeredScope.measured).find(room=>room.name==='Кухня').height,3.4)
+assert.deepEqual(JSON.parse(offeredScope.quantities).find(row=>row.label==='Уложить ламинат'),
+  {label:'Уложить ламинат',unit:'м²',qty:10})
+await api('owner','board/close',{request:scopedRequest.id})
+console.log('PASS request used an archived room and 10 m2, while draft held 18 m2 and a different height')
+
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
 

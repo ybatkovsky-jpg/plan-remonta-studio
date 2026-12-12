@@ -71,6 +71,21 @@ function checkPlanBackup(data) {
       ensure(list(a.workRows,10000))
       for(const row of a.workRows)ensure(list(row,8)&&row.length>=7&&row.every(v=>v==null||text(v,1000)||Number.isFinite(v)))
     }
+    if(a.requestScope!=null){
+      const {propertyType,measured,jobs}=a.requestScope
+      ensure(['Квартира','Дом','Другое помещение'].includes(propertyType)&&list(measured,1000)&&list(jobs,1000))
+      const names=new Set()
+      for(const room of measured){
+        const {name}=measuredRoom(room)
+        ensure(!names.has(name))
+        names.add(name)
+      }
+      for(const job of jobs){
+        ensure(id(job.id)&&Number.isSafeInteger(job.trade)&&num(job.trade,0,106)&&list(job.rooms,200)&&job.rooms.every(name=>names.has(name)))
+        ensure(job.volumeOverrides&&typeof job.volumeOverrides==='object'&&!Array.isArray(job.volumeOverrides)&&
+          Object.entries(job.volumeOverrides).every(([key,value])=>/^\d+$/.test(key)&&num(value,.001,1e8)))
+      }
+    }
     check(a.plan);check(a.base);ensure(a.plan.rooms.some(r=>r.closed))
   }
   return data

@@ -30,9 +30,10 @@ test('миграции применяются к пустой базе и соз
 test('миграция сохраняет ставки существующего прайса как первую версию', () => {
   const db = new DatabaseSync(':memory:')
   const list = migrations()
-  for (const migration of list.slice(0, -1)) db.exec(migration.sql)
+  const index = list.findIndex(migration => migration.name === '0010_rate_versions')
+  for (const migration of list.slice(0, index)) db.exec(migration.sql)
   db.prepare('INSERT INTO board_rates(account,rates) VALUES (?,?)').run('master', '{"1:2":12500,"0:0":4500}')
-  db.exec(list.at(-1).sql)
+  db.exec(list[index].sql)
   const saved = db.prepare('SELECT rates,version FROM board_rates WHERE account=?').get('master')
   assert.equal(saved.version, 1)
   assert.equal(saved.rates, '{"0:0":4500,"1:2":12500}')

@@ -593,7 +593,8 @@ function openWorkSheets() {
     catch(error) { return report(error.message) }
     const version=archives.length+1
     archives.push({id:uid(),title:'Ревизия '+version+' · '+variantName,date:new Date().toISOString(),
-      plan:compactSheetPlan(plan),base:compactSheetPlan(base),workRows:structuredClone(workRows()),rateVersion:rateVersion()})
+      plan:compactSheetPlan(plan),base:compactSheetPlan(base),workRows:structuredClone(workRows()),rateVersion:rateVersion(),
+      requestScope:issuedRequestScope({...p,apartmentPlan:plan})})
     archive=archives.at(-1);render()
     const issues=sheetPlacementIssues(plan).length
     report((issues?'В ревизии есть позиции без привязки — '+issues+'. ':'Ревизия подготовлена. ')+

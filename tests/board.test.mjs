@@ -149,6 +149,7 @@ test('мастер видит только открытые заявки сво�
     'duration',
     'id',
     'measured',
+    'plan_revision',
     'preferred',
     'quantities',
     'site_label',
@@ -158,6 +159,25 @@ test('мастер видит только открытые заявки сво�
   ])
   await a.close(CUSTOMER, { request: local })
   assert.deepEqual(await available(MASTER), [other])
+})
+
+test('КП использует объём из сохранённого источника заявки', async () => {
+  const a = api({ DB: fakeD1() })
+  await expect(await a.profile(MASTER, profileData()), 200)
+  const planRevision = { id: 'revision-7', title: 'Ревизия 7' }
+  const id = await publishJob(a, { propertyType: 'Квартира', rooms: ['Кухня'], confirmed: true, planRevision,
+    measured: [{ name: 'Кухня', mode: 'rectangle', width: 4, depth: 3, height: 2.7, openings: [] }],
+    volumeOverrides: { 2: 10 } })
+  const request = (await board(a, MASTER)).available.find(item => item.id === id)
+  assert.deepEqual(JSON.parse(request.plan_revision), planRevision)
+  const rows = JSON.parse(request.quantities)
+  assert.deepEqual(rows[2], { label: 'Уложить ламинат', unit: 'м²', qty: 10 })
+  const estimate = rows.map((row, i) => ({ ...row, rate: 12500, status: i === 2 ? 'included' : 'excluded' }))
+  const offer = offerData({ request: id, cents: 125000 })
+  await expect(await a.offer(MASTER, { ...offer, estimate: estimate.map((row, i) => i === 2 ? { ...row, qty: 18 } : row) }), 400)
+  await expect(await a.offer(MASTER, { ...offer, estimate }), 200)
+  const stored = JSON.parse((await board(a, CUSTOMER)).mine.find(item => item.id === id).offers[0].estimate)
+  assert.deepEqual([stored[2].qty, stored[2].sum], [10, 125000])
 })
 
 test('отклик: условия, проверки и повторный отклик', async () => {
@@ -200,6 +220,7 @@ test('отклик: условия, проверки и повторный от�
     'note',
     'offer_id',
     'offer_updated',
+    'plan_revision',
     'preferred',
     'quantities',
     'seen_at',

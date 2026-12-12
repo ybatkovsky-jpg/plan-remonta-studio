@@ -28,7 +28,7 @@ function date(value) {
   return value
 }
 const publicRequest =
-  'r.id,r.city,r.trade,r.title,r.description,r.site_label,r.preferred,r.status,r.created,r.quantities,r.duration,r.district,r.measured'
+  'r.id,r.city,r.trade,r.title,r.description,r.site_label,r.preferred,r.status,r.created,r.quantities,r.duration,r.district,r.measured,r.plan_revision'
 // Writes per account per UTC day. A request counts after it succeeds, so a rejected form costs nothing.
 const dailyLimits = { profile: 100, publish: 10, offer: 40, rates: 60 }
 async function board(request, env) {
@@ -278,6 +278,9 @@ async function board(request, env) {
       description = str(b.description, 1800)
     requireValue(Number.isInteger(b.trade) && b.trade >= 0 && b.trade < 107, 'Выберите вид работ.')
     const { measured, quantities } = measureRequest(b)
+    const revision = b.planRevision
+    requireValue(revision == null || typeof revision === 'object' && !Array.isArray(revision), 'Проверьте ревизию плана.')
+    const planRevision = revision ? JSON.stringify({ id: str(revision.id, 80), title: str(revision.title, 250) }) : ''
     const duration = b.duration || null
     requireValue(
       duration === null || (Number.isInteger(duration) && duration >= 1 && duration <= 365),
@@ -300,7 +303,7 @@ async function board(request, env) {
     // A second direct invitation to the same job reuses the open request, so only a plain
     // publication treats the conflict as an error.
     const result = await sql(
-      'INSERT INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private,measured,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING',
+      'INSERT INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private,measured,plan_revision,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING',
       crypto.randomUUID(),
       user,
       project,
@@ -316,6 +319,7 @@ async function board(request, env) {
       str(b.district || '', 100, false),
       privateMode ? 1 : 0,
       JSON.stringify(measured),
+      planRevision,
     ).run()
     // The same job with different measurements keeps its own request; a repeat with the same
     // measurements is a duplicate.

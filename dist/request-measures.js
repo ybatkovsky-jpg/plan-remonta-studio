@@ -29,6 +29,25 @@ function scopePayload(p, j) {
   const measured = measuredScope(p, j)
   return { propertyType: p.type, measured, rooms: j.rooms || [], volumeOverrides: j.volumes || {} }
 }
+function issuedRequestScope(p) {
+  const measured = new Map(), jobs = []
+  for (const job of p.jobs) {
+    let scope
+    try { scope = scopePayload(p, job) } catch { continue }
+    if (scope.measured.length > 200 || new Set(scope.measured.map(room => room.name)).size !== scope.measured.length) continue
+    for (const room of scope.measured) measured.set(room.name, room)
+    jobs.push({ id: job.id, trade: job.trade, rooms: scope.rooms, volumeOverrides: scope.volumeOverrides })
+  }
+  if (jobs.length) return structuredClone({ propertyType: p.type, measured: [...measured.values()], jobs })
+}
+function requestScopeFromAlbum(album, job) {
+  const scope = album?.requestScope
+  const saved = scope?.jobs.find(entry => entry.id === job.id && entry.trade === job.trade)
+  if (!saved) return null
+  return { propertyType: scope.propertyType, rooms: saved.rooms, volumeOverrides: saved.volumeOverrides,
+    measured: scope.measured.filter(room => !saved.rooms.length || saved.rooms.includes(room.name)),
+    planRevision: { id: album.id, title: album.title } }
+}
 function roomSchedule(rooms) {
   if (!rooms.length) return ''
   const number = (n) => n.toLocaleString('ru-RU', { maximumFractionDigits: 3 })
@@ -92,9 +111,9 @@ function roomSchedule(rooms) {
     '</details>'
   )
 }
-function scopeReview(p, j) {
+function scopeReview(p, j, scope) {
   try {
-    const rooms = measuredScope(p, j)
+    const rooms = scope ? scope.measured : measuredScope(p, j)
     return (
       roomSchedule(rooms) +
       (rooms.length
