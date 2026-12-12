@@ -36,6 +36,36 @@ function changedEstimateRows(before,after) {
   }
   return {before:unmatched(before,after),after:unmatched(after,before)}
 }
+function estimateComparison(before,after){
+  const summary=rows=>[rnd(rows.reduce((sum,row)=>sum+(row[6]??0),0)),rows.filter(row=>row[6]==null).length]
+  const changes=changedEstimateRows(before,after)
+  const groups=new Map()
+  for(const [side,rows] of Object.entries(changes))for(const row of rows){
+    const key=JSON.stringify(row.slice(0,4))
+    if(!groups.has(key))groups.set(key,{before:[],after:[]})
+    groups.get(key)[side].push(row)
+  }
+  const lines=[]
+  for(const group of groups.values()){
+    const [old]=group.before, [next]=group.after
+    const unique=group.before.length===1 && group.after.length===1
+    const add=(a,b,status)=>{
+      const row=b||a
+      lines.push([status,...row.slice(0,4),a?.[4],b?.[4],a?.[5],b?.[5],a?.[6],b?.[6],
+        a?.[6]!=null && b?.[6]!=null?rnd(b[6]-a[6]):null])
+    }
+    if(unique){
+      const changed=['Объём','Ставка','Сумма','Источник'].filter((_,i)=>old[i+4]!==next[i+4])
+      add(old,next,changed.join(', '))
+    }else{
+      const ambiguous=group.before.length>0 && group.after.length>0
+      for(const row of group.before)add(row,null,ambiguous?'Было · повторяющаяся строка':'Убрано')
+      for(const row of group.after)add(null,row,ambiguous?'Стало · повторяющаяся строка':'Добавлено')
+    }
+  }
+  return {before:summary(before),after:summary(after),lines}
+}
+
 function workDataTables(plan, workRows) {
   const mountingPosition=fixtureMountingPositions(plan)
   const materials=materialLines(plan)
@@ -94,12 +124,14 @@ function workDataTables(plan, workRows) {
         const wall=number?walls[number-1]:null
         return [i+1,plan.rooms.find(r=>r.id===f.room)?.name??'Удалено',f.name,pos?number:'Требуется привязка',pos&&wall?rnd(length2d(wall.a,pos)):null,pos?rnd(pos.x):null,pos?rnd(pos.y):null,f.height,f.w+' × '+f.d,f.angle,f.group,mountingPosition(f,plan.rooms.find(r=>r.id===f.room),placement)]
       })},
-    {name:'Работы',headers:['Вид работ','Помещение','Операция','Ед.','Объём','Ставка, ₽','Сумма, ₽','Источник объёма'],rows:workRows},
+    workRows===null
+      ? {name:'Работы',headers:['Статус'],rows:[['Для этой ревизии смета работ не была сохранена.']]}
+      : {name:'Работы',headers:['Вид работ','Помещение','Операция','Ед.','Объём','Ставка, ₽','Сумма, ₽','Источник объёма'],rows:workRows},
     {name:'Материалы',headers:['Помещение','Поверхность','Материал','Объём','Расход на ед.','Запас, %','В упаковке','Упаковок','Цена упаковки, ₽','Сумма, ₽'],
       rows:materials.map(m=>[m.label,sheetSurfaces[m.surface],m.name,m.qty,m.usage,m.waste,m.pack,m.packs,m.price,m.sum])},
     {name:'Итоги',headers:['Показатель','Значение'],rows:[
-      ['Работы с указанной ценой, ₽',rnd(workRows.reduce((n,r)=>n+(r[6]||0),0))],
-      ['Строк работ без суммы',workRows.filter(r=>r[6]==null).length],
+      ['Работы с указанной ценой, ₽',workRows===null?null:rnd(workRows.reduce((n,r)=>n+(r[6]||0),0))],
+      ['Строк работ без суммы',workRows===null?null:workRows.filter(r=>r[6]==null).length],
       ['Материалы, ₽',rnd(materials.reduce((n,m)=>n+m.sum,0))],
     ]},
   ]
@@ -125,7 +157,7 @@ function openWorkSheets() {
   let comparisonId=''
   const source=()=>archive?.plan||plan
   const reference=()=>archive?.base||base
-  const workRows=()=>archive?.workRows||workRowsForProject({...p,apartmentPlan:plan})
+  const workRows=()=>archive?(archive.workRows??null):workRowsForProject({...p,apartmentPlan:plan})
   const rooms=()=>source().rooms.filter(r=>r.closed)
   const room=()=>rooms().find(r=>r.id===roomId)||rooms()[0]
   const html='<section class="work-sheets"><div class="work-controls">'+
@@ -317,7 +349,8 @@ function openWorkSheets() {
     if(sheet==='quantities'){
       const tables=workDataTables(source(),workRows())
       const works=tables.find(t=>t.name==='Работы')
-      const candidates=archives.filter(a=>a!==archive && Array.isArray(a.workRows))
+      const missingSnapshot=archive && !Array.isArray(archive.workRows)
+      const candidates=missingSnapshot?[]:archives.filter(a=>a!==archive && Array.isArray(a.workRows))
       if(candidates.length){
         const label=document.createElement('label')
         label.textContent='Сравнить работы с ревизией'
@@ -327,15 +360,17 @@ function openWorkSheets() {
         select.onchange=()=>{comparisonId=select.value;render()}
         const prior=candidates.find(a=>a.id===comparisonId)
         if(prior){
-          const changes=changedEstimateRows(prior.workRows,works.rows)
+          const comparison=estimateComparison(prior.workRows,works.rows)
           const heading=document.createElement('h3')
-          heading.textContent=changes.before.length||changes.after.length?'Изменения в работах':'Состав, объёмы и стоимость работ совпадают'
-          stage.append(heading)
-          for(const [title,rows] of [[prior.title,changes.before],[archive?.title||'Текущий черновик',changes.after]]){
-            if(!rows.length)continue
-            const caption=document.createElement('h4');caption.textContent=title
-            stage.append(caption,sheetTable(works.headers,rows))
-          }
+          heading.textContent=comparison.lines.length?'Изменения в работах':'Состав, объёмы и стоимость работ совпадают'
+          const nextTitle=archive?.title||'Текущий черновик'
+          stage.append(heading,sheetTable(['Итог по работам',prior.title,nextTitle,'Разница'],[
+            ['Работы с указанной ценой, ₽',comparison.before[0],comparison.after[0],rnd(comparison.after[0]-comparison.before[0])],
+            ['Строк работ без суммы',comparison.before[1],comparison.after[1],comparison.after[1]-comparison.before[1]],
+          ]))
+          if(comparison.lines.length)stage.append(sheetTable(
+            ['Изменение',...works.headers.slice(0,4),'Объём был','Объём стал','Ставка была, ₽','Ставка стала, ₽',
+             'Сумма была, ₽','Сумма стала, ₽','Разница, ₽'],comparison.lines))
         }
       }
       for(const t of tables){

@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({compactSheetPlan,mergePlannerWall,sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -506,4 +506,23 @@ test('ревизия хранит результат проверки масшт
   assert.doesNotThrow(()=>model.checkPlanBackup(backup))
   backup.active.plan.sourceScale.measured='повреждено'
   assert.throws(()=>model.checkPlanBackup(backup))
+})
+
+test('сравнение смет различает объём, ставку и неизвестную сумму без произвольного сопоставления дублей',()=>{
+  const row=(name,volume,rate,total)=>['Работа','Кухня',name,'м²',volume,rate,total,'План квартиры']
+  const before=[row('Пол',10,500,5000),row('Стены',20,null,null),row('Дубль',1,10,10),row('Дубль',2,10,20)]
+  const after=[row('Пол',10,600,6000),row('Стены',21,null,null),row('Дубль',3,10,30)]
+  const noSnapshot=model.workDataTables(survey(),null)
+  assert.match(noSnapshot.find(t=>t.name==='Работы').rows[0][0],/не была сохранена/)
+  assert.equal(noSnapshot.find(t=>t.name==='Итоги').rows[0][1],null)
+  const result=model.estimateComparison(before,after)
+  assert.deepEqual(Array.from(result.before),[5030,1])
+  assert.deepEqual(Array.from(result.after),[6030,1])
+  assert.equal(result.lines[0][0],'Ставка, Сумма')
+  assert.equal(result.lines[0].at(-1),1000)
+  assert.equal(result.lines[1][0],'Объём')
+  assert.equal(result.lines[1].at(-1),null)
+  assert.deepEqual(Array.from(result.lines.slice(2),r=>r[0]),[
+    'Было · повторяющаяся строка','Было · повторяющаяся строка','Стало · повторяющаяся строка',
+  ])
 })
