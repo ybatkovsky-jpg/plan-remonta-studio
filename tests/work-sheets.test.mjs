@@ -134,6 +134,19 @@ test('копия переносит план и отклоняет повреж�
   assert.throws(()=>model.checkPlanBackup(backup))
 })
 
+test('резервная копия восстанавливает архив без зафиксированной сметы',()=>{
+  const plan=survey()
+  const revision={id:'legacy',title:'Ранняя ревизия',date:'2026-12-01T10:00:00.000Z',plan,base:structuredClone(plan)}
+  const backup=JSON.parse(JSON.stringify(model.makePlanBackup({name:'Проект',apartmentPlan:plan,issuedAlbums:[revision]})))
+  const restored=model.checkPlanBackup(backup)
+  assert.equal(restored.albums[0].plan.openings[0].w,1.2)
+  assert.equal(restored.albums[0].workRows,undefined)
+  assert.equal(model.workDataTables(restored.albums[0].plan,restored.albums[0].workRows??null)
+    .find(table=>table.name==='Работы').rows[0][0],'Для этой ревизии смета работ не была сохранена.')
+  backup.albums[0].workRows=[['повреждённая строка']]
+  assert.throws(()=>model.checkPlanBackup(backup))
+})
+
 test('сравнение смет сохраняет повторные позиции и различает нулевую и отсутствующую цену',()=>{
   const row=['Отделка','Кухня','Окраска','м²',10,null,null,'План квартиры']
   const priced=[...row];priced[5]=0;priced[6]=0

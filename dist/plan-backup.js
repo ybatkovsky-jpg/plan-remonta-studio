@@ -65,8 +65,11 @@ function checkPlanBackup(data) {
   for(const v of [data.active,...data.alternatives]){ensure(id(v?.id)&&text(v.name)&&v.name.trim());check(v.plan);if(v.plan.surveyReference)check(v.plan.surveyReference)}
   if(data.survey)check(data.survey)
   for(const a of data.albums){
-    ensure(id(a.id)&&text(a.title,250)&&text(a.date)&&Number.isFinite(Date.parse(a.date))&&list(a.workRows,10000))
-    for(const row of a.workRows)ensure(list(row,8)&&row.length>=7&&row.every(v=>v==null||text(v,1000)||Number.isFinite(v)))
+    ensure(id(a.id)&&text(a.title,250)&&text(a.date)&&Number.isFinite(Date.parse(a.date)))
+    if(a.workRows!=null){
+      ensure(list(a.workRows,10000))
+      for(const row of a.workRows)ensure(list(row,8)&&row.length>=7&&row.every(v=>v==null||text(v,1000)||Number.isFinite(v)))
+    }
     check(a.plan);check(a.base);ensure(a.plan.rooms.some(r=>r.closed))
   }
   return data

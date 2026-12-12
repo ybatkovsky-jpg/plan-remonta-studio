@@ -1,7 +1,7 @@
 // Start a dedicated Chromium session, then pass its local CDP URL as the first argument.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { cpSync, mkdtempSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, symlinkSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { profileData, requestData, offerData } from '../tests/helpers.mjs'
@@ -445,6 +445,39 @@ try {
 await waitFor(getSyncRecord + '.then(record => record.data?.apartmentPlan.rooms[0].height === 3.4).catch(() => false)',
   'Plan did not sync automatically after reconnecting')
 console.log('PASS offline plan edit persisted locally and reached the server automatically on reconnect')
+
+await ev(`(() => {
+  const album = project().issuedAlbums[0]
+  album.date = '2026-12-01T10:00:00.000Z'
+  delete album.workRows
+  openPlanBackup()
+})()`)
+await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:folder})
+await click('[data-download-plan]')
+let backupFile
+for(let attempt=0;attempt<50 && !backupFile;attempt++){
+  backupFile=readdirSync(folder).find(name=>name.endsWith(' — план.json'))
+  if(!backupFile)await pause(100)
+}
+assert.ok(backupFile,'Plan backup download is missing')
+const backupPath=join(folder,backupFile)
+const backup=JSON.parse(readFileSync(backupPath,'utf8'))
+assert.equal(backup.albums[0].workRows,undefined)
+const backupRoot=(await call('DOM.getDocument')).root.nodeId
+const backupInput=(await call('DOM.querySelector',{nodeId:backupRoot,selector:'dialog [name=backup]'})).nodeId
+await call('DOM.setFileInputFiles',{nodeId:backupInput,files:[backupPath]})
+await click('dialog form > button.primary')
+await waitFor('!dialog.open && project().issuedAlbums.length === 2','Could not restore a legacy plan backup')
+assert.equal(await ev('readPlanVariants(project())[0].id'),'base')
+assert.equal(await ev('project().apartmentPlan.rooms[0].height'),3.4)
+const restoredArchive=await ev('project().issuedAlbums.at(-1).id')
+await ev('openWorkSheets()')
+await choose('[data-archive]',restoredArchive)
+await choose('[data-sheet]','quantities')
+assert.match(await ev('dialog.innerText'),/Для этой ревизии смета работ не была сохранена/)
+assert.match(await ev('dialog.innerText'),/Кухня/)
+await ev('dialog.close()')
+console.log('PASS downloaded and restored legacy backup with a revision without work prices')
 
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
