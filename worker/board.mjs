@@ -3,9 +3,10 @@ import '../dist/operations.js'
 import { workspace } from './workspace.mjs'
 const reply = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
 class Problem extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 function requireValue(condition, message) {
@@ -432,7 +433,8 @@ export default {
         return await board(request, env)
       } catch (e) {
         if (!e.status) console.error('board operation failed', e.message)
-        return reply({ error: e.status ? e.message : 'Сервис заявок временно недоступен.' }, e.status || 503)
+        const code = e instanceof Problem ? e.code : undefined
+        return reply({ error: e.status ? e.message : 'Сервис заявок временно недоступен.', code }, e.status || 503)
       }
     }
     const file =
@@ -693,8 +695,8 @@ async function threadAction(path, b, user, sql) {
       if (issued.shared_offer !== r.chosen) throw new Problem(403, 'Доступ к плану закрыт.')
       extra.revisionKey = issued.blob.split('/').pop()
       extra.planNumber = issued.previousCount + 1
-      requireValue(b.revisionKey === extra.revisionKey || (!issued.previousCount && !b.revisionKey),
-        'План изменился. Откройте текущую версию и проверьте место замечания.')
+      if (b.revisionKey !== extra.revisionKey && (issued.previousCount || b.revisionKey))
+        throw new Problem(pinOperation ? 409 : 400, 'План изменился. Выберите точку на новом плане.', 'plan_revision_changed')
     }
   }
   const files = b.files || []
@@ -745,7 +747,7 @@ async function threadAction(path, b, user, sql) {
   if (onPlan && !inserted.meta.changes) {
     if (pinOperation && await sql('SELECT id FROM board_events WHERE id=?', eventId).first())
       return reply({ ok: true, replayed: true })
-    throw new Problem(409,'План или доступ изменились. Откройте план заново.')
+    throw new Problem(409, 'План или доступ изменились. Откройте план заново.', 'plan_revision_changed')
   }
   return reply({ ok: true })
 }

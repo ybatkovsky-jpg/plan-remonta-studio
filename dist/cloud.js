@@ -36,7 +36,7 @@ async function requestJson(url, init) {
             ? 'Сервис временно недоступен. Попробуйте позже.'
             : 'Запрос не выполнен. Попробуйте ещё раз.'),
       ),
-      { status: response.status },
+      { status: response.status, code: data.code },
     )
   return data
 }

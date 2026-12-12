@@ -47,7 +47,7 @@ function sharedLegendHtml(text) {
   return html + (opened ? '</ul></details>' : '') + '</div>'
 }
 
-function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend, history = [], canUpdate, planAccess}, pinId) {
+function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend, history = [], canUpdate, planAccess}, pinId, relocate) {
   const closed = planAccess?.shared === false
   const accessControls = planAccess ? '<details class="shared-plan-file"><summary>' +
     (closed ? 'Доступ мастера закрыт' : 'Доступ мастера открыт') + '</summary><p>' +
@@ -63,11 +63,13 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (e.extra.revisionKey ? e.extra.revisionKey === revisionKey : first))
   show(
     'Фото и замечания · ' + r.title,
-    versions + accessControls + (canUpdate ? '<button type="button" class="button" data-next-plan>Передать новую версию</button>' : '') +
+    (relocate ? '<button type="button" class="button" data-pin-cancel>К тексту замечания</button>' :
+      versions + accessControls + (canUpdate ? '<button type="button" class="button" data-next-plan>Передать новую версию</button>' : '')) +
     (revisionTitle ? '<p class="shared-plan-file">' + esc(revisionTitle) + '</p>' : '') +
       (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'&amp;revision='+encodeURIComponent(revisionKey)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
       (closed ? '<p>План доступен только вам. Чтобы передать новую версию или поставить отметку, верните доступ мастеру.</p>' : archived ? '<p><strong>Архивная версия.</strong> Здесь сохранены прежние замечания. Для новой отметки выберите текущую версию.</p>' :
-        '<p>Нажмите на план, чтобы оставить замечание. Разведите два пальца для увеличения. Увеличенный лист можно перемещать пальцем или мышью.</p>') +
+        '<p>' + (relocate ? 'Выберите новое место для замечания.' : 'Нажмите на план, чтобы оставить замечание.') +
+        ' Разведите два пальца для увеличения. Увеличенный лист можно перемещать пальцем или мышью.</p>') +
       '<div class="shared-zoom"><button type="button" data-zoom-out aria-label="Уменьшить план" disabled>−</button>' +
       '<output aria-live="polite">100%</output><button type="button" data-zoom-in aria-label="Увеличить план">+</button>' +
       '<button type="button" data-zoom-reset>Весь лист</button></div>' +
@@ -104,8 +106,9 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
             '</section>',
         )
         .join('') +
-      btn('Типовая схема и её отметки', 'data-typical="' + r.id + '"'),
+      (relocate ? '' : btn('Типовая схема и её отметки', 'data-typical="' + r.id + '"')),
   )
+  if (relocate) dialog.querySelector('[data-pin-cancel]').onclick = relocate.cancel
   const accessButton = dialog.querySelector('[data-plan-access]')
   if (accessButton) accessButton.onclick = async () => {
     accessButton.disabled = true
@@ -122,7 +125,7 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
     try { await pinMap(r, false, picker.value) }
     catch (error) { picker.value = revisionKey; picker.disabled = false; toast(error.message) }
   }
-  if (canUpdate) dialog.querySelector('[data-next-plan]').onclick = () => selectSharedPlan(r, revisionKey)
+  if (canUpdate && !relocate) dialog.querySelector('[data-next-plan]').onclick = () => selectSharedPlan(r, revisionKey)
   const surface = dialog.querySelector('.actual-plan')
   if (archived || closed) {
     surface.removeAttribute('role')
@@ -193,7 +196,8 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
     viewport.scrollTop = drag.top - dy
   }
   surface.onpointerup = surface.onpointercancel = () => { drag = null }
-  const pin = (x, y) => eventForm('pin', r, null, null, { room: '', x, y, map: 'actual', revisionKey })
+  const pin = relocate ? relocate.choose : (x, y) =>
+    eventForm('pin', r, null, null, { room: '', x, y, map: 'actual', revisionKey })
   surface.onclick = (e) => {
     if ((moved || usedPinch && e.pointerType === 'touch') && e.detail) return
     if (e.target.dataset.jump) return dialog.querySelector('#pin-' + e.target.dataset.jump)?.scrollIntoView()

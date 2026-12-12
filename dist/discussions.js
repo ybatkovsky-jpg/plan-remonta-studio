@@ -326,6 +326,7 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
     ? Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
     : null
   let pinUploads = []
+  let needsPinLocation = false
   const owner = requestOwner(r),
     chosen = r.offers?.find((x) => x.id === r.chosen),
     my = market.sent.find((x) => x.id === r.id)
@@ -357,8 +358,10 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
       field(
         'Вложения · PDF, PNG, JPEG, до 6 файлов по 5 МБ',
         input('attachments', 'type="file" multiple accept="application/pdf,image/jpeg,image/png"'),
-      ),
+      ) + (operation ? '<div data-pin-relocate hidden><p>План изменился. Выберите место замечания на новой версии.</p>' +
+        '<button type="button" class="button" data-new-pin-location>Выбрать точку на новом плане</button></div>' : ''),
     async (f) => {
+      if (needsPinLocation) return
       const photo = await photoData(f)
       // Необязательное пояснение к отказу можно пропустить: сам отказ уже доставлен.
       if (
@@ -392,7 +395,17 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
         uploads[index] = uploaded.id
       }
       b.files = uploads.slice(0, attachments.length)
-      const receipt = await boardApi('/event', b)
+      let receipt
+      try {
+        receipt = await boardApi('/event', b)
+      } catch (error) {
+        if (!operation || error.code !== 'plan_revision_changed' || !form.isConnected) throw error
+        needsPinLocation = true
+        form.querySelector('[data-pin-relocate]').hidden = false
+        form.querySelector('button.primary').style.display = 'none'
+        form.querySelector('[data-new-pin-location]').focus()
+        return
+      }
       await refreshMarket()
       await refreshBehind()
       thread(requestRecord(r.id))
@@ -401,7 +414,37 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
     },
     'Отправить',
   )
-  if (operation) dialog.querySelector('[name=attachments]').onchange = () => { pinUploads = [] }
+  const form = dialog.querySelector('form')
+  if (operation) {
+    form.querySelector('[name=attachments]').onchange = () => { pinUploads = [] }
+    const relocate = form.querySelector('[data-new-pin-location]')
+    relocate.onclick = async () => {
+      relocate.disabled = true
+      try {
+        const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id))
+        if (!form.isConnected || !dialog.open) return
+        if (!shared.available || shared.planAccess?.shared === false) throw Error('Текущий план недоступен.')
+        // Keep the original form nodes so text, selected files and uploaded IDs survive.
+        const editor = [...dialog.childNodes]
+        const restore = () => dialog.replaceChildren(...editor)
+        actualMap(r, shared, '', {
+          choose(x, y) {
+            location = { ...location, x, y, revisionKey: shared.revisionKey }
+            needsPinLocation = false
+            restore()
+            form.querySelector('[data-pin-relocate]').hidden = true
+            form.querySelector('button.primary').style.removeProperty('display')
+            form.querySelector('[name=note]').focus()
+          },
+          cancel() { restore(); relocate.focus() },
+        })
+      } catch (error) {
+        toast(error.message)
+      } finally {
+        relocate.disabled = false
+      }
+    }
+  }
 }
 async function pinMap(r, typical = false, revision = '', pinId = '') {
   const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id) + (revision ? '&revision=' + encodeURIComponent(revision) : ''))

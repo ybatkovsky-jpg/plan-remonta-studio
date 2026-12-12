@@ -448,6 +448,58 @@ console.log('PASS offline plan edit persisted locally and reached the server aut
 
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
+
+// Use a separate request so the downloadable phone pilot keeps its original current sheet.
+await api('move-master','board/profile',profileData())
+await api('move-owner','board/publish',requestData({title:'Контроль переноса отметки'}))
+const moveId=(await api('move-master','board')).available.find(row=>row.title==='Контроль переноса отметки').id
+await api('move-master','board/offer',offerData({request:moveId}))
+await api('move-owner','board/accept',{request:moveId,offer:(await api('move-master','board')).sent[0].offer_id})
+const movePath='work/plan?request='+moveId
+const movePlan={request:moveId,data:uploaded.data}
+await api('move-owner','work/plan',{...movePlan,revisionTitle:'До переноса'})
+const moveBefore=await api('move-owner',movePath)
+await signin('move-master')
+await ev('pinMap('+JSON.stringify({id:moveId,title:'Контроль переноса отметки'})+')')
+await ev('document.querySelector(".actual-plan").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))')
+await choose('dialog [name=room]','Кухня')
+await choose('dialog [name=note]','Сверить положение окна')
+const moveRoot=(await call('DOM.getDocument')).root.nodeId
+const moveFile=(await call('DOM.querySelector',{nodeId:moveRoot,selector:'dialog [name=attachments]'})).nodeId
+await call('DOM.setFileInputFiles',{nodeId:moveFile,files:[photoPath]})
+await api('move-owner','work/plan',{...movePlan,previousRevision:moveBefore.revisionKey,revisionTitle:'После переноса'})
+const moveAfter=await api('move-owner',movePath)
+await click('dialog form > button.primary')
+await waitFor('document.querySelector("[data-pin-relocate]")?.hidden === false','No way to relocate a stale pin')
+assert.equal(await ev('getComputedStyle(dialog.querySelector("form > button.primary")).display'),'none')
+await click('[data-new-pin-location]')
+await waitFor('Boolean(document.querySelector("[data-pin-cancel]"))','Current sheet did not open')
+assert.match(await ev('dialog.innerText'),/После переноса/)
+await click('[data-pin-cancel]')
+assert.equal(await ev('dialog.querySelector("[name=note]").value'),'Сверить положение окна')
+await click('[data-new-pin-location]')
+await waitFor('Boolean(document.querySelector("[data-pin-cancel]"))','Could not reopen the current sheet')
+await ev(`(async () => {
+  const image = dialog.querySelector('.actual-plan img')
+  await image.decode()
+  const box = image.getBoundingClientRect()
+  image.dispatchEvent(new MouseEvent('click', { bubbles:true,
+    clientX:box.left + box.width * .28, clientY:box.top + box.height * .6 }))
+})()`)
+assert.equal(await ev('dialog.querySelector("[name=room]").value'),'Кухня')
+assert.equal(await ev('dialog.querySelector("[name=note]").value'),'Сверить положение окна')
+assert.equal(await ev('dialog.querySelector("[name=attachments]").files[0].name'),'survey-photo.png')
+assert.notEqual(await ev('getComputedStyle(dialog.querySelector("form > button.primary")).display'),'none')
+await click('dialog form > button.primary')
+await waitFor(showingThread+' && dialog.innerText.includes("Сверить положение окна")','Relocated pin did not send')
+const moved=(await api('move-owner','board')).events.filter(e=>e.request_id===moveId && e.kind==='pin')
+assert.equal(moved.length,1)
+assert.equal(moved[0].extra.revisionKey,moveAfter.revisionKey)
+assert.ok(Math.abs(moved[0].extra.x-.28)<.015 && Math.abs(moved[0].extra.y-.6)<.015)
+assert.equal(moved[0].extra.files[0].name,'survey-photo.png')
+assert.equal(moved[0].note,'Сверить положение окна')
+console.log('PASS replaced plan: form text and photo survived choosing a new coordinate, one pin on the new revision')
+await signin('owner')
 assert.deepEqual(errors,[])
 console.log('PASS mobile master, opt-out='+optOut+', outsider 403, revision only')
 if(preview){

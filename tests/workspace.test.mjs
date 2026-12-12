@@ -160,7 +160,9 @@ test('повтор отправки отметки после смены рев�
   assert.deepEqual(responses.map(response => response.status), [200, 200])
   assert.equal((await call('work/plan', 'customer', { request, data, previousRevision: revisionKey })).status, 200)
   await expect(await send(), 200, { ok: true, replayed: true })
-  assert.equal((await send({ ...body, operation: 'b'.repeat(32) })).status, 400)
+  await expect(await send({ ...body, operation: 'b'.repeat(32) }), 409, {
+    error: 'План изменился. Выберите точку на новом плане.', code: 'plan_revision_changed',
+  })
   const pins = (await board(a, 'm')).events.filter(event => event.request_id === request && event.kind === 'pin')
   assert.equal(pins.length, 1)
   assert.equal(pins[0].extra.revisionKey, revisionKey)
