@@ -182,7 +182,8 @@ function eventHtml(e, r, owner, onPlan = false) {
     esc(detailText(e)) +
     '</small>' +
     (!onPlan && e.kind === 'pin' && e.extra.map === 'actual' && e.extra.revisionKey
-      ? btn('Открыть план №' + esc(e.extra.planNumber || 1), 'data-map="' + esc(r.id) + '" data-map-version="' + esc(e.extra.revisionKey) + '"')
+      ? btn('Показать отметку · план №' + esc(e.extra.planNumber || 1),
+        'data-map="' + esc(r.id) + '" data-map-version="' + esc(e.extra.revisionKey) + '" data-map-pin="' + esc(e.id) + '"')
       : '') +
     (e.has_photo
       ? '<img loading="lazy" class="discussion-photo" alt="Фото к записи" src="/api/board/photo?id=' +
@@ -391,9 +392,9 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
     'Отправить',
   )
 }
-async function pinMap(r, typical = false, revision = '') {
+async function pinMap(r, typical = false, revision = '', pinId = '') {
   const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id) + (revision ? '&revision=' + encodeURIComponent(revision) : ''))
-  if (shared.available && !typical) return actualMap(r, shared)
+  if (shared.available && !typical) return actualMap(r, shared, pinId)
   if (!shared.available && r.status === 'done') return toast('По этой заявке план не передавался.')
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map !== 'actual')
   show(
@@ -672,7 +673,7 @@ document.addEventListener('click', async (e) => {
     }
     if (d.compare) return compareBids(r)
     if (d.thread) return thread(r)
-    if (d.map) return await pinMap(r, false, d.mapVersion)
+    if (d.map) return await pinMap(r, false, d.mapVersion, d.mapPin)
     if (d.event) return eventForm(d.event, r, d.peer, d.pin)
     el.disabled = true
     let declined = null

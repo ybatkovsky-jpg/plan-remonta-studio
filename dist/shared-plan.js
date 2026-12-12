@@ -47,7 +47,7 @@ function sharedLegendHtml(text) {
   return html + (opened ? '</ul></details>' : '') + '</div>'
 }
 
-function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend, history = [], canUpdate, planAccess}) {
+function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend, history = [], canUpdate, planAccess}, pinId) {
   const closed = planAccess?.shared === false
   const accessControls = planAccess ? '<details class="shared-plan-file"><summary>' +
     (closed ? 'Доступ мастера закрыт' : 'Доступ мастера открыт') + '</summary><p>' +
@@ -77,9 +77,9 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
       markers
         .map(
           (e, i) =>
-            '<button data-jump="' +
-            e.id +
-            '" style="left:' +
+            '<button type="button" aria-label="Замечание ' + (i + 1) + '" data-jump="' +
+            esc(e.id) +
+            '"' + (e.id === pinId ? ' aria-current="location"' : '') + ' style="left:' +
             100 * e.extra.x +
             '%;top:' +
             100 * e.extra.y +
@@ -177,6 +177,17 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
       e.preventDefault()
       pin(0.5, 0.5)
     }
+  }
+  const activeMarker = surface.querySelector('[aria-current="location"]')
+  if (activeMarker) {
+    const image = surface.querySelector('img')
+    const locate = () => {
+      if (!activeMarker.isConnected || !dialog.open) return
+      activeMarker.focus({ preventScroll: true })
+      activeMarker.scrollIntoView({ block: 'center', inline: 'nearest' })
+    }
+    if (image.complete) locate()
+    else image.addEventListener('load', locate, { once: true })
   }
 }
 function selectSharedPlan(r, previousRevision = '') {

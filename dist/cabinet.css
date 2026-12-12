@@ -899,6 +899,11 @@ dialog #trace {
   min-width: 2rem;
   height: 2rem;
 }
+.actual-plan button[aria-current="location"] {
+  outline: 2px solid #fff;
+  box-shadow: 0 0 0 4px #913b24;
+  z-index: 1;
+}
 
 /* Подпись области работ у отметки в списке видов работ */
 .check small {
