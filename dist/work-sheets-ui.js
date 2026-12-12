@@ -297,10 +297,15 @@ function openWorkSheets() {
     const kind=choice('Предмет',catalog.map(r=>[r[0],r[0]]),defaults.name)
     const width=control('Ширина, м','number',defaults.w,{step:'any',min:'0.01'})
     const depth=control('Глубина, м','number',defaults.d,{step:'any',min:'0.01'})
-    const height=control(sheet==='furniture'?'Высота, м':'Отметка от пола, м','number',defaults.height,{step:'any',min:'0'})
+    const heightLabel=()=>sheet==='furniture'||plumbingModels.has(kind.value)?'Высота, м':'Отметка от пола, м'
+    const height=control(heightLabel(),'number',defaults.height,{step:'any',min:'0'})
     const angle=control('Поворот, °','number',defaults.angle,{step:'any'})
     const group=control('Группа / обозначение','text',defaults.group,{maxLength:60})
-    kind.onchange=()=>{const v=catalog.find(r=>r[0]===kind.value);width.value=v[1];depth.value=v[2];height.value=v[3]}
+    kind.onchange=()=>{
+      const v=catalog.find(r=>r[0]===kind.value)
+      width.value=v[1];depth.value=v[2];height.value=v[3]
+      height.parentElement.firstChild.textContent=heightLabel()
+    }
     function read(){
       const w=width.valueAsNumber,d=depth.valueAsNumber,z=height.valueAsNumber,a=angle.valueAsNumber
       if(!(w>0&&w<=20&&d>0&&d<=20&&z>=0&&z<=room().height&&Number.isFinite(a)))throw Error('Проверьте габариты, поворот и высоту относительно потолка.')
@@ -308,7 +313,7 @@ function openWorkSheets() {
     }
     const put=(point)=>{
       const data=read()
-      const wallBound=sheet!=='furniture'&&!['Светильник','Ванна','Раковина'].includes(data.name)
+      const wallBound=sheet!=='furniture'&&data.name!=='Светильник'&&!plumbingModels.has(data.name)
       const anchor=locateSheetItem(room(),point,wallBound)
       const {issue}=sheetFixturePlacement(plan,{...data,...anchor})
       if(issue)throw Error('Выберите другое место · '+issue+'.')

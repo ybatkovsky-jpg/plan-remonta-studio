@@ -73,11 +73,16 @@ function room3DGeometry(plan,room){
   })
   return {ring,panels}
 }
-// Original models assembled from prisms in normalized furniture coordinates.
+// Original models assembled from prisms in normalized coordinates.
 // Each item's plan dimensions, height and rotation set the actual model bounds.
-function furnitureModelParts(name) {
+function fixtureModelParts(name) {
   const part=(x1,y1,z1,x2,y2,z2,color)=>({x1,y1,z1,x2,y2,z2,color})
   const wood='#a27c58', dark='#635448', fabric='#7e9c92', light='#b8cec5', linen='#f6efdb'
+  const ceramic='#fafbfc', basin='#ccdce2'
+  const rim=(bottom,z,inset)=>[
+    part(0,0,bottom,1,inset,z,ceramic),part(0,1-inset,bottom,1,1,z,ceramic),
+    part(0,inset,bottom,inset,1-inset,z,ceramic),part(1-inset,inset,bottom,1,1-inset,z,ceramic),
+  ]
   switch(name){
     case 'Стол':
       return [
@@ -103,18 +108,31 @@ function furnitureModelParts(name) {
         part(.015,.95,.07,.49,1,.975,'#c7a781'),part(.51,.95,.07,.985,1,.975,'#c7a781'),
         part(.43,.98,.44,.465,1,.59,dark),part(.535,.98,.44,.57,1,.59,dark),
       ]
+    case 'Ванна':
+      return [part(0,0,0,1,1,.43,basin),...rim(.43,1,.12)]
+    case 'Душевой поддон':
+      return [part(0,0,0,1,1,.5,basin),...rim(.5,1,.08)]
+    case 'Раковина':
+      return [part(.32,.23,0,.68,.77,.78,ceramic),part(0,0,.78,1,1,.86,basin),...rim(.86,1,.15)]
+    case 'Унитаз':
+      return [
+        part(.19,.28,0,.81,.87,.58,ceramic),part(0,0,.34,1,.26,1,ceramic),
+        part(0,.26,.4,1,1,.64,basin),
+        part(0,.26,.64,1,.37,.7,ceramic),part(0,.87,.64,1,1,.7,ceramic),
+        part(0,.37,.64,.15,.87,.7,ceramic),part(.85,.37,.64,1,.87,.7,ceramic),
+      ]
     default:
       return [part(0,0,0,1,1,1,light)]
   }
 }
 
-function furnitureModelFaces(item, center) {
+function fixtureModelFaces(item, center) {
   const angle=item.angle*Math.PI/180, cos=Math.cos(angle), sin=Math.sin(angle)
   const point=(u,v,z)=>{
     const x=(u-.5)*item.w, y=(v-.5)*item.d
     return [center.x+x*cos-y*sin,center.y+x*sin+y*cos,z*item.height]
   }
-  return furnitureModelParts(item.name).flatMap(({x1,y1,z1,x2,y2,z2,color})=>{
+  return fixtureModelParts(item.name).flatMap(({x1,y1,z1,x2,y2,z2,color})=>{
     const corners=[[x1,y1],[x2,y1],[x2,y2],[x1,y2]]
     const top=corners.map(([x,y])=>point(x,y,z2))
     const sides=corners.map(([x,y],i)=>{
@@ -166,7 +184,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       camera={x:(hits[0]+hits[1])/2,y}
     }
     const eye=Math.min(1.6,room.height*.65)
-    function face(points,fill,zone){
+    function face(points,fill,zone,fixture){
       if(interior){
         const local=points.map(([x,y,z])=>[(x-camera.x)*cos-(y-camera.y)*sin,eye-z,(x-camera.x)*sin+(y-camera.y)*cos])
         const clipped=[]
@@ -177,11 +195,11 @@ function drawSheet3D(stage,plan,roomId,editable=false){
             const t=(near-p[2])/(q[2]-p[2]);clipped.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t,near])
           }
         })
-        if(clipped.length>=3)faces.push({projected:clipped.map(([x,y,z])=>[x/z,y/z]),fill,zone,depth:-clipped.reduce((n,p)=>n+p[2],0)/clipped.length})
+        if(clipped.length>=3)faces.push({projected:clipped.map(([x,y,z])=>[x/z,y/z]),fill,zone,fixture,depth:-clipped.reduce((n,p)=>n+p[2],0)/clipped.length})
         return
       }
       const projected=points.map(([x,y,z])=>[x*cos-y*sin,(x*sin+y*cos)*.52-z*.85,(x*sin+y*cos)*.85+z*.52])
-      faces.push({projected,fill,zone,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
+      faces.push({projected,fill,zone,fixture,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
     }
     const surfaces=interior?['floor','ceiling']:['floor']
     for(const surface of surfaces){
@@ -218,9 +236,10 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     }
     for(const panel of panels)wallPanels(panel.start,panel.end,panel.cuts)
     for(const f of plan.fixtures||[]){
+      if(f.room!==room.id || f.sheet!=='furniture' && !(f.sheet==='water' && plumbingModels.has(f.name)))continue
       const p=sheetPosition(plan,f)
-      if(!p||f.sheet!=='furniture'||f.room!==room.id)continue
-      for(const panel of furnitureModelFaces(f,p))face(panel.points,panel.color)
+      if(!p)continue
+      for(const panel of fixtureModelFaces(f,p))face(panel.points,panel.color,null,f.id)
     }
     const coords=faces.flatMap(f=>f.projected),xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1])
     const x=Math.min(...xs),y=Math.min(...ys)
@@ -229,6 +248,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     for(const f of [...backgrounds,...faces.sort((a,b)=>a.depth-b.depth)]){
       const attributes={points:f.projected.map(p=>p.slice(0,2).join(',')).join(' '),fill:f.fill,stroke:'#58675c','stroke-width':.016}
       if(f.zone)attributes['data-finish-zone']=f.zone
+      if(f.fixture)attributes['data-3d-fixture']=f.fixture
       plannerSvg(svg,'polygon',attributes)
     }
   }
