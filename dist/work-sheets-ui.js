@@ -327,15 +327,25 @@ function openWorkSheets() {
     return put
   }
   function finishFields(svg){
-    const item=plan.materials.find(m=>m.id===selected && m.room===roomId)
-    let areaBox=item?.areaBox||null, first=null, drawingZone=false
+    const item=plan.materials.find(m=>m.id===selected)
+    const moving=item && item.room!==roomId
+    let needsZone=Boolean(moving && item.areaBox)
+    let areaBox=moving?null:item?.areaBox||null, first=null, drawingZone=false
+    if(moving){
+      const note=document.createElement('p')
+      note.textContent='Материал «'+item.name+'» будет перенесён в помещение «'+room().name+'» после применения изменений.'
+      tools.append(note)
+    }
     const surface=choice('Поверхность',Object.entries(sheetSurfaces),item?.surface||'floor')
     const doors=plan.openings.filter(o=>o.kind==='door' && plannerSharesWall(room(),{node:o.from},{node:o.to}) &&
       !plan.materials.some(m=>m!==item && m.surface==='threshold' && m.opening===o.id))
-    const doorField=choice('Дверной проём',doors.map(o=>[o.id,'П'+(plan.openings.indexOf(o)+1)+' · '+o.w+' м']),item?.opening||doors[0]?.id||'')
+    const doorOptions=doors.map(o=>[o.id,'П'+(plan.openings.indexOf(o)+1)+' · '+o.w+' м'])
+    const chooseNewDoor=Boolean(item && (moving || (item.opening && !doors.some(o=>o.id===item.opening))))
+    if(chooseNewDoor)doorOptions.unshift(['','Выберите дверь'])
+    const doorField=choice('Дверной проём',doorOptions,chooseNewDoor?'':item?.opening||doors[0]?.id||'')
     doorField.parentElement.hidden=true
     const name=control('Материал','text',item?.name||'',{maxLength:80})
-    const zone=control('Объём зоны (пусто — вся поверхность)','number',item?.zone||'',{min:'0.001',step:'any'})
+    const zone=control('Объём зоны (пусто — вся поверхность)','number',needsZone?'':item?.zone||'',{min:'0.001',step:'any'})
     const usage=control('Расход материала на м² или м','number',item?.usage??1,{min:'0.001',step:'any'})
     const waste=control('Запас, %','number',item?.waste??0,{min:'0',step:'any'})
     const pack=control('Количество в упаковке','number',item?.pack??1,{min:'0.001',step:'any'})
@@ -346,7 +356,7 @@ function openWorkSheets() {
       doorField.parentElement.hidden=!threshold
       zone.parentElement.hidden=threshold
       drawZone.hidden=!['floor','ceiling'].includes(surface.value)
-      clearZone.hidden=!areaBox
+      clearZone.hidden=!(areaBox || needsZone && !drawZone.hidden)
       if(threshold&&!doors.length)report('В этой комнате нет двери без назначенного порога.')
     }
     surface.onchange=()=>{resetBox();showBasis()}
@@ -356,7 +366,10 @@ function openWorkSheets() {
       svg.querySelector('[data-zone-preview]')?.remove()
       drawingZone=true;report('Щёлкните по двум противоположным углам прямоугольной зоны внутри выбранной комнаты.')
     })
-    const clearZone=action('Убрать разметку зоны',()=>{resetBox();showBasis();zone.focus()})
+    const clearZone=action(needsZone?'Задать объём без разметки':'Убрать разметку зоны',()=>{
+      needsZone=false
+      resetBox();showBasis();zone.focus()
+    })
     if(areaBox){
       zone.readOnly=true
       zone.value=rnd(areaBox.w*areaBox.d)
@@ -369,7 +382,7 @@ function openWorkSheets() {
       const origin=room().points[0],x=Math.min(first.x,p.x),y=Math.min(first.y,p.y)
       const box={from:origin.node,dx:x-origin.x,dy:y-origin.y,w:Math.abs(first.x-p.x),d:Math.abs(first.y-p.y)}
       if(box.w*box.d<.001 || !sheetAreaBox(room(),box,plan.wallWidths,plan.wallSides)){first=null;drawingZone=false;svg.querySelector('[data-zone-preview]')?.remove();report('Зона должна целиком помещаться внутри чистового контура. Отметьте углы заново.');return}
-      resetBox();areaBox=box;zone.value=rnd(box.w*box.d);zone.readOnly=true
+      resetBox();areaBox=box;needsZone=false;zone.value=rnd(box.w*box.d);zone.readOnly=true
       plannerSvg(svg,'rect',{x,y,width:box.w,height:box.d,fill:'#b7d5c1','fill-opacity':.6,stroke:'#557d64','stroke-width':.025,'data-zone-preview':''})
       clearZone.hidden=false
       report(item?'Зона измерена. Нажмите «Применить изменения».':'Зона измерена. Укажите материал и нажмите «Добавить материал».')
@@ -379,6 +392,8 @@ function openWorkSheets() {
       const values=[usage,waste,pack,price].map(i=>i.valueAsNumber)
       const area=zone.value?zone.valueAsNumber:0
       const threshold=surface.value==='threshold'
+      if(needsZone && ['floor','ceiling'].includes(surface.value))
+        throw Error('Разметьте зону в новом помещении или выберите «Задать объём без разметки».')
       if(threshold&&!doors.some(o=>o.id===doorField.value))throw Error('Для порога выберите свободный дверной проём.')
       if(areaBox && !sheetAreaBox(room(),areaBox,plan.wallWidths,plan.wallSides))
         throw Error('Разметьте зону заново. Она должна целиком помещаться внутри чистового контура.')
@@ -393,6 +408,11 @@ function openWorkSheets() {
       report(item?'Материал обновлён.':'Материал добавлен.')
     })
     if(item)action('Отмена',()=>{selected='';report('');render()})
+    if(moving)action('Удалить · '+item.name,()=>{
+      plan.materials=plan.materials.filter(m=>m!==item)
+      selected=''
+      render()
+    })
     for(const m of plan.materials.filter(m=>m.room===roomId)){
       action('Изменить · '+m.name,()=>{selected=m.id;report('');render();tools.querySelector('input[type=text]')?.focus()})
       action('Удалить · '+m.name,()=>{
@@ -416,15 +436,31 @@ function openWorkSheets() {
     for(const entry of issues){
       const row=document.createElement('li')
       const label=[sheetNames[entry.sheet],entry.roomName,entry.label,entry.issue].join(' · ')
-      if(archive)row.textContent=label
-      else action(label,()=>{
+      function openIssue(destination){
         sheet=entry.sheet
         get('[data-sheet]').value=sheet
-        if(rooms().some(room=>room.id===entry.room))roomId=entry.room
-        selected=sheetCatalog[sheet] || sheet==='finish'?entry.id:''
+        roomId=destination
+        selected=entry.id
+        report('')
         render()
         tools.scrollIntoView({block:'nearest'})
-      },row)
+      }
+      if(archive)row.textContent=label
+      else if(rooms().some(room=>room.id===entry.room)){
+        action(label,()=>openIssue(entry.room),row)
+      }else{
+        const description=document.createElement('p')
+        description.textContent=label
+        const destination=document.createElement('select')
+        const picker=document.createElement('label')
+        picker.textContent='Перенести в помещение'
+        selectOptions(destination,[['','Выберите помещение'],...rooms().map(room=>[room.id,room.name])],'')
+        picker.append(destination)
+        row.append(description,picker)
+        const move=action('Открыть для переноса',()=>openIssue(destination.value),row)
+        move.disabled=true
+        destination.onchange=()=>{move.disabled=!destination.value}
+      }
       list.append(row)
     }
     details.append(list);region.append(details)
