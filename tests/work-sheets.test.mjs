@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -535,4 +535,20 @@ test('таблицы выгрузки указывают обе ревизии �
   assert.deepEqual(Array.from(total.rows[0].slice(1)),[1000,1440,440])
   assert.deepEqual(Array.from(detail.rows[0].slice(-7)),[10,12,100,120,1000,1440,440])
   assert.equal(model.estimateComparisonTables([first],[first],'Ревизия 1','Ревизия 2').length,1)
+})
+
+test('сравнение материалов учитывает упаковки, старую цену и потерю привязки',()=>{
+  const base=survey(), current=survey()
+  const tile={id:'tile',room:'room',surface:'floor',name:'Плитка',zone:0,usage:1,waste:10,pack:1.5,price:800}
+  base.materials=[tile]
+  current.materials=[{...tile,pack:2,price:900}]
+  const tables=()=>model.materialComparisonTables(base,current,'Первая','Вторая')
+  const [total,detail]=tables()
+  assert.deepEqual(Array.from(total.rows[0]),['Материалы, ₽',7200,6300,-900])
+  assert.deepEqual(Array.from(detail.rows[0].slice(5)),[12,12,9,7,800,900,7200,6300,-900])
+  current.materials[0].areaBox={from:'lost',dx:0,dy:0,w:1,d:1}
+  const [withIssue,changed]=tables()
+  assert.deepEqual(Array.from(withIssue.rows[1]),['Позиций без привязки',0,1,1])
+  assert.equal(changed.rows[0][0],'Требуется привязка')
+  assert.equal(changed.rows[0].at(-1),-7200)
 })

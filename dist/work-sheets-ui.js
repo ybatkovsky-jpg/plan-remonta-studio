@@ -79,6 +79,48 @@ function estimateComparisonTables(previous,current,previousTitle,currentTitle){
   return tables
 }
 
+function materialComparisonTables(previousPlan,currentPlan,previousTitle,currentTitle){
+  const before=materialLines(previousPlan), after=materialLines(currentPlan)
+  if(!before.length && !after.length)return []
+  const beforeTotal=rnd(before.reduce((sum,row)=>sum+row.sum,0))
+  const afterTotal=rnd(after.reduce((sum,row)=>sum+row.sum,0))
+  const totals={name:'Сравнение материалов',headers:['Итог закупки',previousTitle,currentTitle,'Разница'],rows:[
+    ['Материалы, ₽',beforeTotal,afterTotal,rnd(afterTotal-beforeTotal)],
+    ['Позиций без привязки',before.filter(row=>row.issue).length,after.filter(row=>row.issue).length,
+      after.filter(row=>row.issue).length-before.filter(row=>row.issue).length],
+  ]}
+  const repeated=new Set()
+  for(const rows of [before,after]){
+    const seen=new Set()
+    for(const row of rows){
+      if(seen.has(row.id))repeated.add(row.id)
+      seen.add(row.id)
+    }
+  }
+  const byId=rows=>new Map(rows.map(row=>[repeated.has(row.id)?Symbol(row.id):row.id,row]))
+  const prior=byId(before),next=byId(after)
+  const lines=[]
+  for(const id of new Set([...prior.keys(),...next.keys()])){
+    const old=prior.get(id), current=next.get(id), item=current||old
+    if(old && current && ['name','label','surface','qty','usage','waste','pack','packs','price','sum','issue']
+      .every(key=>old[key]===current[key]))continue
+    const unit=['baseboard','threshold'].includes(item.surface)?'м':'м²'
+    const inputs=[['usage','расход'],['waste','запас'],['pack','размер упаковки']]
+    const changedInputs=old && current?inputs.filter(([key])=>old[key]!==current[key]).map(([,label])=>label):[]
+    const status=typeof id==='symbol'?'Повторяющийся ID':!old?'Добавлено':!current?'Убрано':
+      current.issue?'Требуется привязка':old.issue?'Привязка восстановлена':
+      changedInputs.length?'Изменено · '+changedInputs.join(', '):'Изменено'
+    const label=(key)=>old && current && old[key]!==current[key]?old[key]+' → '+current[key]:item[key]
+    lines.push([status,label('label'),sheetSurfaces[item.surface],label('name'),unit,
+      old?.qty,current?.qty,old?.packs,current?.packs,old?.price,current?.price,old?.sum,current?.sum,
+      rnd((current?.sum??0)-(old?.sum??0))])
+  }
+  if(!lines.length)return [totals]
+  return [totals,{name:'Изменения в материалах',
+    headers:['Статус','Помещение','Поверхность','Материал','Ед.','Объём был','Объём стал','Упак. было',
+      'Упак. стало','Цена была, ₽','Цена стала, ₽','Сумма была, ₽','Сумма стала, ₽','Разница, ₽'],rows:lines}]
+}
+
 function workDataTables(plan, workRows) {
   const mountingPosition=fixtureMountingPositions(plan)
   const materials=materialLines(plan)
@@ -171,11 +213,15 @@ function openWorkSheets() {
   const source=()=>archive?.plan||plan
   const reference=()=>archive?.base||base
   const workRows=()=>archive?(archive.workRows??null):workRowsForProject({...p,apartmentPlan:plan})
-  const comparisonCandidates=()=>archive && !Array.isArray(archive.workRows)?[]:
-    archives.filter(a=>a!==archive && Array.isArray(a.workRows))
+  const comparisonCandidates=()=>archives.filter(a=>a!==archive &&
+    (Array.isArray(a.workRows) || a.plan.materials?.length || source().materials?.length))
   function comparisonTables(current){
     const previous=comparisonCandidates().find(a=>a.id===comparisonId)
-    return previous?estimateComparisonTables(previous.workRows,current,previous.title,archive?.title||'Текущий черновик'):[]
+    if(!previous)return []
+    const currentTitle=archive?.title||'Текущий черновик'
+    const work=Array.isArray(previous.workRows) && Array.isArray(current)
+      ? estimateComparisonTables(previous.workRows,current,previous.title,currentTitle):[]
+    return [...work,...materialComparisonTables(previous.plan,source(),previous.title,currentTitle)]
   }
   const rooms=()=>source().rooms.filter(r=>r.closed)
   const room=()=>rooms().find(r=>r.id===roomId)||rooms()[0]
@@ -370,7 +416,7 @@ function openWorkSheets() {
       const candidates=comparisonCandidates()
       if(candidates.length){
         const label=document.createElement('label')
-        label.textContent='Сравнить работы с ревизией'
+        label.textContent='Сравнить смету с ревизией'
         const select=document.createElement('select')
         selectOptions(select,[['','Без сравнения'],...candidates.map(a=>[a.id,a.title])],comparisonId)
         label.append(select);stage.append(label)
