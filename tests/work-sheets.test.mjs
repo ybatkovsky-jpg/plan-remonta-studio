@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,furnitureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -525,4 +525,14 @@ test('сравнение смет различает объём, ставку и
   assert.deepEqual(Array.from(result.lines.slice(2),r=>r[0]),[
     'Было · повторяющаяся строка','Было · повторяющаяся строка','Стало · повторяющаяся строка',
   ])
+})
+
+test('таблицы выгрузки указывают обе ревизии и сохраняют сумму и разницу числами',()=>{
+  const first=['Работа','Кухня','Обмер','м²',10,100,1000,'Введено вручную']
+  const second=['Работа','Кухня','Обмер','м²',12,120,1440,'Введено вручную']
+  const [total,detail]=model.estimateComparisonTables([first],[second],'Ревизия 1','Ревизия 2')
+  assert.deepEqual(Array.from(total.headers),['Итог по работам','Ревизия 1','Ревизия 2','Разница'])
+  assert.deepEqual(Array.from(total.rows[0].slice(1)),[1000,1440,440])
+  assert.deepEqual(Array.from(detail.rows[0].slice(-7)),[10,12,100,120,1000,1440,440])
+  assert.equal(model.estimateComparisonTables([first],[first],'Ревизия 1','Ревизия 2').length,1)
 })

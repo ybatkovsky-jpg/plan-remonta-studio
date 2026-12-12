@@ -42,7 +42,7 @@ function downloadSheetWorkbook(tables,title){
   link.download=title+'.xlsx'; link.href=URL.createObjectURL(workbookBytes(tables))
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
-function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevations=null){
+function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevations=null,comparison=[]){
   const drawings=new Map()
   for(const id of list){
     if(id==='quantities'||id==='elevation')continue
@@ -91,7 +91,7 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
     add(page,'p',name+' · '+rev+' · Лист '+(i+1)+' из '+list.length)
     add(page,'h2',sheetNames[id])
     if(id==='quantities'){
-      for(const t of workDataTables(plan,workRows)){add(page,'h3',t.name);page.append(sheetTable(t.headers,t.rows))}
+      for(const t of [...comparison,...workDataTables(plan,workRows)]){add(page,'h3',t.name);page.append(sheetTable(t.headers,t.rows))}
     }else if(id==='elevation'){
       for(const r of plan.rooms.filter(r=>r.closed)){
         if(!elevations || elevations.has(r.id))drawElevations(page,plan,r,elevations?.get(r.id))

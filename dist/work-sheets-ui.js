@@ -66,6 +66,19 @@ function estimateComparison(before,after){
   return {before:summary(before),after:summary(after),lines}
 }
 
+function estimateComparisonTables(previous,current,previousTitle,currentTitle){
+  const comparison=estimateComparison(previous,current)
+  const {before,after,lines}=comparison
+  const tables=[{name:'Сравнение смет',headers:['Итог по работам',previousTitle,currentTitle,'Разница'],rows:[
+    ['Работы с указанной ценой, ₽',before[0],after[0],rnd(after[0]-before[0])],
+    ['Строк работ без суммы',before[1],after[1],after[1]-before[1]],
+  ]}]
+  if(lines.length)tables.push({name:'Изменения в работах',
+    headers:['Изменение','Вид работ','Помещение','Операция','Ед.','Объём был','Объём стал','Ставка была, ₽',
+      'Ставка стала, ₽','Сумма была, ₽','Сумма стала, ₽','Разница, ₽'],rows:lines})
+  return tables
+}
+
 function workDataTables(plan, workRows) {
   const mountingPosition=fixtureMountingPositions(plan)
   const materials=materialLines(plan)
@@ -158,6 +171,12 @@ function openWorkSheets() {
   const source=()=>archive?.plan||plan
   const reference=()=>archive?.base||base
   const workRows=()=>archive?(archive.workRows??null):workRowsForProject({...p,apartmentPlan:plan})
+  const comparisonCandidates=()=>archive && !Array.isArray(archive.workRows)?[]:
+    archives.filter(a=>a!==archive && Array.isArray(a.workRows))
+  function comparisonTables(current){
+    const previous=comparisonCandidates().find(a=>a.id===comparisonId)
+    return previous?estimateComparisonTables(previous.workRows,current,previous.title,archive?.title||'Текущий черновик'):[]
+  }
   const rooms=()=>source().rooms.filter(r=>r.closed)
   const room=()=>rooms().find(r=>r.id===roomId)||rooms()[0]
   const html='<section class="work-sheets"><div class="work-controls">'+
@@ -348,9 +367,7 @@ function openWorkSheets() {
     renderPlacementIssues()
     if(sheet==='quantities'){
       const tables=workDataTables(source(),workRows())
-      const works=tables.find(t=>t.name==='Работы')
-      const missingSnapshot=archive && !Array.isArray(archive.workRows)
-      const candidates=missingSnapshot?[]:archives.filter(a=>a!==archive && Array.isArray(a.workRows))
+      const candidates=comparisonCandidates()
       if(candidates.length){
         const label=document.createElement('label')
         label.textContent='Сравнить работы с ревизией'
@@ -358,22 +375,14 @@ function openWorkSheets() {
         selectOptions(select,[['','Без сравнения'],...candidates.map(a=>[a.id,a.title])],comparisonId)
         label.append(select);stage.append(label)
         select.onchange=()=>{comparisonId=select.value;render()}
-        const prior=candidates.find(a=>a.id===comparisonId)
-        if(prior){
-          const comparison=estimateComparison(prior.workRows,works.rows)
-          const heading=document.createElement('h3')
-          heading.textContent=comparison.lines.length?'Изменения в работах':'Состав, объёмы и стоимость работ совпадают'
-          const nextTitle=archive?.title||'Текущий черновик'
-          stage.append(heading,sheetTable(['Итог по работам',prior.title,nextTitle,'Разница'],[
-            ['Работы с указанной ценой, ₽',comparison.before[0],comparison.after[0],rnd(comparison.after[0]-comparison.before[0])],
-            ['Строк работ без суммы',comparison.before[1],comparison.after[1],comparison.after[1]-comparison.before[1]],
-          ]))
-          if(comparison.lines.length)stage.append(sheetTable(
-            ['Изменение',...works.headers.slice(0,4),'Объём был','Объём стал','Ставка была, ₽','Ставка стала, ₽',
-             'Сумма была, ₽','Сумма стала, ₽','Разница, ₽'],comparison.lines))
-        }
       }
-      for(const t of tables){
+      const comparison=comparisonTables(workRows())
+      if(comparison.length){
+        const note=document.createElement('p')
+        note.textContent='Сравнение входит в XLSX и в PDF, если выбран лист ведомости и сметы.'
+        stage.append(note)
+      }
+      for(const t of [...comparison,...tables]){
         const h=document.createElement('h3');h.textContent=t.name;stage.append(h,sheetTable(t.headers,t.rows))
       }
       return
@@ -431,7 +440,11 @@ function openWorkSheets() {
     report((issues?'В ревизии есть позиции без привязки — '+issues+'. ':'Ревизия подготовлена. ')+
       'Нажмите «Сохранить листы», чтобы оставить её в проекте.')
   }
-  get('[data-xlsx]').onclick=()=>downloadSheetWorkbook(workDataTables(source(),workRows()),p.name+' — '+(archive?.title||variantName))
+  get('[data-xlsx]').onclick=()=>{
+    const rows=workRows()
+    downloadSheetWorkbook([...comparisonTables(rows),...workDataTables(source(),rows)],
+      p.name+' — '+(archive?.title||variantName))
+  }
   const options=get('[data-album-options]')
   let pickerSource
   function refreshElevationPicker(){
@@ -492,7 +505,9 @@ function openWorkSheets() {
         elevations.get(roomId).add(c.value)
       }
       if(list.includes('elevation')&&!elevations.size){error.textContent='Выберите хотя бы одну стену для развёрток.';details.open=true;return}
-      try{printSheetAlbum(p.name,archive?.title||variantName+' · Черновик',archive?.date||new Date().toISOString(),source(),reference(),workRows(),list,Number(scale.value),elevations)}
+      const rows=workRows()
+      try{printSheetAlbum(p.name,archive?.title||variantName+' · Черновик',archive?.date||new Date().toISOString(),
+        source(),reference(),rows,list,Number(scale.value),elevations,comparisonTables(rows))}
       catch(e){error.textContent=e.message}
     },options)
     options.append(error)
