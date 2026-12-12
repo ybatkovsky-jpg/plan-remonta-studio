@@ -67,13 +67,21 @@ function volumesForm(jid) {
     },
   )
 }
+function ratesFor(makerId) {
+  const serverRates = makerId === state.user.id ? market.rates : null
+  // The server returns the whole card. A missing rate on it may have been cleared on another device.
+  return serverRates ?? state.rateCards?.[makerId] ?? {}
+}
 async function ratesForm() {
   const id = state.user.id
   state.rateCards ||= {}
-  let rates = { ...(state.rateCards[id] || {}) }
+  let rates = { ...ratesFor(id) }
   try {
     const data = await boardApi()
-    rates = { ...rates, ...data.rates }
+    if (data.rates) {
+      market.rates = data.rates
+      rates = { ...data.rates }
+    }
   } catch {}
   const provider = state.providers.find((m) => m.id === id),
     skills = provider?.skills || []
@@ -121,7 +129,7 @@ async function ratesForm() {
   )
 }
 function estimateFields(rows, trade, old = [], makerId = state.user.id) {
-  const rates = { ...(state.rateCards?.[makerId] || {}), ...(makerId === state.user.id ? market.rates || {} : {}) }
+  const rates = ratesFor(makerId)
   return (
     '<div class="estimate"><h3>Смета по операциям</h3>' +
     rows

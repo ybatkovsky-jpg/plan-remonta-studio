@@ -479,6 +479,45 @@ assert.match(await ev('dialog.innerText'),/Кухня/)
 await ev('dialog.close()')
 console.log('PASS downloaded and restored legacy backup with a revision without work prices')
 
+const originalRates=(await api('owner','board')).rates
+await api('owner','board/rates',{rates:{'1:2':12500}})
+await ev(`(() => {
+  project().jobs = [{id:'rate-qa',trade:1,rooms:['Кухня'],req:[],volumes:{2:10}}]
+  state.rateCards ||= {}
+  state.rateCards[state.user.id] = {'1:2':12500}
+})()`)
+await ev('refreshMarket()')
+await ev('openWorkSheets()')
+await choose('[data-sheet]','quantities')
+const laminateRow='Array.from(dialog.querySelectorAll("tr")).find(row=>row.cells[2]?.textContent==="Уложить ламинат")'
+const laminatePrice='Array.from(('+laminateRow+').cells).slice(4,7).map(cell=>cell.textContent)'
+assert.deepEqual(await ev(laminatePrice),['10','125','1250'])
+await click('[data-issue]')
+const ratedRevision=await ev('document.querySelector("[data-archive]").value')
+assert.ok(ratedRevision)
+await click('dialog form > button.primary')
+await waitFor('!dialog.open && project().issuedAlbums.at(-1)?.id === '+JSON.stringify(ratedRevision),'Could not save priced revision')
+
+await api('owner','board/rates',{rates:{}})
+await ev('refreshMarket()')
+assert.deepEqual(await ev(`(() => {
+  const rows = [{label:'Уложить ламинат',unit:'м²',qty:10,rateKey:'1:2'}]
+  return [[],[{rate:12500}]].map(prior => {
+    const form = document.createElement('template')
+    form.innerHTML = estimateFields(rows,1,prior)
+    return form.content.querySelector('[name=rate0]').value
+  })
+})()`),['','125'])
+await ev('openWorkSheets()')
+await choose('[data-sheet]','quantities')
+assert.deepEqual(await ev(laminatePrice),['10','—','—'])
+await choose('[data-archive]',ratedRevision)
+assert.deepEqual(await ev(laminatePrice),['10','125','1250'])
+await ev('dialog.close(); delete state.rateCards[state.user.id]')
+await api('owner','board/rates',{rates:originalRates})
+await ev('refreshMarket()')
+console.log('PASS deleted server rate disappeared from draft, issued estimate kept 1250 for 10 m2')
+
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
 

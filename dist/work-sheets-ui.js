@@ -8,7 +8,7 @@ function sheetTable(headers, rows) {
   return table
 }
 function workRowsForProject(p) {
-  const rates={...(state.rateCards?.[state.user.id]||{}), ...(market.rates||{})}
+  const rates=ratesFor(state.user.id)
   const measured=projectMeasurements(p)
   return p.jobs.flatMap((job)=>jobQuantities(p,job).map((row,i)=>{
     const rate=rates[job.trade+':'+i]
