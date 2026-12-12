@@ -75,13 +75,15 @@ function ratesFor(makerId) {
 async function ratesForm() {
   const id = state.user.id
   state.rateCards ||= {}
-  let rates = { ...ratesFor(id) }
+  let baseRates = { ...ratesFor(id) }, baseVersion = market.rateVersion ?? null, needsReview = false
+  const cents = value => value === '' ? undefined : Math.round(Number(value) * 100)
   try {
     const data = await boardApi()
     if (data.rates) {
       market.rates = data.rates
       market.rateVersion = data.rateVersion
-      rates = { ...data.rates }
+      baseRates = { ...data.rates }
+      baseVersion = data.rateVersion ?? null
     }
   } catch {}
   const provider = state.providers.find((m) => m.id === id),
@@ -104,24 +106,38 @@ async function ratesForm() {
               .map((op, i) =>
                 field(
                   esc(op.label) + ' · ₽/' + op.unit,
-                  numberField('rate:' + t + ':' + i, rates[t + ':' + i] != null ? rates[t + ':' + i] / 100 : '', '0'),
+                  numberField('rate:' + t + ':' + i, baseRates[t + ':' + i] != null ? baseRates[t + ':' + i] / 100 : '', '0'),
                 ),
               )
               .join('') +
             '</details>',
         )
-        .join(''),
+        .join('') +
+      '<div data-rate-review hidden><p role="status" data-rate-message></p><ul data-rate-differences hidden></ul>' +
+      '<div data-rate-refresh><button type="button" class="button">Сверить с текущим прайсом</button></div></div>',
     async (f) => {
+      if (needsReview) return
+      const rates = { ...baseRates }
       for (const [key, value] of f.entries()) {
         if (!key.startsWith('rate:')) continue
         const k = key.slice(5)
         if (value === '') delete rates[k]
-        else rates[k] = Math.round(Number(value) * 100)
+        else rates[k] = cents(value)
       }
       let version
       try {
-        version = (await boardApi('/rates', { rates })).rateVersion
+        version = (await boardApi('/rates', { rates, expectedVersion: baseVersion })).rateVersion
       } catch (e) {
+        if (e.code === 'rate_version_conflict' && form.isConnected) {
+          needsReview = true
+          review.hidden = false
+          refresh.hidden = false
+          details.hidden = true
+          message.textContent = e.message
+          submit.style.display = 'none'
+          reviewButton.focus()
+          return
+        }
         if (e.status !== 401) throw e
       }
       market.rates = { ...rates }
@@ -130,6 +146,44 @@ async function ratesForm() {
       finish('Расценки сохранены')
     },
   )
+  const form = dialog.querySelector('form'), review = form.querySelector('[data-rate-review]')
+  const message = review.querySelector('[data-rate-message]'), details = review.querySelector('[data-rate-differences]')
+  const refresh = review.querySelector('[data-rate-refresh]'), reviewButton = refresh.querySelector('button')
+  const submit = form.querySelector('button.primary')
+  reviewButton.onclick = async () => {
+    reviewButton.disabled = true
+    try {
+      const { rates, rateVersion } = await boardApi()
+      if (!form.isConnected || !dialog.open) return
+      details.replaceChildren()
+      for (const input of form.querySelectorAll('input[name^="rate:"]')) {
+        const key = input.name.slice(5), before = baseRates[key], latest = rates[key], entered = cents(input.value)
+        if (entered === before) input.value = latest == null ? '' : latest / 100
+        else if (latest !== before && entered !== latest) {
+          const item = document.createElement('li')
+          item.textContent = input.closest('label').textContent.trim() + ' · в текущем прайсе ' +
+            (latest == null ? 'ставка удалена' : latest / 100 + ' ₽')
+          details.append(item)
+        }
+      }
+      baseRates = { ...rates }
+      baseVersion = rateVersion
+      market.rates = rates
+      market.rateVersion = rateVersion
+      details.hidden = !details.childElementCount
+      message.textContent = details.hidden ? 'Прайс обновлён. Ваши правки сохранены в форме.' :
+        'Эти ставки изменились на обоих устройствах. В полях остались ваши значения. Проверьте их перед сохранением.'
+      needsReview = false
+      refresh.hidden = true
+      submit.style.removeProperty('display')
+      message.tabIndex = -1
+      message.focus()
+    } catch (error) {
+      toast(error.message)
+    } finally {
+      reviewButton.disabled = false
+    }
+  }
 }
 function estimateFields(rows, trade, old = [], makerId = state.user.id) {
   const rates = ratesFor(makerId)

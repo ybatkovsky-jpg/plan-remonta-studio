@@ -41,6 +41,21 @@ test('версия облачного прайса меняется только
   assert.equal((await board(a, CUSTOMER)).rateVersion, null)
 })
 
+test('одновременные сохранения одной версии прайса не затирают первое', async () => {
+  const a = api({ DB: fakeD1() })
+  const save = (rates, expectedVersion) =>
+    call(worker, { method: 'POST', path: '/api/board/rates', user: MASTER, env: a.env, body: { rates, expectedVersion } })
+  await expect(await save({ '1:2': 12500 }, null), 200, { ok: true, rateVersion: 1 })
+  const cards = [{ '1:2': 13000 }, { '1:2': 14000 }]
+  const responses = await Promise.all(cards.map(rates => save(rates, 1)))
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409])
+  const [winner, loser] = responses[0].status === 200 ? [0, 1] : [1, 0]
+  assert.equal((await responses[loser].json()).code, 'rate_version_conflict')
+  assert.deepEqual((await board(a, MASTER)).rates, cards[winner])
+  await expect(await save(cards[winner], 1), 200, { ok: true, rateVersion: 2 })
+  assert.equal((await save(cards[loser], null)).status, 409)
+})
+
 test('вход обязателен и для чтения, и для записи', async () => {
   const a = api({ DB: fakeD1() })
   await expect(await call(worker, { user: null, env: a.env }), 401, {

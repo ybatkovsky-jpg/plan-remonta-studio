@@ -540,6 +540,33 @@ await api('owner','board/rates',{rates:originalRates})
 await ev('refreshMarket()')
 console.log('PASS archived price version survived live rate removal, backup and exports')
 
+await api('owner','board/rates',{rates:{'1:0':10000,'1:1':20000,'1:2':12500}})
+const originalProviders=await ev('state.providers')
+await ev(`(() => {
+  const provider = {...state.user,skills:[1],city:project().city,periods:[],days:0,rating:0}
+  state.providers = [...state.providers.filter(p=>p.id!==provider.id),provider]
+})()`)
+await ev('ratesForm()')
+await choose('[name="rate:1:0"]','110')
+await choose('[name="rate:1:2"]','135')
+const otherRates={'1:0':10000,'1:2':15000}
+await api('owner','board/rates',{rates:otherRates})
+await click('dialog form > button.primary')
+await waitFor('dialog.querySelector("[data-rate-review]")?.hidden === false','Stale rate card was not rejected')
+assert.deepEqual((await api('owner','board')).rates,otherRates)
+await click('[data-rate-refresh] button')
+await waitFor('dialog.querySelector("[data-rate-refresh]")?.hidden === true','Could not review the current rate card')
+assert.deepEqual(await ev('["1:0","1:1","1:2"].map(key=>dialog.querySelector("form").elements.namedItem("rate:"+key).value)'),
+  ['110','','135'])
+assert.match(await ev('dialog.querySelector("[data-rate-differences]").textContent'),/Уложить ламинат.*150 ₽/)
+await click('dialog form > button.primary')
+await waitFor('!dialog.open','Reviewed rate card did not save')
+assert.deepEqual((await api('owner','board')).rates,{'1:0':11000,'1:2':13500})
+await ev('state.providers = '+JSON.stringify(originalProviders)+'; delete state.rateCards[state.user.id]; save()')
+await api('owner','board/rates',{rates:originalRates})
+await ev('refreshMarket()')
+console.log('PASS two rate editors: remote deletion and local edits survived explicit conflict review')
+
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
 

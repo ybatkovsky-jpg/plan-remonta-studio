@@ -169,16 +169,26 @@ async function board(request, env) {
         ),
       'Некорректные расценки.',
     )
+    const guarded = Object.hasOwn(b, 'expectedVersion')
+    const expected = b.expectedVersion
+    requireValue(!guarded || expected === null || Number.isSafeInteger(expected) && expected > 0, 'Проверьте версию прайса.')
     await checkLimit('rates')
     const rates = Object.fromEntries(Object.keys(b.rates).sort().map(key => [key, b.rates[key]]))
-    const { version } = await sql(
-      'INSERT INTO board_rates(account,rates) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET rates=excluded.rates,' +
-        'version=board_rates.version+(board_rates.rates<>excluded.rates) RETURNING version',
+    const saved = await sql(
+      'INSERT INTO board_rates(account,rates) SELECT ?,? WHERE ? OR ?=0 OR EXISTS(SELECT 1 FROM board_rates WHERE account=?)' +
+        ' ON CONFLICT(account) DO UPDATE SET rates=excluded.rates,version=board_rates.version+(board_rates.rates<>excluded.rates)' +
+        ' WHERE ? OR board_rates.version=? OR board_rates.rates=excluded.rates RETURNING version',
       user,
       JSON.stringify(rates),
+      guarded ? 0 : 1,
+      expected ?? 0,
+      user,
+      guarded ? 0 : 1,
+      expected ?? 0,
     ).first()
+    if (!saved) throw new Problem(409, 'Прайс изменился на другом устройстве. Сверьте ставки перед сохранением.', 'rate_version_conflict')
     await spendLimit('rates')
-    return reply({ ok: true, rateVersion: version })
+    return reply({ ok: true, rateVersion: saved.version })
   } else if (path === '/review') {
     // Отзыв заказчика о работе выбранного исполнителя — после приёмки завершённой работы.
     const done = await sql(
