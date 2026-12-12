@@ -75,6 +75,21 @@ for (const [tier, limit] of [1, 3, 5].entries())
     assert.equal(mine.offers.length, 1)
     assert.equal(mine.offers[0].id, (await board(a, 'm0')).sent[0].offer_id)
   })
+test('прямое приглашение сохраняет согласованный источник открытой заявки', async () => {
+  const { env, call } = setup(), a = api(env)
+  await a.profile('m', profileData())
+  const target = (await board(a, 'm')).profile.public_id
+  await env.DB.prepare("INSERT INTO subscriptions VALUES(?,?,datetime('now','+30 days'))").bind('customer', 0).run()
+  const source = requestData({ planRevision: { id: 'rev-1', title: 'Ревизия 1' } })
+  await expect(await a.publish('customer', source), 200)
+  const request = (await board(a, 'customer')).mine[0]
+  assert.equal((await call('board/invite', 'customer', { ...source, target, planRevision: { id: 'rev-2', title: 'Ревизия 2' } })).status, 409)
+  assert.equal((await call('board/invite', 'customer', { ...source, target, existingRequest: 'different' })).status, 409)
+  await expect(await call('board/invite', 'customer', { ...requestData(), target, existingRequest: request.id }), 200)
+  const received = await board(a, 'm')
+  assert.equal(received.invitations[0].request_id, request.id)
+  assert.deepEqual(JSON.parse(received.available[0].plan_revision), source.planRevision)
+})
 test('доступ на 30 дней только после подтверждения провайдера и один раз', async (t) => {
   const { env, call } = setup()
   Object.assign(env, { YOOKASSA_SHOP_ID: 'test', YOOKASSA_SECRET_KEY: 'test', YOOKASSA_RECEIPT_MODE: 'external' })

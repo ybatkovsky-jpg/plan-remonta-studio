@@ -48,6 +48,24 @@ function requestScopeFromAlbum(album, job) {
     measured: scope.measured.filter(room => !saved.rooms.length || saved.rooms.includes(room.name)),
     planRevision: { id: album.id, title: album.title } }
 }
+const requestScopeField = '<div data-scope-version hidden><label>Источник объёмов<select name="scope"></select></label></div>'
+function fillRequestScopePicker(select, p, job, value) {
+  const choices = (p.issuedAlbums || []).filter(album => requestScopeFromAlbum(album, job))
+  select.replaceChildren(new Option('Текущие обмеры', ''), ...choices.map(album => new Option(album.title, album.id)))
+  select.value = choices.some(album => album.id === value) ? value : ''
+  select.closest('[data-scope-version]').hidden = !choices.length
+}
+function selectedRequestScope(p, job, id) {
+  return requestScopeFromAlbum((p.issuedAlbums || []).find(album => album.id === id), job)
+}
+const requestRevisionLabel = request => request.plan_revision ?
+  '<p class="muted">Источник объёмов · ' + esc(JSON.parse(request.plan_revision).title) + '</p>' : ''
+function requestQuantityList(rows) {
+  const known = rows.filter(row => row.qty != null)
+  return known.length ? '<details><summary>Опубликованные объёмы работ</summary><ul>' +
+    known.map(row => '<li>' + esc(row.label) + ' · ' + row.qty.toLocaleString('ru-RU') + ' ' + esc(row.unit) + '</li>').join('') +
+    '</ul></details>' : ''
+}
 function roomSchedule(rooms) {
   if (!rooms.length) return ''
   const number = (n) => n.toLocaleString('ru-RU', { maximumFractionDigits: 3 })

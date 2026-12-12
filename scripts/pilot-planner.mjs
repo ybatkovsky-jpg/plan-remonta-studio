@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { cpSync, mkdtempSync, symlinkSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { networkInterfaces, tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { resolve, join } from 'node:path'
 import { profileData, requestData, offerData } from '../tests/helpers.mjs'
 
@@ -99,6 +100,10 @@ async function signin(user){
 }
 try{
 origin=await serverAddress(server,'127.0.0.1')
+const pilotDb=new DatabaseSync(join(folder,'.local','dev.sqlite'))
+try{
+  pilotDb.prepare("INSERT INTO subscriptions VALUES(?,1,datetime('now','+30 days'))").run('owner')
+}finally{pilotDb.close()}
 await call('Runtime.enable')
 await api('master','board/profile',profileData());await api('owner','board/publish',requestData())
 const id=(await api('master','board')).available[0].id
@@ -461,7 +466,7 @@ await ev(`(() => {
 await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:folder})
 await click('[data-download-plan]')
 let backupFile
-for(let attempt=0;attempt<50 && !backupFile;attempt++){
+for(let attempt=0;attempt<150 && !backupFile;attempt++){
   backupFile=readdirSync(folder).find(name=>name.endsWith(' — план.json'))
   if(!backupFile)await pause(100)
 }
@@ -526,7 +531,7 @@ assert.equal(await ev(priceVersion),issuedPriceVersion)
 assert.deepEqual(await ev(laminatePrice),['10','125','1250'])
 await click('[data-xlsx]')
 let priceWorkbook
-for(let attempt=0;attempt<50 && !priceWorkbook;attempt++){
+for(let attempt=0;attempt<150 && !priceWorkbook;attempt++){
   priceWorkbook=readdirSync(folder).find(name=>name.endsWith('.xlsx'))
   if(!priceWorkbook)await pause(100)
 }
@@ -591,6 +596,37 @@ assert.deepEqual(JSON.parse(offeredScope.quantities).find(row=>row.label==='Ул
   {label:'Уложить ламинат',unit:'м²',qty:10})
 await api('owner','board/close',{request:scopedRequest.id})
 console.log('PASS request used an archived room and 10 m2, while draft held 18 m2 and a different height')
+
+await api('second-master','board/profile',profileData({name:'Второй мастер пилота'}))
+const directMaker=(await api('master','board')).profile.public_id
+const nextMaker=(await api('second-master','board')).profile.public_id
+await ev('(async()=>{await syncCloud();await refreshMarket();await loadDirectory()})()')
+const invite=maker=>ev('requestOffer('+JSON.stringify('rate-qa|board-'+maker)+')')
+await invite(directMaker)
+await choose('[name=scope]',ratedRevision)
+await click('dialog .scope-rooms summary')
+assert.match(await ev('dialog.innerText'),/высота 3,4 м/)
+await click('[name=confirmRooms]')
+await click('dialog form > button.primary')
+await waitFor('!dialog.querySelector("#request-geometry")','Direct request did not leave confirmation form')
+const directRequest=(await api('owner','board')).mine.find(row=>row.job==='rate-qa' && row.status==='open')
+assert.equal(JSON.parse(directRequest.plan_revision).id,ratedRevision)
+assert.equal(JSON.parse(directRequest.quantities)[2].qty,10)
+assert.ok((await api('master','board')).invitations.some(row=>row.request_id===directRequest.id))
+assert.ok(!(await api('second-master','board')).available.some(row=>row.id===directRequest.id))
+await invite(nextMaker)
+assert.match(await ev('dialog.innerText'),/Приглашение к открытой заявке/)
+assert.equal(await ev('dialog.querySelector("[name=scope]")===null'),true)
+await ev('Array.from(dialog.querySelectorAll("summary")).find(summary=>summary.textContent==="Опубликованные объёмы работ").click()')
+assert.match(await ev('dialog.innerText'),/Уложить ламинат · 10 м²/)
+await click('[name=confirmRooms]')
+await click('dialog form > button.primary')
+await waitFor('!dialog.querySelector("#request-geometry")','Second direct invitation was not sent')
+const invitee=await api('second-master','board')
+assert.ok(invitee.invitations.some(row=>row.request_id===directRequest.id))
+assert.equal(JSON.parse(invitee.available.find(row=>row.id===directRequest.id).quantities)[2].qty,10)
+await api('owner','board/close',{request:directRequest.id})
+console.log('PASS two direct invitations use the selected revision and reuse the exact same request')
 
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')

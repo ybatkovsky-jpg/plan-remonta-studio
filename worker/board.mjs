@@ -271,13 +271,15 @@ async function board(request, env) {
     ).run()
     await spendLimit('profile')
   } else if (path === '/publish' || path === '/invite') {
+    const privateMode = path === '/invite'
+    const existingId = privateMode ? str(b.existingRequest ?? '', 80, false) : ''
     const project = str(b.project, 80),
       job = str(b.job, 80),
       city = str(b.city, 70),
       title = str(b.title, 120),
       description = str(b.description, 1800)
     requireValue(Number.isInteger(b.trade) && b.trade >= 0 && b.trade < 107, 'Выберите вид работ.')
-    const { measured, quantities } = measureRequest(b)
+    const { measured, quantities } = existingId ? { measured: [], quantities: [] } : measureRequest(b)
     const revision = b.planRevision
     requireValue(revision == null || typeof revision === 'object' && !Array.isArray(revision), 'Проверьте ревизию плана.')
     const planRevision = revision ? JSON.stringify({ id: str(revision.id, 80), title: str(revision.title, 250) }) : ''
@@ -286,7 +288,6 @@ async function board(request, env) {
       duration === null || (Number.isInteger(duration) && duration >= 1 && duration <= 365),
       'Проверьте длительность.',
     )
-    const privateMode = path === '/invite'
     if (privateMode) {
       const master = await sql(
         'SELECT account FROM board_profiles WHERE public_id=? AND account<>? AND city=? AND ? IN (SELECT value FROM json_each(skills))',
@@ -300,9 +301,7 @@ async function board(request, env) {
       if (!sub) throw new Problem(402, 'Для прямого запроса необходим действующий тариф.')
     }
     await checkLimit('publish')
-    // A second direct invitation to the same job reuses the open request, so only a plain
-    // publication treats the conflict as an error.
-    const result = await sql(
+    const created = !existingId && (await sql(
       'INSERT INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private,measured,plan_revision,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING',
       crypto.randomUUID(),
       user,
@@ -320,28 +319,8 @@ async function board(request, env) {
       privateMode ? 1 : 0,
       JSON.stringify(measured),
       planRevision,
-    ).run()
-    // The same job with different measurements keeps its own request; a repeat with the same
-    // measurements is a duplicate.
-    if (measured.length) {
-      const active = await sql(
-        "SELECT measured,quantities FROM board_requests WHERE owner=? AND project=? AND job=? AND status='open'",
-        user,
-        project,
-        job,
-      ).first()
-      if (
-        active &&
-        result.meta.changes &&
-        (active.measured !== JSON.stringify(measured) || active.quantities !== JSON.stringify(quantities))
-      )
-        throw new Problem(
-          409,
-          'У открытой заявки другой обмер. Чтобы отправить обновлённые объёмы, закройте поиск и создайте заявку заново.',
-        )
-    }
-    if (!privateMode && !result.meta.changes) throw new Problem(409, 'Заявка на эту работу уже открыта.')
-    await spendLimit('publish')
+    ).run()).meta.changes
+    if (!privateMode && !created) throw new Problem(409, 'Заявка на эту работу уже открыта.')
     if (privateMode) {
       const r = await sql(
         "SELECT * FROM board_requests WHERE owner=? AND project=? AND job=? AND status='open'",
@@ -349,11 +328,17 @@ async function board(request, env) {
         project,
         job,
       ).first()
-      if (!r || r.trade !== b.trade || r.city !== city) throw new Problem(409, 'Текущая заявка недоступна.')
+      if (!r || r.trade !== b.trade || r.city !== city || existingId && r.id !== existingId)
+        throw new Problem(409, 'Текущая заявка недоступна. Откройте запрос заново.')
+      if (!existingId && !created &&
+        (r.measured !== JSON.stringify(measured) || r.quantities !== JSON.stringify(quantities) || r.plan_revision !== planRevision))
+        throw new Problem(409, 'Объёмы открытой заявки изменились. Откройте запрос заново и проверьте обмеры.')
       const result = await sql(
-        `INSERT OR IGNORE INTO invitations(request_id,maker) SELECT ?,p.account FROM board_profiles p JOIN subscriptions s ON s.owner=? AND s.until>CURRENT_TIMESTAMP WHERE p.public_id=? AND p.city=? AND ? IN (SELECT value FROM json_each(p.skills)) AND (EXISTS(SELECT 1 FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=? AND i.maker=p.account) OR (SELECT count(DISTINCT i.maker) FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=?) < CASE s.tier WHEN 0 THEN 1 WHEN 1 THEN 3 WHEN 2 THEN 5 ELSE 0 END)`,
-        r.id,
+        `INSERT OR IGNORE INTO invitations(request_id,maker) SELECT q.id,p.account FROM board_profiles p JOIN subscriptions s ON s.owner=? AND s.until>CURRENT_TIMESTAMP
+        JOIN board_requests q ON q.id=? AND q.status='open' WHERE p.public_id=? AND p.city=? AND ? IN (SELECT value FROM json_each(p.skills))
+        AND (EXISTS(SELECT 1 FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=? AND i.maker=p.account) OR (SELECT count(DISTINCT i.maker) FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=?) < CASE s.tier WHEN 0 THEN 1 WHEN 1 THEN 3 WHEN 2 THEN 5 ELSE 0 END)`,
         user,
+        r.id,
         b.target,
         city,
         b.trade,
@@ -381,6 +366,7 @@ async function board(request, env) {
         job,
       ).run()
     }
+    await spendLimit('publish')
   } else if (path === '/offer') {
     const rid = str(b.request, 80),
       start = date(b.start),

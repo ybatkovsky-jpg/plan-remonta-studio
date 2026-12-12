@@ -111,7 +111,7 @@ function requestCard(r, owner, match) {
     esc(r.description) +
     '</p>' +
     roomSchedule(JSON.parse(r.measured || '[]')) +
-    (r.plan_revision ? '<p class="muted">Источник объёмов · ' + esc(JSON.parse(r.plan_revision).title) + '</p>' : '') +
+    requestRevisionLabel(r) +
     (match
       ? '<p class="muted">' +
         ['Подходит по датам', 'Соседние даты', 'Дата гибкая'][match.rank] +
@@ -244,7 +244,7 @@ function publishForm(jobId, draft = {}) {
           .join('') +
         '</select>',
     ) +
-      '<div data-scope-version hidden><label>Источник объёмов<select name="scope"></select></label></div><div id="request-geometry"></div>' +
+      requestScopeField + '<div id="request-geometry"></div>' +
       '<p class="muted">Заявку увидят исполнители в городе ' +
       esc(p.city) +
       '. Укажите объём работ и условия. Точный адрес и документы проекта остаются в кабинете.</p>' +
@@ -261,7 +261,7 @@ function publishForm(jobId, draft = {}) {
       field('Желаемая дата начала', input('preferred', 'type="date" min="' + day() + '"')),
     async (f) => {
       const j = jobs.find((x) => x.id === f.get('job'))
-      const archive = archivedScope(j, f.get('scope'))
+      const archive = selectedRequestScope(p, j, f.get('scope'))
       try {
         await boardApi('/publish', {
           project: p.id,
@@ -294,26 +294,19 @@ function publishForm(jobId, draft = {}) {
   )
   const form = dialog.querySelector('form'),
     select = form.elements.job,
-    source = form.elements.scope,
-    albums = p.issuedAlbums || []
-  function archivedScope(job, id) {
-    return requestScopeFromAlbum(albums.find(album => album.id === id), job)
-  }
+    source = form.elements.scope
   for (const name of ['label', 'note', 'district', 'duration', 'preferred'])
     if (draft[name] != null) form.elements[name].value = draft[name]
   function updateScope() {
     const j = jobs.find((x) => x.id === select.value),
       box = form.querySelector('#request-geometry')
-    box.innerHTML = scopeReview(p, j, archivedScope(j, source.value))
+    box.innerHTML = scopeReview(p, j, selectedRequestScope(p, j, source.value))
     form.querySelector('form > button:last-child').disabled = !!box.querySelector('[data-request-edit]')
     dialog.returnToRequest = () => publishForm(select.value, Object.fromEntries(new FormData(form)))
   }
   function updateVersions(value) {
     const job = jobs.find(j => j.id === select.value)
-    const choices = albums.filter(album => requestScopeFromAlbum(album, job))
-    source.replaceChildren(new Option('Текущие обмеры', ''), ...choices.map(album => new Option(album.title, album.id)))
-    source.value = choices.some(album => album.id === value) ? value : ''
-    source.closest('[data-scope-version]').hidden = !choices.length
+    fillRequestScopePicker(source, p, job, value)
     updateScope()
   }
   select.onchange = () => updateVersions('')

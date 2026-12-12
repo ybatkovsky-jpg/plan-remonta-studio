@@ -1673,7 +1673,7 @@ function job(id) {
   }
   picker.onchange()
 }
-async function requestOffer(value, confirmed = false) {
+async function requestOffer(value, scopeId = '') {
   const [jid, mid] = value.split('|'),
     p = project(),
     j = p.jobs.find((x) => x.id === jid)
@@ -1685,41 +1685,56 @@ async function requestOffer(value, confirmed = false) {
         'Требуется подписка',
         '<p>Для прямого запроса необходим действующий тариф.</p>' + btn('Тарифы', 'data-open-tariffs'),
       )
-    if (!confirmed) {
-      show(
-        'Прямой запрос КП',
-        '<p>' + esc(who(mid).name) + ' · ' + esc(jobLabel(j)) + '</p>' + scopeReview(p, j),
-        () => requestOffer(value, true),
-        'Отправить запрос',
-      )
-      dialog.returnToRequest = () => requestOffer(value)
-      if (dialog.querySelector('[data-request-edit]')) dialog.querySelector('form > button:last-child').disabled = true
-      return
+    const existing = market.mine.find(r => r.project === p.id && r.job === j.id && r.status === 'open')
+    const published = existing ? { measured: JSON.parse(existing.measured || '[]') } : null
+    show(
+      'Прямой запрос КП',
+      '<p>' + esc(who(mid).name) + ' · ' + esc(existing?.title || trades[j.trade][1]) + '</p>' +
+      (existing ? '<p>Приглашение к открытой заявке</p>' + requestRevisionLabel(existing) +
+        requestQuantityList(JSON.parse(existing.quantities || '[]')) : requestScopeField) +
+      '<div id="request-geometry"></div>',
+      async f => {
+        const archive = selectedRequestScope(p, j, f.get('scope'))
+        try {
+          await boardApi('/invite', {
+            target: mid.slice(6),
+            ...(existing ? { existingRequest: existing.id } : archive || scopePayload(p, j)),
+            confirmed: f.has('confirmRooms'),
+            project: p.id,
+            job: j.id,
+            city: existing?.city || p.city,
+            trade: existing?.trade ?? j.trade,
+            title: existing?.title || jobLabel(archive ? { ...j, rooms: archive.rooms } : j).slice(0, 120),
+            description: 'Просим направить предложение по указанным работам.',
+            site_label: p.type + ' · ' + p.city,
+            quantities: existing || archive ? [] : jobQuantities(p, j),
+          })
+          if (!j.req.includes(mid)) j.req.push(mid)
+          save()
+          market = await boardApi()
+          job(jid)
+          toast('Прямой запрос доставлен исполнителю')
+        } catch (e) {
+          if (e.status === 402)
+            return show('Требуется подписка', '<p>' + esc(e.message) + '</p>' + btn('Тарифы', 'data-open-tariffs'))
+          if (e.status === 409) await refreshMarket().catch(() => {})
+          throw e
+        }
+      },
+      'Отправить запрос',
+    )
+    const form = dialog.querySelector('form'), source = form.elements.scope
+    const box = form.querySelector('#request-geometry')
+    function updateScope() {
+      box.innerHTML = scopeReview(p, j, published || selectedRequestScope(p, j, source?.value))
+      form.querySelector('button.primary').disabled = !!box.querySelector('[data-request-edit]')
+      dialog.returnToRequest = () => requestOffer(value, source?.value)
     }
-    try {
-      await boardApi('/invite', {
-        target: mid.slice(6),
-        ...scopePayload(p, j),
-        confirmed,
-        project: p.id,
-        job: j.id,
-        city: p.city,
-        trade: j.trade,
-        title: jobLabel(j).slice(0, 120),
-        description: 'Просим направить предложение по указанным работам.',
-        site_label: p.type + ' · ' + p.city,
-        quantities: jobQuantities(p, j),
-      })
-      if (!j.req.includes(mid)) j.req.push(mid)
-      save()
-      market = await boardApi()
-      job(jid)
-      toast('Прямой запрос доставлен исполнителю')
-    } catch (e) {
-      if (e.status === 402)
-        return show('Требуется подписка', '<p>' + esc(e.message) + '</p>' + btn('Тарифы', 'data-open-tariffs'))
-      toast(e.message)
+    if (source) {
+      fillRequestScopePicker(source, p, j, scopeId)
+      source.onchange = updateScope
     }
+    updateScope()
     return
   }
   if (j.req.includes(mid)) return toast('Запрос уже добавлен')
