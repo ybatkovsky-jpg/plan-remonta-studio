@@ -8,11 +8,11 @@ import vm from 'node:vm'
 const source = readFileSync(new URL('../dist/cloud.js', import.meta.url), 'utf8')
 
 function cabinet() {
-  const out = { toasts: [], timers: [] }
+  const out = { toasts: [], timers: [], status: { textContent: '' } }
   const server = { records: new Map() }
   const context = vm.createContext({
     window: { addEventListener() {} },
-    document: { getElementById: () => null, addEventListener() {} },
+    document: { getElementById: (id) => id === 'cloud-status' ? out.status : null, addEventListener() {} },
     location: { reload() {} },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     setTimeout: (run) => (out.timers.push(run), out.timers.length),
@@ -61,7 +61,7 @@ function cabinet() {
     const last = server.records.get(body.id)?.[0] || 0
     if (last !== body.version)
       throw Object.assign(new Error('Есть изменения с другого устройства.'), { status: 409 })
-    server.records.set(body.id, [body.version + 1, body.data])
+    server.records.set(body.id, [body.version + 1, structuredClone(body.data)])
     return { version: body.version + 1 }
   }
   // Объявленные в скрипте константы живут в его лексической области, а не на глобальном объекте.
@@ -103,6 +103,40 @@ test('запись, которой нет на сервере, отправля�
   )
   const profile = cab.context.server.records.get('profile')[1]
   assert.equal(profile.user.name, 'Аня')
+})
+
+test('слишком большой план остаётся на устройстве и не задерживает другие проекты', async () => {
+  const cab = cabinet()
+  await cab.sync()
+  const [large] = cab.context.state.projects
+  const server = cab.context.server
+  const request = server.request
+  server.request = async (path, body) => {
+    if (path === 'record' && body.data?.apartmentPlan?.underlay)
+      throw Object.assign(new Error('Слишком большой файл.'), { status: 413 })
+    return request(path, body)
+  }
+  large.apartmentPlan = { version: 3, underlay: { data: 'большая подложка' } }
+  cab.context.state.projects.push({ ...large, id: 'small', apartmentPlan: null })
+  cab.context.state.user.name = 'Новое имя'
+  await cab.sync()
+  assert.equal(large.apartmentPlan.underlay.data, 'большая подложка')
+  assert.equal(server.records.get('p:x')[1].apartmentPlan, undefined)
+  assert.equal(server.records.get('p:small')?.[0], 1)
+  assert.equal(server.records.get('profile')[1].user.name, 'Новое имя')
+  assert.match(cab.status.textContent, /«Квартира» сохранён на устройстве.*слишком большой/i)
+  assert.equal(cab.timers.length, 0)
+
+  // When the server record is missing, the oversize upload must also leave later records alone.
+  server.records.delete('p:x')
+  cab.context.state.projects.push({ ...large, id: 'later', apartmentPlan: null })
+  await cab.sync()
+  assert.equal(server.records.get('p:later')?.[0], 1)
+
+  delete large.apartmentPlan.underlay
+  await cab.sync()
+  assert.equal(server.records.get('p:x')[1].apartmentPlan.version, 3)
+  assert.match(cab.status.textContent, /синхронизированы/)
 })
 
 test('проект правили на двух устройствах: серверная версия и копия с устройства', async () => {
