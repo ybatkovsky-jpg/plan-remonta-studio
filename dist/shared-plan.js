@@ -67,7 +67,7 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
     (revisionTitle ? '<p class="shared-plan-file">' + esc(revisionTitle) + '</p>' : '') +
       (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'&amp;revision='+encodeURIComponent(revisionKey)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
       (closed ? '<p>План доступен только вам. Чтобы передать новую версию или поставить отметку, верните доступ мастеру.</p>' : archived ? '<p><strong>Архивная версия.</strong> Здесь сохранены прежние замечания. Для новой отметки выберите текущую версию.</p>' :
-        '<p>Нажмите на план, чтобы оставить замечание. Увеличенный лист можно перемещать пальцем или мышью.</p>') +
+        '<p>Нажмите на план, чтобы оставить замечание. Разведите два пальца для увеличения. Увеличенный лист можно перемещать пальцем или мышью.</p>') +
       '<div class="shared-zoom"><button type="button" data-zoom-out aria-label="Уменьшить план" disabled>−</button>' +
       '<output aria-live="polite">100%</output><button type="button" data-zoom-in aria-label="Увеличить план">+</button>' +
       '<button type="button" data-zoom-reset>Весь лист</button></div>' +
@@ -132,23 +132,52 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
   }
   const viewport = surface.parentElement
   const levels = [1, 1.5, 2, 3, 4, 6]
-  let level = 0, drag = null, moved = false
+  let scale = 1, drag = null, moved = false, pinch = null, usedPinch = false
   const plus = dialog.querySelector('[data-zoom-in]')
   const minus = dialog.querySelector('[data-zoom-out]')
-  function zoom(next) {
-    const x = (viewport.scrollLeft + viewport.clientWidth / 2) / surface.offsetWidth
-    const y = (viewport.scrollTop + viewport.clientHeight / 2) / (surface.offsetHeight || 1)
-    level = Math.max(0, Math.min(next, levels.length - 1))
-    surface.style.width = levels[level] * 100 + '%'
-    viewport.scrollLeft = x * surface.offsetWidth - viewport.clientWidth / 2
-    viewport.scrollTop = level ? y * surface.offsetHeight - viewport.clientHeight / 2 : 0
-    plus.disabled = level === levels.length - 1
-    minus.disabled = level === 0
-    dialog.querySelector('.shared-zoom output').textContent = levels[level] * 100 + '%'
+  function planPoint({x,y}) {
+    return { x:(viewport.scrollLeft + x) / surface.offsetWidth,
+      y:(viewport.scrollTop + y) / (surface.offsetHeight || 1) }
   }
-  plus.onclick = () => zoom(level + 1)
-  minus.onclick = () => zoom(level - 1)
-  dialog.querySelector('[data-zoom-reset]').onclick = () => zoom(0)
+  const center = () => ({ x:viewport.clientWidth / 2, y:viewport.clientHeight / 2 })
+  function zoom(next, point = center(), anchor = planPoint(point)) {
+    scale = Math.max(levels[0], Math.min(next, levels.at(-1)))
+    surface.style.width = scale * 100 + '%'
+    viewport.scrollLeft = scale > 1 ? anchor.x * surface.offsetWidth - point.x : 0
+    viewport.scrollTop = scale > 1 ? anchor.y * surface.offsetHeight - point.y : 0
+    plus.disabled = scale === levels.at(-1)
+    minus.disabled = scale === levels[0]
+    dialog.querySelector('.shared-zoom output').textContent = Math.round(scale * 100) + '%'
+  }
+  plus.onclick = () => zoom(levels.find(value => value > scale) ?? scale)
+  minus.onclick = () => zoom(levels.findLast(value => value < scale) ?? scale)
+  dialog.querySelector('[data-zoom-reset]').onclick = () => zoom(1)
+  function touchPair(event) {
+    const [a,b] = Array.from(event.touches).filter(touch => viewport.contains(touch.target))
+    if (!b) return null
+    const bounds = viewport.getBoundingClientRect()
+    return { point:{ x:(a.clientX + b.clientX) / 2 - bounds.left, y:(a.clientY + b.clientY) / 2 - bounds.top },
+      distance:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }
+  }
+  viewport.addEventListener('touchstart', event => {
+    if (event.touches.length === 1) usedPinch = false
+    const pair = touchPair(event)
+    if (!pair?.distance) return
+    event.preventDefault()
+    usedPinch = true
+    if (!pinch) pinch = { scale, anchor:planPoint(pair.point), distance:pair.distance }
+  }, { passive:false })
+  viewport.addEventListener('touchmove', event => {
+    const pair = pinch && touchPair(event)
+    if (!pair) return
+    event.preventDefault()
+    zoom(pinch.scale * pair.distance / pinch.distance, pair.point, pinch.anchor)
+  }, { passive:false })
+  viewport.addEventListener('touchend', event => {
+    if (usedPinch) event.preventDefault()
+    pinch = null
+  }, { passive:false })
+  viewport.addEventListener('touchcancel', () => { pinch = null })
   surface.onpointerdown = e => {
     moved = false
     if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('button')) return
@@ -166,7 +195,7 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
   surface.onpointerup = surface.onpointercancel = () => { drag = null }
   const pin = (x, y) => eventForm('pin', r, null, null, { room: '', x, y, map: 'actual', revisionKey })
   surface.onclick = (e) => {
-    if (moved && e.detail) return
+    if ((moved || usedPinch && e.pointerType === 'touch') && e.detail) return
     if (e.target.dataset.jump) return dialog.querySelector('#pin-' + e.target.dataset.jump)?.scrollIntoView()
     if (archived || closed) return
     const bounds = surface.getBoundingClientRect()

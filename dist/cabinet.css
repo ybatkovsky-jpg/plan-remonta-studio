@@ -878,6 +878,7 @@ dialog #trace {
   max-height: 58vh;
   overflow: auto;
   margin: .5rem 0 1rem;
+  touch-action: pan-x pan-y;
 }
 .actual-plan {
   position: relative;
