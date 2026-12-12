@@ -285,6 +285,8 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
   const margin = Math.max(0.7, Math.max(w,h)*0.12)
   svg.setAttribute('viewBox', [l-margin,t-margin,w+2*margin,h+2*margin].join(' '))
   const font = Math.max(w,h,3)/36
+  const surveyMark = sheet === 'layout' ? options.surveyMark : null
+  const surveyAccent = '#a34e00'
   const label = (x,y,text,size=font,color='#233f36') => {
     const node=plannerSvg(svg,'text',{x,y,fill:color,'font-size':size,'text-anchor':'middle','paint-order':'stroke',stroke:'white','stroke-width':size*.18,'pointer-events':'none'})
     node.textContent=text
@@ -351,6 +353,10 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
       plannerSvg(svg,'line',{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:changed?highlight:'#53645d',transform:wallTranslation(a,b,wall.offset),
         'stroke-width':Math.max(wall.width, font*.24), 'stroke-dasharray':sheet==='removal'&&changed?font+' '+font*.6:'none'})
     }
+    if(surveyMark==='С'+wallNumber){
+      plannerSvg(svg,'line',{x1:wall.a.x,y1:wall.a.y,x2:wall.b.x,y2:wall.b.y,stroke:surveyAccent,
+        'stroke-width':font*.55,'stroke-linecap':'round','data-survey-mark':surveyMark})
+    }
     if(['build','removal'].includes(sheet)){
       const vertical=Math.abs(wall.b.y-wall.a.y)>Math.abs(wall.b.x-wall.a.x)
       const x=(wall.a.x+wall.b.x)/2+(vertical?wall.width/2+font*.45:0)
@@ -358,26 +364,33 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
       label(x,y,'С'+wallNumber+' · '+rnd(length2d(wall.a,wall.b))+' м',font*.83,color).setAttribute('text-anchor',vertical?'start':'middle')
     }
   }
-  for(const o of source.openings){
+  for(const [index,o] of source.openings.entries()){
     const wall=walls.get([o.from,o.to].sort().join('|'))
     if(!wall)continue
     const [a,b]=wall.a.node===o.from?[wall.a,wall.b]:[wall.b,wall.a]
     const transform='translate('+a.x+' '+a.y+') rotate('+Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI+') translate('+o.offset+' '+wallCenterOffset(a,b,wall.width,source.wallSides)+')'
     const g=plannerSvg(svg,'g',{transform})
-    if(['layout','survey'].includes(sheet)){
+    const number='П'+(index+1)
+    if(dimensions){
       const length=length2d(a,b),dx=(b.x-a.x)/length,dy=(b.y-a.y)/length
-      label(a.x+dx*(o.offset+o.w/2)-dy*font*2.4,a.y+dy*(o.offset+o.w/2)+dx*font*2.4,'П'+(source.openings.indexOf(o)+1),font*.9)
+      label(a.x+dx*(o.offset+o.w/2)-dy*font*2.4,a.y+dy*(o.offset+o.w/2)+dx*font*2.4,number,font*.9,
+        number===surveyMark?surveyAccent:undefined)
     }
     const depth=Math.max(wall.width,font*.28)
     plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:'white'})
     if(o.kind==='door'){
       if(sheet==='finish' && plan.materials?.some(m=>m.surface==='threshold' && m.opening===o.id)){
         plannerSvg(g,'line',{x1:0,x2:o.w,y1:0,y2:0,stroke:'#a15e21','stroke-width':Math.max(depth,.08)})
-        const note=plannerSvg(g,'title',{});note.textContent='Порог П'+(source.openings.indexOf(o)+1)+' · '+o.w+' м'
+        const note=plannerSvg(g,'title',{});note.textContent='Порог '+number+' · '+o.w+' м'
       }
       const y=o.w*o.inside*o.swing
       plannerSvg(g,'path',{d:'M0 0 V'+y+' A'+o.w+' '+o.w+' 0 0 '+(y>0?0:1)+' '+o.w+' 0',fill:'none',stroke:'#58615e','stroke-width':font*.13})
-    }else plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:'#c8ebf3',stroke:'#427583','stroke-width':font*.1})
+    }else{
+      const marked=number===surveyMark
+      plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:marked?'#ffe0ad':'#c8ebf3',
+        stroke:marked?surveyAccent:'#427583','stroke-width':font*(marked ? .25 : .1),
+        ...(marked?{'data-survey-mark':number}:{})})
+    }
   }
   if (dimensions) {
     const short = drawFaceDimensions(svg, source, walls, font, roomMarkers)

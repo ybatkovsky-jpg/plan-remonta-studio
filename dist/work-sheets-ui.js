@@ -121,6 +121,7 @@ function materialComparisonTables(previousPlan,currentPlan,previousTitle,current
       'Упак. стало','Цена была, ₽','Цена стала, ₽','Сумма была, ₽','Сумма стала, ₽','Разница, ₽'],rows:lines}]
 }
 
+const surveyCheckTitle='Проверить на объекте'
 function surveyCheckTable(plan, walls=[...wallInventory(plan).values()]) {
   const rows=[]
   const locations=new Map()
@@ -136,7 +137,7 @@ function surveyCheckTable(plan, walls=[...wallInventory(plan).values()]) {
     const [rooms,wall]=location||['—','—']
     rows.push([rooms,'П'+(index+1)+' · '+wall,'Измерить высоту от пола до подоконника'])
   }
-  return {name:'Проверить на объекте',headers:['Помещение','На плане','Что измерить'],rows}
+  return {name:surveyCheckTitle,headers:['Помещение','На плане','Что измерить'],rows}
 }
 function workDataTables(plan, workRows) {
   const mountingPosition=fixtureMountingPositions(plan)
@@ -228,7 +229,7 @@ function openWorkSheets() {
   const base=compactSheetPlan(plan.surveyReference||p.surveyPlan||otherBase||plan)
   const archives=[...(p.issuedAlbums||[])]
   let sheet='layout', roomId=plan.rooms.find(r=>r.closed).id, selected='', placing=false, archive=null
-  let comparisonId=''
+  let comparisonId='', surveyTarget=null
   const source=()=>archive?.plan||plan
   const reference=()=>archive?.base||base
   const workRows=()=>archive?(archive.workRows??null):workRowsForProject({...p,apartmentPlan:plan})
@@ -510,14 +511,41 @@ function openWorkSheets() {
         stage.append(note)
       }
       for(const t of [...comparison,...tables]){
-        const h=document.createElement('h3');h.textContent=t.name;stage.append(h,sheetTable(t.headers,t.rows))
+        const h=document.createElement('h3'),table=sheetTable(t.headers,t.rows)
+        h.textContent=t.name;stage.append(h,table)
+        if(t.name===surveyCheckTitle){
+          t.rows.forEach(([rooms,element,instruction],i)=>{
+            if(element.endsWith(' · —'))return
+            const cell=table.tBodies[0].rows[i].cells[1]
+            const link=action(element,()=>{
+              surveyTarget={element,instruction}
+              sheet='layout';get('[data-sheet]').value=sheet
+              render()
+              report(element+' · '+instruction)
+              stage.querySelector('svg').focus()
+            },cell)
+            link.setAttribute('aria-label','Показать на плане '+element+' · '+rooms)
+            cell.replaceChildren(link)
+          })
+        }
       }
       return
     }
     if(sheet==='3d'){ drawSheet3D(stage,source(),roomId,!archive);return }
     if(sheet==='elevation'){ drawElevations(stage,source(),room());return }
     const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':sheetNames[sheet]})
-    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected})
+    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0]})
+    if(sheet==='layout' && surveyTarget){
+      svg.setAttribute('tabindex','-1')
+      svg.setAttribute('aria-label',sheetNames[sheet]+' · '+surveyTarget.element+' · '+surveyTarget.instruction)
+      const element=surveyTarget.element
+      action('К списку обмеров',()=>{
+        surveyTarget=null
+        sheet='quantities';get('[data-sheet]').value=sheet
+        report('');render()
+        Array.from(stage.querySelectorAll('td button')).find(button=>button.textContent===element)?.focus()
+      },stage)
+    }
     if(sheet==='survey'||sheet==='layout'){
       const note=document.createElement('p')
       note.textContent=drawingLegend(svg,sheet==='survey'?reference():source())
@@ -551,9 +579,9 @@ function openWorkSheets() {
     }
   }
   selectOptions(get('[data-sheet]'),[...Object.entries(sheetNames),['3d','3D-просмотр']],sheet)
-  get('[data-sheet]').onchange=e=>{sheet=e.target.value;selected='';report('');render()}
+  get('[data-sheet]').onchange=e=>{sheet=e.target.value;selected='';surveyTarget=null;report('');render()}
   get('[data-sheet-room]').onchange=e=>{roomId=e.target.value;selected='';render()}
-  get('[data-archive]').onchange=e=>{archive=archives.find(a=>a.id===e.target.value)||null;comparisonId='';selected='';report('');render()}
+  get('[data-archive]').onchange=e=>{archive=archives.find(a=>a.id===e.target.value)||null;comparisonId='';selected='';surveyTarget=null;report('');render()}
   get('[data-issue]').onclick=()=>{
     try {
       plannerCheckOpenings(plan.rooms,plan.openings,plan)
