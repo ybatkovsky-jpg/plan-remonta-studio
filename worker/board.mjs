@@ -97,7 +97,7 @@ async function board(request, env) {
       user,
       user,
     )
-    const rates = await sql('SELECT rates FROM board_rates WHERE account=?', user).first()
+    const rates = await sql('SELECT rates,version FROM board_rates WHERE account=?', user).first()
     const discussed = await rows(
       'SELECT DISTINCT ' +
         publicRequest +
@@ -109,6 +109,7 @@ async function board(request, env) {
       discussed,
       events: events.map((e) => ({ ...e, extra: JSON.parse(e.extra) })),
       rates: rates ? JSON.parse(rates.rates) : {},
+      rateVersion: rates?.version ?? null,
       mine: mine.map((r) => ({ ...r, offers: responses.filter((o) => o.request_id === r.id) })),
       available,
       sent,
@@ -169,12 +170,15 @@ async function board(request, env) {
       'Некорректные расценки.',
     )
     await checkLimit('rates')
-    await sql(
-      'INSERT INTO board_rates(account,rates) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET rates=excluded.rates',
+    const rates = Object.fromEntries(Object.keys(b.rates).sort().map(key => [key, b.rates[key]]))
+    const { version } = await sql(
+      'INSERT INTO board_rates(account,rates) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET rates=excluded.rates,' +
+        'version=board_rates.version+(board_rates.rates<>excluded.rates) RETURNING version',
       user,
-      JSON.stringify(b.rates),
-    ).run()
+      JSON.stringify(rates),
+    ).first()
     await spendLimit('rates')
+    return reply({ ok: true, rateVersion: version })
   } else if (path === '/review') {
     // Отзыв заказчика о работе выбранного исполнителя — после приёмки завершённой работы.
     const done = await sql(

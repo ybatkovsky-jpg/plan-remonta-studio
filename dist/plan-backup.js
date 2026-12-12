@@ -66,6 +66,7 @@ function checkPlanBackup(data) {
   if(data.survey)check(data.survey)
   for(const a of data.albums){
     ensure(id(a.id)&&text(a.title,250)&&text(a.date)&&Number.isFinite(Date.parse(a.date)))
+    ensure(a.rateVersion==null||Number.isSafeInteger(a.rateVersion)&&a.rateVersion>0)
     if(a.workRows!=null){
       ensure(list(a.workRows,10000))
       for(const row of a.workRows)ensure(list(row,8)&&row.length>=7&&row.every(v=>v==null||text(v,1000)||Number.isFinite(v)))

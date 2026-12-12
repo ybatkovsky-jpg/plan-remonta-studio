@@ -300,28 +300,34 @@ console.log('PASS survey checklist highlights a window and wall in their selecte
 await click('[data-album]')
 await ev('document.querySelectorAll("[name=album-page]").forEach(input=>{input.checked=["layout","power"].includes(input.value)})')
 const availableTabs=async()=>await (await fetch(debug+'/json/list')).json()
-const existing=new Set((await availableTabs()).map(tab=>tab.id))
-await click('[data-album-options] button')
-let pdfTab
-for(let attempt=0;attempt<30 && !pdfTab;attempt++){
-  pdfTab=(await availableTabs()).find(tab=>!existing.has(tab.id)&&tab.type==='page')
-  if(!pdfTab)await pause(100)
-}
-assert.ok(pdfTab,'Album preview did not open.')
-const pdfSocket=new WebSocket(pdfTab.webSocketDebuggerUrl)
-await new Promise((ok,fail)=>{pdfSocket.onopen=ok;pdfSocket.onerror=fail})
-const pdf=await new Promise((ok,fail)=>{
-  const timeout=setTimeout(()=>fail(Error('Printing the pilot album timed out')),10000)
-  pdfSocket.onmessage=event=>{
-    clearTimeout(timeout)
-    const result=JSON.parse(event.data)
-    if(result.error)fail(Error(result.error.message))
-    else ok(Buffer.from(result.result.data,'base64'))
+async function printAlbum(){
+  const existing=new Set((await availableTabs()).map(tab=>tab.id))
+  await click('[data-album-options] button')
+  let pdfTab
+  for(let attempt=0;attempt<30 && !pdfTab;attempt++){
+    pdfTab=(await availableTabs()).find(tab=>!existing.has(tab.id)&&tab.type==='page')
+    if(!pdfTab)await pause(100)
   }
-  pdfSocket.send(JSON.stringify({id:1,method:'Page.printToPDF',params:{preferCSSPageSize:true,printBackground:true}}))
-})
-pdfSocket.close()
-await fetch(debug+'/json/close/'+pdfTab.id)
+  assert.ok(pdfTab,'Album preview did not open.')
+  const pdfSocket=new WebSocket(pdfTab.webSocketDebuggerUrl)
+  await new Promise((ok,fail)=>{pdfSocket.onopen=ok;pdfSocket.onerror=fail})
+  try{
+    return await new Promise((ok,fail)=>{
+      const timeout=setTimeout(()=>fail(Error('Printing the pilot album timed out')),10000)
+      pdfSocket.onmessage=event=>{
+        clearTimeout(timeout)
+        const result=JSON.parse(event.data)
+        if(result.error)fail(Error(result.error.message))
+        else ok(Buffer.from(result.result.data,'base64'))
+      }
+      pdfSocket.send(JSON.stringify({id:1,method:'Page.printToPDF',params:{preferCSSPageSize:true,printBackground:true}}))
+    })
+  }finally{
+    pdfSocket.close()
+    await fetch(debug+'/json/close/'+pdfTab.id)
+  }
+}
+const pdf=await printAlbum()
 const pdfPath=join(folder,'control-album.pdf')
 writeFileSync(pdfPath,pdf)
 await ev('pinMap('+record+')')
@@ -480,7 +486,7 @@ await ev('dialog.close()')
 console.log('PASS downloaded and restored legacy backup with a revision without work prices')
 
 const originalRates=(await api('owner','board')).rates
-await api('owner','board/rates',{rates:{'1:2':12500}})
+const {rateVersion:issuedPriceVersion}=await api('owner','board/rates',{rates:{'1:2':12500}})
 await ev(`(() => {
   project().jobs = [{id:'rate-qa',trade:1,rooms:['Кухня'],req:[],volumes:{2:10}}]
   state.rateCards ||= {}
@@ -497,8 +503,10 @@ const ratedRevision=await ev('document.querySelector("[data-archive]").value')
 assert.ok(ratedRevision)
 await click('dialog form > button.primary')
 await waitFor('!dialog.open && project().issuedAlbums.at(-1)?.id === '+JSON.stringify(ratedRevision),'Could not save priced revision')
+assert.equal(await ev('checkPlanBackup(JSON.parse(JSON.stringify(makePlanBackup(project())))).albums.at(-1).rateVersion'),issuedPriceVersion)
 
-await api('owner','board/rates',{rates:{}})
+const {rateVersion:draftPriceVersion}=await api('owner','board/rates',{rates:{}})
+assert.equal(draftPriceVersion,issuedPriceVersion+1)
 await ev('refreshMarket()')
 assert.deepEqual(await ev(`(() => {
   const rows = [{label:'Уложить ламинат',unit:'м²',qty:10,rateKey:'1:2'}]
@@ -510,13 +518,27 @@ assert.deepEqual(await ev(`(() => {
 })()`),['','125'])
 await ev('openWorkSheets()')
 await choose('[data-sheet]','quantities')
+const priceVersion='Number(Array.from(dialog.querySelectorAll("tr")).find(row=>row.cells[0]?.textContent==="Облачный прайс работ").cells[1].textContent)'
+assert.equal(await ev(priceVersion),draftPriceVersion)
 assert.deepEqual(await ev(laminatePrice),['10','—','—'])
 await choose('[data-archive]',ratedRevision)
+assert.equal(await ev(priceVersion),issuedPriceVersion)
 assert.deepEqual(await ev(laminatePrice),['10','125','1250'])
+await click('[data-xlsx]')
+let priceWorkbook
+for(let attempt=0;attempt<50 && !priceWorkbook;attempt++){
+  priceWorkbook=readdirSync(folder).find(name=>name.endsWith('.xlsx'))
+  if(!priceWorkbook)await pause(100)
+}
+assert.ok(priceWorkbook,'Price workbook download is missing')
+assert.ok(readFileSync(join(folder,priceWorkbook)).includes(Buffer.from('Облачный прайс работ')))
+await click('[data-album]')
+await ev('document.querySelectorAll("[name=album-page]").forEach(input=>{input.checked=input.value==="quantities"})')
+writeFileSync(join(folder,'estimate-version.pdf'),await printAlbum())
 await ev('dialog.close(); delete state.rateCards[state.user.id]')
 await api('owner','board/rates',{rates:originalRates})
 await ev('refreshMarket()')
-console.log('PASS deleted server rate disappeared from draft, issued estimate kept 1250 for 10 m2')
+console.log('PASS archived price version survived live rate removal, backup and exports')
 
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')

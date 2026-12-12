@@ -80,6 +80,7 @@ async function ratesForm() {
     const data = await boardApi()
     if (data.rates) {
       market.rates = data.rates
+      market.rateVersion = data.rateVersion
       rates = { ...data.rates }
     }
   } catch {}
@@ -117,12 +118,14 @@ async function ratesForm() {
         if (value === '') delete rates[k]
         else rates[k] = Math.round(Number(value) * 100)
       }
+      let version
       try {
-        await boardApi('/rates', { rates })
+        version = (await boardApi('/rates', { rates })).rateVersion
       } catch (e) {
         if (e.status !== 401) throw e
       }
       market.rates = { ...rates }
+      market.rateVersion = version
       state.rateCards[id] = rates
       finish('Расценки сохранены')
     },

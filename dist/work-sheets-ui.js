@@ -139,7 +139,7 @@ function surveyCheckTable(plan, walls=[...wallInventory(plan).values()]) {
   }
   return {name:surveyCheckTitle,headers:['Помещение','На плане','Что измерить'],rows}
 }
-function workDataTables(plan, workRows) {
+function workDataTables(plan, workRows, rateVersion) {
   const mountingPosition=fixtureMountingPositions(plan)
   const materials=materialLines(plan)
   const walls=[...wallInventory(plan).values()]
@@ -150,6 +150,8 @@ function workDataTables(plan, workRows) {
   const surveyChecks=surveyCheckTable(plan,walls)
   return [
     ...(surveyChecks.rows.length?[surveyChecks]:[]),
+    ...(Number.isSafeInteger(rateVersion) && rateVersion>0?[{name:'Прайс',headers:['Источник','Версия'],
+      rows:[['Облачный прайс работ',rateVersion]]}]:[]),
     {name:'Объёмы', headers:['Помещение','Пол, м²','Потолок, м²','Периметр, м','Стены, м²','Плинтус, м'],
       rows:plan.rooms.filter(r=>r.closed).map(r=>{const m=sheetMetrics(plan,r);return [r.name,m.floor,m.ceiling,m.perimeter,m.walls,m.baseboard]})},
     ...(sourceScale?[{name:'Масштаб подложки',
@@ -233,6 +235,7 @@ function openWorkSheets() {
   const source=()=>archive?.plan||plan
   const reference=()=>archive?.base||base
   const workRows=()=>archive?(archive.workRows??null):workRowsForProject({...p,apartmentPlan:plan})
+  const rateVersion=()=>archive?archive.rateVersion:market.rateVersion
   const comparisonCandidates=()=>archives.filter(a=>a!==archive &&
     (Array.isArray(a.workRows) || a.plan.materials?.length || source().materials?.length))
   function comparisonTables(current){
@@ -494,7 +497,7 @@ function openWorkSheets() {
     get('[data-issue]').hidden=Boolean(archive)
     renderPlacementIssues()
     if(sheet==='quantities'){
-      const tables=workDataTables(source(),workRows())
+      const tables=workDataTables(source(),workRows(),rateVersion())
       const candidates=comparisonCandidates()
       if(candidates.length){
         const label=document.createElement('label')
@@ -589,7 +592,8 @@ function openWorkSheets() {
     }
     catch(error) { return report(error.message) }
     const version=archives.length+1
-    archives.push({id:uid(),title:'Ревизия '+version+' · '+variantName,date:new Date().toISOString(),plan:compactSheetPlan(plan),base:compactSheetPlan(base),workRows:structuredClone(workRows())})
+    archives.push({id:uid(),title:'Ревизия '+version+' · '+variantName,date:new Date().toISOString(),
+      plan:compactSheetPlan(plan),base:compactSheetPlan(base),workRows:structuredClone(workRows()),rateVersion:rateVersion()})
     archive=archives.at(-1);render()
     const issues=sheetPlacementIssues(plan).length
     report((issues?'В ревизии есть позиции без привязки — '+issues+'. ':'Ревизия подготовлена. ')+
@@ -597,7 +601,7 @@ function openWorkSheets() {
   }
   get('[data-xlsx]').onclick=()=>{
     const rows=workRows()
-    downloadSheetWorkbook([...comparisonTables(rows),...workDataTables(source(),rows)],
+    downloadSheetWorkbook([...comparisonTables(rows),...workDataTables(source(),rows,rateVersion())],
       p.name+' — '+(archive?.title||variantName))
   }
   const options=get('[data-album-options]')
@@ -662,7 +666,7 @@ function openWorkSheets() {
       if(list.includes('elevation')&&!elevations.size){error.textContent='Выберите хотя бы одну стену для развёрток.';details.open=true;return}
       const rows=workRows()
       try{printSheetAlbum(p.name,archive?.title||variantName+' · Черновик',archive?.date||new Date().toISOString(),
-        source(),reference(),rows,list,Number(scale.value),elevations,comparisonTables(rows))}
+        source(),reference(),rows,list,Number(scale.value),elevations,comparisonTables(rows),rateVersion())}
       catch(e){error.textContent=e.message}
     },options)
     options.append(error)

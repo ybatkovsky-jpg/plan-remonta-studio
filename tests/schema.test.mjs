@@ -27,6 +27,18 @@ test('миграции применяются к пустой базе и соз
   for (const table of ['board_profiles', 'board_requests', 'board_offers']) assert.ok(tables.includes(table), table)
 })
 
+test('миграция сохраняет ставки существующего прайса как первую версию', () => {
+  const db = new DatabaseSync(':memory:')
+  const list = migrations()
+  for (const migration of list.slice(0, -1)) db.exec(migration.sql)
+  db.prepare('INSERT INTO board_rates(account,rates) VALUES (?,?)').run('master', '{"1:2":12500,"0:0":4500}')
+  db.exec(list.at(-1).sql)
+  const saved = db.prepare('SELECT rates,version FROM board_rates WHERE account=?').get('master')
+  assert.equal(saved.version, 1)
+  assert.equal(saved.rates, '{"0:0":4500,"1:2":12500}')
+  db.close()
+})
+
 test('на одну работу нельзя иметь две активные заявки', () => {
   const db = applyMigrations(new DatabaseSync(':memory:'))
   const publish = (job, status) =>

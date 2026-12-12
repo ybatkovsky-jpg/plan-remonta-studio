@@ -28,6 +28,19 @@ const terms = { error: 'Проверьте сумму и сроки.' }
 
 const offersOf = async (a, user) => (await board(a, user)).sent
 
+test('версия облачного прайса меняется только при изменении ставок', async () => {
+  const a = api({ DB: fakeD1() })
+  const save = rates => call(worker, { method: 'POST', path: '/api/board/rates', user: MASTER, env: a.env, body: { rates } })
+  assert.equal((await board(a, MASTER)).rateVersion, null)
+  await expect(await save({ '1:2': 12500, '0:0': 4500 }), 200, { ok: true, rateVersion: 1 })
+  await expect(await save({ '0:0': 4500, '1:2': 12500 }), 200, { ok: true, rateVersion: 1 })
+  await expect(await save({ '0:0': 4500 }), 200, { ok: true, rateVersion: 2 })
+  const edited = await board(a, MASTER)
+  assert.equal(edited.rateVersion, 2)
+  assert.deepEqual(edited.rates, { '0:0': 4500 })
+  assert.equal((await board(a, CUSTOMER)).rateVersion, null)
+})
+
 test('вход обязателен и для чтения, и для записи', async () => {
   const a = api({ DB: fakeD1() })
   await expect(await call(worker, { user: null, env: a.env }), 401, {
