@@ -121,6 +121,23 @@ function materialComparisonTables(previousPlan,currentPlan,previousTitle,current
       'Упак. стало','Цена была, ₽','Цена стала, ₽','Сумма была, ₽','Сумма стала, ₽','Разница, ₽'],rows:lines}]
 }
 
+function surveyCheckTable(plan, walls=[...wallInventory(plan).values()]) {
+  const rows=[]
+  const locations=new Map()
+  for(const [index,wall] of walls.entries()){
+    const rooms=plan.rooms.filter(room=>room.closed && plannerSharesWall(room,wall.a,wall.b))
+    const location=[rooms.map(room=>room.name).join(' / '),'С'+(index+1)]
+    locations.set(wall.key,location)
+    if(!wall.width)rows.push([...location,'Измерить толщину стены'])
+  }
+  for(const [index,opening] of plan.openings.entries()){
+    if(opening.kind!=='window' || opening.sill!=null)continue
+    const location=locations.get([opening.from,opening.to].sort().join('|'))
+    const [rooms,wall]=location||['—','—']
+    rows.push([rooms,'П'+(index+1)+' · '+wall,'Измерить высоту от пола до подоконника'])
+  }
+  return {name:'Проверить на объекте',headers:['Помещение','На плане','Что измерить'],rows}
+}
 function workDataTables(plan, workRows) {
   const mountingPosition=fixtureMountingPositions(plan)
   const materials=materialLines(plan)
@@ -129,7 +146,9 @@ function workDataTables(plan, workRows) {
   const openingNumbers=new Map(plan.openings.map((o,i)=>[o.id,i+1]))
   const sourceScale=plannerSourceScale(plan)
   const reviewedRooms=plan.rooms.filter(r=>r.closed && (r.surveyArea!=null || r.surveyNote))
+  const surveyChecks=surveyCheckTable(plan,walls)
   return [
+    ...(surveyChecks.rows.length?[surveyChecks]:[]),
     {name:'Объёмы', headers:['Помещение','Пол, м²','Потолок, м²','Периметр, м','Стены, м²','Плинтус, м'],
       rows:plan.rooms.filter(r=>r.closed).map(r=>{const m=sheetMetrics(plan,r);return [r.name,m.floor,m.ceiling,m.perimeter,m.walls,m.baseboard]})},
     ...(sourceScale?[{name:'Масштаб подложки',

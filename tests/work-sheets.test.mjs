@@ -81,6 +81,19 @@ test('замечание к окну сохраняется в копии, ра�
   const row=model.workDataTables(saved,[]).find(t=>t.name==='Проёмы').rows[0]
   assert.deepEqual(Array.from(row.slice(-2)),['Не измерен',note])
 })
+test('проверка на объекте использует номера стен и окон текущей ревизии',()=>{
+  const plan=survey()
+  plan.wallWidths={'n0|n1':180,'n1|n2':180,'n0|n3':180}
+  plan.openings[0].sill=null
+  const table=()=>model.workDataTables(plan,[]).find(t=>t.name==='Проверить на объекте')
+  assert.deepEqual(Array.from(table().rows,row=>Array.from(row)),[
+    ['Кухня','С3','Измерить толщину стены'],
+    ['Кухня','П1 · С1','Измерить высоту от пола до подоконника'],
+  ])
+  plan.wallWidths['n2|n3']=180
+  plan.openings[0].sill=0
+  assert.equal(table(),undefined)
+})
 test('порог следует ширине двери и исключается из закупки при потере привязки',()=>{
   const plan=survey(),door=plan.openings[0]
   Object.assign(door,{kind:'door',w:.9})

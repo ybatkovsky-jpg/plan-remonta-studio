@@ -117,6 +117,7 @@ plan.rooms[0].surveyNote="Не передавать"
 plan.openings[0].surveyNote="Не передавать"
 base.rooms[0].name='Исходная'
 project().issuedAlbums=[{id:'rev1',title:'Ревизия 1',plan:structuredClone(plan),base:structuredClone(base)}]
+project().issuedAlbums[0].plan.openings[0].sill=null
 project().apartmentPlan=structuredClone(plan);project().apartmentPlan.fixtures=[];save();render()
 })()`)
 const projectId=await ev('project().id')
@@ -206,6 +207,9 @@ assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),1)
 await ev('dialog.close(); state.active='+JSON.stringify(projectId)+'; page="project"; render()')
 await click('[data-work-sheets]')
 await choose('[data-archive]','rev1')
+await choose('[data-sheet]','quantities')
+assert.match(await ev('dialog.innerText'),/Проверить на объекте/)
+assert.match(await ev('dialog.innerText'),/П1 · С1\s+Измерить высоту от пола до подоконника/)
 await click('[data-album]')
 await ev('document.querySelectorAll("[name=album-page]").forEach(input=>{input.checked=["layout","power"].includes(input.value)})')
 const availableTabs=async()=>await (await fetch(debug+'/json/list')).json()
