@@ -134,15 +134,15 @@ await choose('[name=existing]','0')
 assert.ok(await ev('!document.querySelector("[data-issued-sheet]").hidden'))
 
 const optOut=process.argv.includes('--without')
-const preview=()=>ev('document.querySelector("[data-measure-preview]").textContent')
-assert.match(await preview(),/Кухня/)
+const measurePreview=()=>ev('document.querySelector("[data-measure-preview]").textContent')
+assert.match(await measurePreview(),/Кухня/)
 await choose('[name=issuedSheet]','survey')
-assert.match(await preview(),/Исходная/)
+assert.match(await measurePreview(),/Исходная/)
 await choose('[name=issuedSheet]','power')
 assert.equal(await ev('document.querySelector("[name=shareMeasures]").disabled'),true)
 await choose('[name=issuedSheet]','layout')
 if(optOut)await click('[name=shareMeasures]')
-const expected=await preview()
+const expected=await measurePreview()
 assert.doesNotMatch(expected,/Исходная|Не передавать|Кровать|Розетка|Плитка/)
 assert.match(expected,/П2 на С2 · дверь · ширина 900 мм · высота 2100 мм · сверху 600 мм, снизу 1500 мм/)
 await click('dialog form > button.primary')
@@ -292,6 +292,49 @@ assert.match(await ev('dialog.innerText'),/Доступ мастера откр�
 assert.equal(await status('plan-album?request='+id+'&revision='+current),200)
 assert.equal(await status('plan?request='+id+'&revision='+uploaded.revisionKey),200)
 console.log('PASS owner revoked from archive, closed both plans and PDF, restored original links')
+
+// Keep the demonstration project intact for the optional phone preview.
+await ev(`(() => {
+  dialog.close()
+  const copy = structuredClone(project())
+  copy.id = uid()
+  copy.name = 'Проверка синхронизации листов'
+  state.projects.push(copy)
+  state.active = copy.id
+  save()
+})()`)
+const syncProjectId = await ev('project().id')
+const syncRecord = JSON.stringify('p:' + syncProjectId)
+const getSyncRecord = 'cloudRequest("record?id=" + encodeURIComponent(' + syncRecord + '))'
+await waitFor('(async () => { await syncCloud(); return (await ' + getSyncRecord +
+  '.catch(() => null))?.data?.apartmentPlan.materials[0]?.price === 800 })()', 'Initial sheets did not sync')
+await ev('openWorkSheets()')
+await choose('[data-sheet]', 'finish')
+const sheetButton = label => ev('Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === ' +
+  JSON.stringify(label) + ').click()')
+await sheetButton('Изменить · Плитка')
+await ev('Array.from(dialog.querySelectorAll("label")).find(label => label.textContent === "Цена упаковки, ₽").querySelector("input").value = "900"')
+await sheetButton('Применить изменения')
+await ev(`(async () => {
+  const remote = await ${getSyncRecord}
+  remote.data.apartmentPlan.rooms[0].height = 3.2
+  await cloudRequest('record', { id: ${syncRecord}, version: remote.version, data: remote.data })
+  await syncCloud()
+})()`)
+assert.equal(await ev('project().apartmentPlan.rooms[0].height'), 2.7)
+await sheetButton('Сохранить листы')
+const conflictCopy = 'state.projects.find(p => p.name === "Проверка синхронизации листов · копия с устройства")'
+await waitFor('(async () => { await syncCloud(); return Boolean(' + conflictCopy + ') })()', 'No copy for conflicting sheet edits')
+assert.equal(await ev('project().apartmentPlan.rooms[0].height'), 3.2)
+assert.equal(await ev('project().apartmentPlan.materials[0].price'), 800)
+assert.equal(await ev(conflictCopy + '.apartmentPlan.rooms[0].height'), 2.7)
+const copyId = await ev(conflictCopy + '.id')
+const copyRecord = JSON.stringify('p:' + copyId)
+await waitFor('(async () => { await syncCloud(); return (await cloudRequest("record?id=" + encodeURIComponent(' +
+  copyRecord + ')).catch(() => null))?.data?.apartmentPlan.materials[0]?.price === 900 })()', 'Copy with sheet edits did not sync')
+await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
+  ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
+console.log('PASS concurrent geometry and sheet edits both persisted on the server')
 assert.deepEqual(errors,[])
 console.log('PASS mobile master, opt-out='+optOut+', outsider 403, revision only')
 if(preview){
