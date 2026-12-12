@@ -134,6 +134,19 @@ test('копия переносит план и отклоняет повреж�
   assert.throws(()=>model.checkPlanBackup(backup))
 })
 
+test('расположение дверных петель переживает экспорт резервной копии и отрисовку листа',()=>{
+  const plan=survey()
+  Object.assign(plan.openings[0],{kind:'door',hinge:'to',swing:-1})
+  const backup=model.makePlanBackup({name:'Дверь',apartmentPlan:plan})
+  const restored=model.checkPlanBackup(JSON.parse(JSON.stringify(backup))).active.plan
+  const svg=svgNode()
+  model.drawWorkSheet(svg,restored,restored,'layout')
+  const door=svg.children.flatMap(element=>element.children).find(element=>element.attrs['data-door-path']==='window')
+  assert.equal(door.attrs.d,'M1.2 0 V-1.2 A1.2 1.2 0 0 0 0 0')
+  backup.active.plan.openings[0].hinge='invalid'
+  assert.throws(()=>model.checkPlanBackup(backup))
+})
+
 test('резервная копия восстанавливает архив без зафиксированной сметы',()=>{
   const plan=survey()
   const revision={id:'legacy',title:'Ранняя ревизия',date:'2026-12-01T10:00:00.000Z',plan,base:structuredClone(plan)}

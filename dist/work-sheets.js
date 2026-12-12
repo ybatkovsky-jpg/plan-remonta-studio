@@ -386,8 +386,7 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
         plannerSvg(g,'line',{x1:0,x2:o.w,y1:0,y2:0,stroke:'#a15e21','stroke-width':Math.max(depth,.08)})
         const note=plannerSvg(g,'title',{});note.textContent='Порог '+number+' · '+o.w+' м'
       }
-      const y=o.w*o.inside*o.swing
-      plannerSvg(g,'path',{d:'M0 0 V'+y+' A'+o.w+' '+o.w+' 0 0 '+(y>0?0:1)+' '+o.w+' 0',fill:'none',stroke:'#58615e','stroke-width':font*.13})
+      plannerSvg(g,'path',{d:plannerDoorPath(o),fill:'none',stroke:'#58615e','stroke-width':font*.13,'data-door-path':o.id})
     }else{
       const marked=number===surveyMark
       plannerSvg(g,'rect',{x:0,y:-depth/2,width:o.w,height:depth,fill:marked?'#ffe0ad':'#c8ebf3',

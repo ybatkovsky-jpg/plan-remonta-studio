@@ -652,6 +652,51 @@ assert.equal(JSON.parse(invitee.available.find(row=>row.id===directRequest.id).q
 await api('owner','board/close',{request:directRequest.id})
 console.log('PASS two direct invitations use the selected revision and reuse the exact same request')
 
+await ev('dialog.close(); openApartmentPlanner()')
+async function selectDoor(){
+  const [x,y]=await ev(`(() => {
+    dialog.querySelector('.planner-board').scrollIntoView({block:'center'})
+    const door=dialog.querySelector('[data-opening-id=door]')
+    const point=new DOMPoint(.45,0).matrixTransform(door.getScreenCTM())
+    return [point.x,point.y]
+  })()`)
+  await mouse('mousePressed',x,y)
+  await mouse('mouseReleased',x,y)
+}
+const editorDoorPath='dialog.querySelector("[data-opening-id=door] .planner-door").getAttribute("d")'
+await selectDoor()
+assert.deepEqual(await ev('Array.from(dialog.querySelector("[name=opening-swing]").options,option=>option.textContent)'),
+  ['В «Кухня»','В «Спальня»'])
+assert.deepEqual(await ev('Array.from(dialog.querySelector("[name=opening-hinge]").options,option=>option.textContent)'),
+  ['Сверху на плане','Снизу на плане'])
+const doorShapes=new Set()
+for(const hinge of ['from','to']){
+  for(const swing of ['1','-1']){
+    await choose('[name=opening-hinge]',hinge)
+    await choose('[name=opening-swing]',swing)
+    await click('[data-update-opening]')
+    const shape=await ev(editorDoorPath)
+    assert.ok(shape.startsWith((hinge==='from'?'M0':'M0.9')+' 0 V'+(swing==='1'?'0.9':'-0.9')))
+    doorShapes.add(shape)
+  }
+}
+assert.equal(doorShapes.size,4)
+const savedDoorPath=await ev(editorDoorPath)
+await ev('Array.from(dialog.querySelectorAll("[data-room-list] button")).find(b=>b.querySelector("span").textContent==="Спальня").click()')
+await selectDoor()
+assert.equal(await ev('dialog.querySelector("[name=opening-swing]").value'),'1')
+assert.equal(await ev(editorDoorPath),savedDoorPath)
+await click('dialog form > button.primary')
+await waitFor('!dialog.open && project().apartmentPlan.openings.find(item=>item.id==="door").hinge==="to"','Door hinge did not save')
+await ev('openApartmentPlanner()')
+await selectDoor()
+assert.equal(await ev('dialog.querySelector("[name=opening-hinge]").value'),'to')
+assert.equal(await ev(editorDoorPath),savedDoorPath)
+await ev('dialog.close(); openWorkSheets()')
+assert.equal(await ev('dialog.querySelector("[data-door-path=door]").getAttribute("d")'),savedDoorPath)
+await ev('dialog.close()')
+console.log('PASS four door swings, adjacent room reference, save and working drawing agree')
+
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
 

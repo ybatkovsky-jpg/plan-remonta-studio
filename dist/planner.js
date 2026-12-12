@@ -435,6 +435,19 @@ function plannerWallRooms(rooms, opening) {
   return rooms.filter((room) => plannerSharesWall(room, { node: opening.from }, { node: opening.to }))
 }
 
+function plannerOpeningRoomSide(room, from, to) {
+  const forward=(from+1)%room.points.length===to
+  return plannerWinding(room.points)*(forward?1:-1)
+}
+
+function plannerDoorPath(door) {
+  const y=door.w*door.inside*door.swing
+  const fromEnd=door.hinge==='to'
+  const hinge=fromEnd?door.w:0, latch=fromEnd?0:door.w
+  const clockwise=(y>0)===fromEnd?1:0
+  return 'M'+hinge+' 0 V'+y+' A'+door.w+' '+door.w+' 0 0 '+clockwise+' '+latch+' 0'
+}
+
 function plannerOpeningInterval(other, opening, length) {
   if (other.from === opening.from && other.to === opening.to) return [other.offset, other.offset + other.w]
   if (other.from === opening.to && other.to === opening.from) return [length - other.offset - other.w, length - other.offset]
@@ -636,8 +649,9 @@ function openApartmentPlanner() {
     '<label data-opening-offset>От угла до края, м<input name="opening-offset" type="number" step="any"></label>' +
     '<small data-opening-clearance></small>' +
     '<label>Примечание к проёму<input name="opening-note" maxlength="250" placeholder="Например, уточнить высоту подоконника"></label>' +
-    '<label data-door-swing>Открывание<select name="opening-swing"><option value="1">В одну сторону</option><option value="-1">В другую сторону</option></select></label>' +
-    '<button type="button" class="button" data-update-opening>Применить размеры</button>' +
+    '<label data-door-swing>Куда открывается<select name="opening-swing"><option value="1"></option><option value="-1"></option></select></label>' +
+    '<label data-door-hinge>С какой стороны петли<select name="opening-hinge"><option value="from"></option><option value="to"></option></select></label>' +
+    '<button type="button" class="button" data-update-opening>Применить свойства проёма</button>' +
     '<p class="planner-feedback" data-opening-status role="status" hidden></p>' +
     '<button type="button" class="button planner-danger" data-delete-opening>Удалить проём</button></fieldset></aside></div>' +
     '<small data-draft-status role="status" hidden></small>' +
@@ -694,7 +708,7 @@ function openApartmentPlanner() {
   const openingHeight = get('[name=opening-height]')
   const openingOffset = get('[name=opening-offset]')
   const openingAnchor = get('[name=opening-anchor]')
-  let activeFace
+  let activeFace, openingRoomSide
   function showOpeningClearance() {
     const other = activeFace.end - activeFace.start - openingWidth.valueAsNumber - openingOffset.valueAsNumber
     const hint = get('[data-opening-clearance]')
@@ -710,6 +724,7 @@ function openApartmentPlanner() {
   }
   openingWidth.oninput = openingOffset.oninput = showOpeningClearance
   const openingSwing = get('[name=opening-swing]')
+  const openingHinge = get('[name=opening-hinge]')
   const opening = () => draft.openings.find((item) => item.id === selectedOpening)
   const measure = (entry, layout = draft) => repairGeometry.measuredRoom({
     name: entry.name, height: entry.height, mode: 'polygon', points: plannerInsidePoints(entry, layout.wallWidths, layout.wallSides),
@@ -1065,9 +1080,8 @@ function openApartmentPlanner() {
             plannerSvg(graphic, 'line', { x1: 0, x2: item.w, y1: offset * pixel, y2: offset * pixel, class: 'planner-window' })
           }
         } else {
-          const side = item.swing * item.inside
           plannerSvg(graphic, 'path', {
-            d: 'M0 0 V' + side * item.w + ' A' + item.w + ' ' + item.w + ' 0 0 ' + (side > 0 ? 0 : 1) + ' ' + item.w + ' 0',
+            d: plannerDoorPath(item),
             class: 'planner-door',
           })
         }
@@ -1133,10 +1147,23 @@ function openApartmentPlanner() {
       get('[name=opening-sill]').value = currentOpening.sill ?? ''
       openingHeight.value = currentOpening.h
       get('[name=opening-note]').value=currentOpening.surveyNote||''
-      openingSwing.value = currentOpening.swing
       get('[data-door-swing]').hidden = currentOpening.kind !== 'door'
+      get('[data-door-hinge]').hidden = currentOpening.kind !== 'door'
       const from = current.points.findIndex(point => point.node === currentOpening.from)
       const to = current.points.findIndex(point => point.node === currentOpening.to)
+      if (currentOpening.kind==='door') {
+        openingRoomSide=plannerOpeningRoomSide(current,from,to)
+        const nextRoom=plannerWallRooms(draft.rooms,currentOpening).find(entry=>entry.id!==current.id)
+        openingSwing.options[0].textContent='В «'+current.name+'»'
+        openingSwing.options[1].textContent=nextRoom?'В «'+nextRoom.name+'»':'На другую сторону стены'
+        openingSwing.value=currentOpening.swing*currentOpening.inside*openingRoomSide
+        const a=current.points[from],b=current.points[to]
+        const edges=a.x===b.x?['Сверху на плане','Снизу на плане']:['Слева на плане','Справа на плане']
+        const first=a.x<b.x || a.x===b.x && a.y<b.y
+        openingHinge.options[0].textContent=edges[first?0:1]
+        openingHinge.options[1].textContent=edges[first?1:0]
+        openingHinge.value=currentOpening.hinge||'from'
+      }
       activeFace = plannerOpeningBounds(draft, [current], current.points[from], current.points[to]).faces[0]
       if (openingAnchor.dataset.opening !== currentOpening.id) openingAnchor.value = 'from'
       openingAnchor.dataset.opening = currentOpening.id
@@ -1262,7 +1289,9 @@ function openApartmentPlanner() {
     } else {
       if (currentOpening) {
         title.textContent = currentOpening.kind === 'door' ? 'Выбрана дверь' : 'Выбрано окно'
-        hint.textContent = 'Выберите номер внутреннего угла и укажите расстояние до ближайшего края проёма.'
+        hint.textContent = currentOpening.kind === 'door'
+          ? 'Укажите, куда открывается дверь и с какого края проёма находятся петли.'
+          : 'Выберите номер внутреннего угла и укажите расстояние до ближайшего края проёма.'
       } else if (current && selectedWall !== null) {
         const start = current.points[selectedWall]
         const end = current.points[(selectedWall + 1) % current.points.length]
@@ -1728,13 +1757,16 @@ function openApartmentPlanner() {
       offset: openingAnchor.value === 'to'
         ? activeFace.end - openingOffset.valueAsNumber - openingWidth.valueAsNumber
         : activeFace.start + openingOffset.valueAsNumber,
-      swing: Number(openingSwing.value),
       surveyNote:get('[name=opening-note]').value.trim(),
     }
     if (Math.abs(updated.offset - item.offset) < 1e-9) updated.offset = item.offset
     if (Math.abs(updated.offset) < 1e-9) updated.offset = 0
     const sill = get('[name=opening-sill]')
     if (item.kind === 'window') updated.sill = sill.value === '' ? null : sill.valueAsNumber
+    else {
+      updated.swing = Number(openingSwing.value)*item.inside*openingRoomSide
+      updated.hinge = openingHinge.value
+    }
     return draft.openings.map((entry) => entry === item ? updated : entry)
   }
 
