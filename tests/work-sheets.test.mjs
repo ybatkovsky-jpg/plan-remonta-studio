@@ -186,6 +186,24 @@ test('3D сохраняет мировое положение окна на вн
   }
 })
 
+test('3D показывает створку в нужной комнате и сохраняет край петель при обратном обходе',()=>{
+  const plan=survey(),kitchen=plan.rooms[0],[a,b]=kitchen.points
+  const hall={id:'hall',name:'Холл',height:2.7,closed:true,points:[b,a,{x:0,y:-3,node:'ha'},{x:4,y:-3,node:'hb'}]}
+  plan.rooms.push(hall)
+  plan.wallWidths={'n0|n1':200}
+  const door=plan.openings[0]
+  Object.assign(door,{kind:'door',hinge:'to',h:2.1})
+  const leaf=room=>model.room3DGeometry(plan,room).doors
+  const coords=room=>Array.from(leaf(room)[0].points,p=>Array.from(p,v=>Math.round(v*1000)))
+  assert.deepEqual(coords(kitchen),[[1600,100,0],[1600,1300,0],[1600,1300,2100],[1600,100,2100]])
+  assert.equal(leaf(hall).length,0)
+  door.swing=-1
+  assert.deepEqual(coords(hall),[[1600,-100,0],[1600,-1300,0],[1600,-1300,2100],[1600,-100,2100]])
+  assert.equal(leaf(kitchen).length,0)
+  hall.points.reverse()
+  assert.deepEqual(coords(hall),[[1600,-100,0],[1600,-1300,0],[1600,-1300,2100],[1600,-100,2100]])
+})
+
 test('резервная копия сохраняет выбранную отделку и проверяет формат цвета',()=>{
   const plan=survey()
   plan.rooms[0].finishColors={walls:'#aabbcc'}

@@ -441,11 +441,14 @@ function plannerOpeningRoomSide(room, from, to) {
 }
 
 function plannerDoorPath(door) {
-  const y=door.w*door.inside*door.swing
+  const y=door.w*plannerDoorSide(door)
   const fromEnd=door.hinge==='to'
   const hinge=fromEnd?door.w:0, latch=fromEnd?0:door.w
   const clockwise=(y>0)===fromEnd?1:0
   return 'M'+hinge+' 0 V'+y+' A'+door.w+' '+door.w+' 0 0 '+clockwise+' '+latch+' 0'
+}
+function plannerDoorSide(door) {
+  return door.inside*door.swing
 }
 
 function plannerOpeningInterval(other, opening, length) {

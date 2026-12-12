@@ -63,15 +63,27 @@ function room3DGeometry(plan,room){
   const walls=plannerRoomFaces(room,plan.wallWidths,plan.wallSides)
   const ring=walls.flatMap((wall,i)=>wall.cornerReturn
     ? [walls[(i+walls.length-1)%walls.length].end,wall.start] : [wall.start])
-  const panels=[]
+  const panels=[], doors=[]
+  const winding=plannerWinding(room.points)
+  const openings=new Map(plan.openings.map(o=>[o.id,o]))
   walls.forEach((wall,i)=>{
     const a=room.points[i],b=room.points[(i+1)%walls.length]
     const offsets=roomOpeningOffsets(plan,room,wall,a,b)
     const cuts=offsets.cuts.map(c=>({...c,start:c.start-offsets.start,end:c.end-offsets.start}))
     panels.push({start:wall.start,end:wall.end,cuts})
+    for(const cut of cuts){
+      if(cut.kind!=='door' || !cut.fits)continue
+      const door=openings.get(cut.id), forward=door.from===a.node
+      if(plannerDoorSide(door)*(forward?1:-1)!==winding)continue
+      const dx=(wall.end.x-wall.start.x)/wall.length, dy=(wall.end.y-wall.start.y)/wall.length
+      const offset=(door.hinge==='to')===forward?cut.end:cut.start
+      const x=wall.start.x+dx*offset, y=wall.start.y+dy*offset
+      const tipX=x-dy*winding*door.w, tipY=y+dx*winding*door.w
+      doors.push({id:door.id,points:[[x,y,0],[tipX,tipY,0],[tipX,tipY,cut.head],[x,y,cut.head]]})
+    }
     if(wall.cornerReturn)panels.push({start:walls[(i+walls.length-1)%walls.length].end,end:wall.start,cuts:[]})
   })
-  return {ring,panels}
+  return {ring,panels,doors}
 }
 // Original models assembled from prisms in normalized coordinates.
 // Each item's plan dimensions, height and rotation set the actual model bounds.
@@ -163,7 +175,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   }
   const note=document.createElement('p');note.textContent='Для окон без обмера высота подоконника условная.';stage.append(note)
   const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':'Объёмный вид · '+room.name})
-  const {ring,panels}=room3DGeometry(plan,room)
+  const {ring,panels,doors}=room3DGeometry(plan,room)
   const winding=plannerWinding(ring)
   const zones=sheetFinishZones(plan,room)
   const legend=document.createElement('ul')
@@ -184,7 +196,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       camera={x:(hits[0]+hits[1])/2,y}
     }
     const eye=Math.min(1.6,room.height*.65)
-    function face(points,fill,zone,fixture){
+    function face(points,fill,detail={}){
       if(interior){
         const local=points.map(([x,y,z])=>[(x-camera.x)*cos-(y-camera.y)*sin,eye-z,(x-camera.x)*sin+(y-camera.y)*cos])
         const clipped=[]
@@ -195,18 +207,18 @@ function drawSheet3D(stage,plan,roomId,editable=false){
             const t=(near-p[2])/(q[2]-p[2]);clipped.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t,near])
           }
         })
-        if(clipped.length>=3)faces.push({projected:clipped.map(([x,y,z])=>[x/z,y/z]),fill,zone,fixture,depth:-clipped.reduce((n,p)=>n+p[2],0)/clipped.length})
+        if(clipped.length>=3)faces.push({projected:clipped.map(([x,y,z])=>[x/z,y/z]),fill,...detail,depth:-clipped.reduce((n,p)=>n+p[2],0)/clipped.length})
         return
       }
       const projected=points.map(([x,y,z])=>[x*cos-y*sin,(x*sin+y*cos)*.52-z*.85,(x*sin+y*cos)*.85+z*.52])
-      faces.push({projected,fill,zone,fixture,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
+      faces.push({projected,fill,...detail,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
     }
     const surfaces=interior?['floor','ceiling']:['floor']
     for(const surface of surfaces){
       const z=surface==='floor'?0:room.height
       face(ring.map(p=>[p.x,p.y,z]),roomSurfaceColor(room,surface))
       for(const {x,y,w,d,color,id} of zones.filter(zone=>zone.surface===surface)){
-        face([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],color,id)
+        face([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],color,{zone:id})
       }
     }
     const surfaceCount=faces.length
@@ -235,11 +247,12 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       panel(start,len,0,room.height)
     }
     for(const panel of panels)wallPanels(panel.start,panel.end,panel.cuts)
+    for(const door of doors)face(door.points,'#b68b65',{door:door.id})
     for(const f of plan.fixtures||[]){
       if(f.room!==room.id || f.sheet!=='furniture' && !(f.sheet==='water' && plumbingModels.has(f.name)))continue
       const p=sheetPosition(plan,f)
       if(!p)continue
-      for(const panel of fixtureModelFaces(f,p))face(panel.points,panel.color,null,f.id)
+      for(const panel of fixtureModelFaces(f,p))face(panel.points,panel.color,{fixture:f.id})
     }
     const coords=faces.flatMap(f=>f.projected),xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1])
     const x=Math.min(...xs),y=Math.min(...ys)
@@ -249,6 +262,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       const attributes={points:f.projected.map(p=>p.slice(0,2).join(',')).join(' '),fill:f.fill,stroke:'#58675c','stroke-width':.016}
       if(f.zone)attributes['data-finish-zone']=f.zone
       if(f.fixture)attributes['data-3d-fixture']=f.fixture
+      if(f.door)attributes['data-3d-door']=f.door
       plannerSvg(svg,'polygon',attributes)
     }
   }

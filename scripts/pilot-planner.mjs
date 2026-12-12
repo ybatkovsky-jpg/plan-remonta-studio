@@ -694,8 +694,16 @@ assert.equal(await ev('dialog.querySelector("[name=opening-hinge]").value'),'to'
 assert.equal(await ev(editorDoorPath),savedDoorPath)
 await ev('dialog.close(); openWorkSheets()')
 assert.equal(await ev('dialog.querySelector("[data-door-path=door]").getAttribute("d")'),savedDoorPath)
+await choose('[data-sheet]','3d')
+assert.equal(await ev('Boolean(dialog.querySelector("[data-3d-door=door]"))'),false)
+await choose('[data-sheet-room]','b')
+assert.equal(await ev('Boolean(dialog.querySelector("[data-3d-door=door]"))'),true)
+await choose('[data-archive]','rev1')
+assert.equal(await ev('Boolean(dialog.querySelector("[data-3d-door=door]"))'),false)
+await choose('[data-sheet-room]','a')
+assert.equal(await ev('Boolean(dialog.querySelector("[data-3d-door=door]"))'),true)
 await ev('dialog.close()')
-console.log('PASS four door swings, adjacent room reference, save and working drawing agree')
+console.log('PASS four door swings, 2D and 3D agree across rooms and revisions')
 
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
