@@ -8,10 +8,10 @@ import vm from 'node:vm'
 const source = readFileSync(new URL('../dist/cloud.js', import.meta.url), 'utf8')
 
 function cabinet() {
-  const out = { toasts: [], timers: [], status: { textContent: '' } }
+  const out = { toasts: [], timers: [], status: { textContent: '' }, events: {} }
   const server = { records: new Map() }
   const context = vm.createContext({
-    window: { addEventListener() {} },
+    window: { addEventListener: (type, callback) => { out.events[type] = callback } },
     document: { getElementById: (id) => id === 'cloud-status' ? out.status : null, addEventListener() {} },
     location: { reload() {} },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -86,6 +86,32 @@ test('первая синхронизация отправляет профил�
   // База профиля — состояние на момент синхронизации.
   assert.deepEqual(meta.profile.base.user.name, 'Аня')
   assert.deepEqual(cab.toasts, [])
+})
+
+test('возврат сети во время прерванного запроса запускает новую синхронизацию', async () => {
+  const cab = cabinet()
+  await cab.sync()
+  const project = cab.context.state.projects[0]
+  project.apartmentPlan = { version: 3, wallWidths: { 'a|b': 180 } }
+  const server = cab.context.server
+  const request = server.request
+  const interrupted = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  server.request = async (path, body) => {
+    if (path === 'record' && body.id === 'p:x') {
+      server.request = request
+      started.resolve()
+      return interrupted.promise
+    }
+    return request(path, body)
+  }
+  const pending = cab.sync()
+  await started.promise
+  const reconnected = cab.events.online()
+  interrupted.reject(new Error('Нет связи с сервером.'))
+  await Promise.all([pending, reconnected])
+  assert.equal(server.records.get('p:x')[1].apartmentPlan?.wallWidths['a|b'], 180)
+  assert.match(cab.status.textContent, /синхронизированы/)
 })
 
 test('запись, которой нет на сервере, отправляется заново', async () => {

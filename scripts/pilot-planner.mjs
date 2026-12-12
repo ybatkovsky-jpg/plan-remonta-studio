@@ -332,9 +332,28 @@ const copyId = await ev(conflictCopy + '.id')
 const copyRecord = JSON.stringify('p:' + copyId)
 await waitFor('(async () => { await syncCloud(); return (await cloudRequest("record?id=" + encodeURIComponent(' +
   copyRecord + ')).catch(() => null))?.data?.apartmentPlan.materials[0]?.price === 900 })()', 'Copy with sheet edits did not sync')
+console.log('PASS concurrent geometry and sheet edits both persisted on the server')
+
+await call('Network.enable')
+const connection = { latency:0, downloadThroughput:-1, uploadThroughput:-1 }
+await call('Network.emulateNetworkConditions', { ...connection, offline:true })
+try {
+  await ev('openApartmentPlanner()')
+  await choose('[name=planner-height]', '3.4')
+  await click('dialog form > button.primary')
+  await waitFor('!dialog.open && document.querySelector("#cloud-status").textContent.includes("ожидают синхронизации")',
+    'Offline edit was not queued')
+  assert.equal(await ev('readCabinet(cacheKey).then(cache => cache.state.projects.find(p => p.id === ' +
+    JSON.stringify(syncProjectId) + ').apartmentPlan.rooms[0].height)'), 3.4)
+} finally {
+  await call('Network.emulateNetworkConditions', { ...connection, offline:false })
+}
+await waitFor(getSyncRecord + '.then(record => record.data?.apartmentPlan.rooms[0].height === 3.4).catch(() => false)',
+  'Plan did not sync automatically after reconnecting')
+console.log('PASS offline plan edit persisted locally and reached the server automatically on reconnect')
+
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
-console.log('PASS concurrent geometry and sheet edits both persisted on the server')
 assert.deepEqual(errors,[])
 console.log('PASS mobile master, opt-out='+optOut+', outsider 403, revision only')
 if(preview){

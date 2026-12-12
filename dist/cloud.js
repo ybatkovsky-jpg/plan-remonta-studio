@@ -377,8 +377,11 @@ window.addEventListener('focus', () => {
     loadDirectory().catch(() => {})
   }
 })
-window.addEventListener('online', () => {
-  if (cloud.owner) syncCloud()
+window.addEventListener('online', async () => {
+  if (!cloud.owner) return
+  // The request started before the connection recovered can still fail.
+  await cloud.running
+  return syncCloud()
 })
 document.addEventListener('visibilitychange', () => {
   if (cloud.owner && !document.hidden) syncCloud()
