@@ -158,9 +158,10 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   const room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
   angle.type='range';angle.min='-180';angle.max='180';angle.value='35'
-  label.textContent='Поворот комнаты';label.append(angle);stage.append(label)
+  label.textContent='Поворот вида';label.append(angle);stage.append(label)
   const viewLabel=document.createElement('label'),view=document.createElement('select')
   viewLabel.textContent='Камера';view.add(new Option('Сверху со снятыми стенами','overview'));view.add(new Option('Изнутри помещения','inside'))
+  if(plan.rooms.filter(entry=>entry.closed).length>1)view.add(new Option('Вся квартира без стен','apartment'))
   viewLabel.append(view);stage.append(viewLabel)
   if(editable){
     const settings=document.createElement('details'),summary=document.createElement('summary')
@@ -178,15 +179,23 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   const {ring,panels,doors}=room3DGeometry(plan,room)
   const winding=plannerWinding(ring)
   const zones=sheetFinishZones(plan,room)
+  const activeScene={room,ring,doors,zones}
+  let apartment
   const legend=document.createElement('ul')
-  if(zones.length){
-    legend.setAttribute('aria-label','Зоны отделки')
-    stage.append(legend)
-  }
+  legend.setAttribute('aria-label','Зоны отделки')
+  stage.append(legend)
   function draw(){
     svg.replaceChildren()
     const rad=angle.value*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
-    const faces=[],interior=view.value==='inside'
+    const faces=[],interior=view.value==='inside',whole=view.value==='apartment'
+    if(whole && !apartment){
+      apartment=plan.rooms.filter(entry=>entry.closed).map(entry=>entry.id===roomId?activeScene:{
+        room:entry,...room3DGeometry(plan,entry),zones:sheetFinishZones(plan,entry),
+      })
+    }
+    const scenes=whole?apartment:[activeScene]
+    svg.setAttribute('aria-label',whole?'Объёмный вид всей квартиры':'Объёмный вид · '+room.name)
+    note.hidden=whole
     let camera=ring.reduce((p,a)=>({x:p.x+a.x/ring.length,y:p.y+a.y/ring.length}),{x:0,y:0})
     if(!sheetPointInside(camera,ring)){
       // Midpoint of an interior scan-line interval also works for concave rooms.
@@ -214,24 +223,29 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       faces.push({projected,fill,...detail,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
     }
     const surfaces=interior?['floor','ceiling']:['floor']
-    for(const surface of surfaces){
-      const z=surface==='floor'?0:room.height
-      face(ring.map(p=>[p.x,p.y,z]),roomSurfaceColor(room,surface))
-      for(const {x,y,w,d,color,id} of zones.filter(zone=>zone.surface===surface)){
-        face([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],color,{zone:id})
+    for(const scene of scenes){
+      for(const surface of surfaces){
+        const z=surface==='floor'?0:scene.room.height
+        face(scene.ring.map(p=>[p.x,p.y,z]),roomSurfaceColor(scene.room,surface),
+          surface==='floor'?{floor:scene.room.id}:{})
+        for(const {x,y,w,d,color,id} of scene.zones.filter(zone=>zone.surface===surface)){
+          face([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],color,{zone:id})
+        }
       }
     }
     const surfaceCount=faces.length
     const visibleZones=new Set(faces.map(panel=>panel.zone).filter(Boolean))
     legend.replaceChildren()
     legend.hidden=!visibleZones.size
-    for(const zone of zones.filter(zone=>visibleZones.has(zone.id))){
-      const item=document.createElement('li'), swatch=document.createElement('span')
-      swatch.setAttribute('aria-hidden','true')
-      swatch.style.cssText='display:inline-block;width:.8em;height:.8em;margin-inline-end:.4em;border:1px solid currentColor'
-      swatch.style.backgroundColor=zone.color
-      item.append(swatch, sheetSurfaces[zone.surface]+' · '+zone.name+' · '+rnd(zone.w*zone.d)+' м²')
-      legend.append(item)
+    for(const scene of scenes){
+      for(const zone of scene.zones.filter(zone=>visibleZones.has(zone.id))){
+        const item=document.createElement('li'), swatch=document.createElement('span')
+        swatch.setAttribute('aria-hidden','true')
+        swatch.style.cssText='display:inline-block;width:.8em;height:.8em;margin-inline-end:.4em;border:1px solid currentColor'
+        swatch.style.backgroundColor=zone.color
+        item.append(swatch, (whole?scene.room.name+' · ':'')+sheetSurfaces[zone.surface]+' · '+zone.name+' · '+rnd(zone.w*zone.d)+' м²')
+        legend.append(item)
+      }
     }
     function wallPanels(a,b,cuts){
       if(!interior&&((b.y-a.y)*sin-(b.x-a.x)*cos)*winding>0)return
@@ -246,10 +260,11 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       }
       panel(start,len,0,room.height)
     }
-    for(const panel of panels)wallPanels(panel.start,panel.end,panel.cuts)
-    for(const door of doors)face(door.points,'#b68b65',{door:door.id})
+    if(!whole)for(const panel of panels)wallPanels(panel.start,panel.end,panel.cuts)
+    for(const scene of scenes)for(const door of scene.doors)face(door.points,'#b68b65',{door:door.id})
+    const visibleRooms=new Set(scenes.map(scene=>scene.room.id))
     for(const f of plan.fixtures||[]){
-      if(f.room!==room.id || f.sheet!=='furniture' && !(f.sheet==='water' && plumbingModels.has(f.name)))continue
+      if(!visibleRooms.has(f.room) || f.sheet!=='furniture' && !(f.sheet==='water' && plumbingModels.has(f.name)))continue
       const p=sheetPosition(plan,f)
       if(!p)continue
       for(const panel of fixtureModelFaces(f,p))face(panel.points,panel.color,{fixture:f.id})
@@ -263,6 +278,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       if(f.zone)attributes['data-finish-zone']=f.zone
       if(f.fixture)attributes['data-3d-fixture']=f.fixture
       if(f.door)attributes['data-3d-door']=f.door
+      if(f.floor)attributes['data-3d-floor']=f.floor
       plannerSvg(svg,'polygon',attributes)
     }
   }
