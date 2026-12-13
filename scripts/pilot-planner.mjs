@@ -712,6 +712,7 @@ assert.equal(JSON.parse(invitee.available.find(row=>row.id===directRequest.id).q
 await api('owner','board/close',{request:directRequest.id})
 console.log('PASS two direct invitations use the selected revision and reuse the exact same request')
 
+const doorProjectId=await ev('project().id')
 await ev('dialog.close(); openApartmentPlanner()')
 async function selectDoor(){
   const [x,y]=await ev(`(() => {
@@ -741,16 +742,26 @@ for(const hinge of ['from','to']){
   }
 }
 assert.equal(doorShapes.size,4)
-const savedDoorPath=await ev(editorDoorPath)
+const lastDoorPath=await ev(editorDoorPath)
 await ev('Array.from(dialog.querySelectorAll("[data-room-list] button")).find(b=>b.querySelector("span").textContent==="Спальня").click()')
 await selectDoor()
 assert.equal(await ev('dialog.querySelector("[name=opening-swing]").value'),'1')
-assert.equal(await ev(editorDoorPath),savedDoorPath)
+assert.equal(await ev(editorDoorPath),lastDoorPath)
+await choose('[name=opening-hinge]','from')
 await click('dialog form > button.primary')
-await waitFor('!dialog.open && project().apartmentPlan.openings.find(item=>item.id==="door").hinge==="to"','Door hinge did not save')
+await waitFor('!dialog.open && project().apartmentPlan.openings.find(item=>item.id==="door").hinge==="from"','Door hinge did not save directly from the form')
+await ev('syncCloud()')
+await waitFor(`cloudRequest('record?id='+encodeURIComponent('p:'+${JSON.stringify(doorProjectId)}))
+  .then(record=>record.data?.apartmentPlan.openings.some(item=>item.id==='door' && item.hinge==='from' && item.swing===-1))
+  .catch(()=>false)`, 'Door orientation did not reach the server')
+const beforeDoorReload=await ev('performance.timeOrigin')
+await signin('owner')
+await waitFor(`performance.timeOrigin!==${beforeDoorReload} && cloud.ready && !cloud.running`,'Workspace did not reload')
+await ev('state.active='+JSON.stringify(doorProjectId)+'; page="project"; render()')
 await ev('openApartmentPlanner()')
 await selectDoor()
-assert.equal(await ev('dialog.querySelector("[name=opening-hinge]").value'),'to')
+assert.equal(await ev('dialog.querySelector("[name=opening-hinge]").value'),'from')
+const savedDoorPath='M0 0 V-0.9 A0.9 0.9 0 0 1 0.9 0'
 assert.equal(await ev(editorDoorPath),savedDoorPath)
 await ev('dialog.close(); openWorkSheets()')
 assert.equal(await ev('dialog.querySelector("[data-door-path=door]").getAttribute("d")'),savedDoorPath)
@@ -763,7 +774,7 @@ assert.equal(await ev('Boolean(dialog.querySelector("[data-3d-door=door]"))'),fa
 await choose('[data-sheet-room]','a')
 assert.equal(await ev('Boolean(dialog.querySelector("[data-3d-door=door]"))'),true)
 await ev('dialog.close()')
-console.log('PASS four door swings, 2D and 3D agree across rooms and revisions')
+console.log('PASS four door swings, direct save and reload, 2D and 3D agree across rooms and revisions')
 
 await ev('state.projects = state.projects.filter(p => p.id !== ' + JSON.stringify(syncProjectId) +
   ' && p.id !== ' + JSON.stringify(copyId) + '); state.active = ' + JSON.stringify(projectId) + '; save()')
