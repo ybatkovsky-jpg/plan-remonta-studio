@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import worker from '../worker/board.mjs'
-import { api, board, fakeD1, profileData, requestData, offerData, expect, migrations } from './helpers.mjs'
+import { api, applyMigrations, board, fakeD1, profileData, requestData, offerData, expect, migrations } from './helpers.mjs'
 const origin = 'https://remont.example'
 function setup(DB = fakeD1()) {
   const files = new Map()
@@ -420,7 +420,7 @@ test('закрытие доступа к плану после приёмки и
   assert.equal((await (await read('customer')).json()).data,data)
 })
 
-test('обновление со схемы main сохраняет старый лист, альбом, замечание и доступ мастера',async()=>{
+test('обновление со схемы main сохраняет переданный план, заявки, отклик и прайс',async()=>{
   const db=new DatabaseSync(':memory:')
   try {
     db.exec('CREATE TABLE local_migrations (tag TEXT PRIMARY KEY NOT NULL)')
@@ -429,13 +429,20 @@ test('обновление со схемы main сохраняет старый 
       db.exec(migration.sql)
       db.prepare('INSERT INTO local_migrations(tag) VALUES(?)').run(migration.name)
     }
-    const requestId='old-request', jobId='old-job', offerId='old-offer'
+    const requestId='old-request', jobId='old-job', offerId='old-offer', openId='old-open-request'
     const revision='11111111-2222-4333-8444-555555555555', blob='plans/'+revision
     const data='data:image/jpeg;base64,/9j/AAAA', pdf='%PDF-1.6 old original'
+    const measured=[{name:'Кухня',height:2.7,metrics:{floor:10}}]
+    const quantities=[{op:2,qty:10}]
+    const rates={'1:2':12500,'0:0':4500}
     db.prepare('INSERT INTO board_profiles(account,public_id,name,city,skills) VALUES(?,?,?,?,?)')
       .run('master','master-public','Мастер','Владивосток','[1]')
-    db.prepare("INSERT INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,status) VALUES(?,?,?,?,?,?,?,?,?,?,'accepted')")
-      .run(requestId,'customer','project',jobId,'Владивосток',1,'Тест','Замер','Квартира','')
+    db.prepare('INSERT INTO board_rates(account,rates) VALUES (?,?)').run('master',JSON.stringify(rates))
+    const insertRequest=db.prepare('INSERT INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,status,measured,quantities) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    insertRequest.run(requestId,'customer','project',jobId,'Владивосток',1,'Тест','Замер','Квартира','',
+      'accepted',JSON.stringify(measured),JSON.stringify(quantities))
+    insertRequest.run(openId,'customer','project','open-job','Владивосток',1,'Открытая заявка','Замер','Квартира','',
+      'open',JSON.stringify(measured),JSON.stringify(quantities))
     db.prepare('INSERT INTO board_offers(id,request_id,maker,name,cents,start,end,note) VALUES(?,?,?,?,?,?,?,?)')
       .run(offerId,requestId,'master','Мастер',10000,'2026-12-01','2026-12-02','')
     db.prepare('UPDATE board_requests SET chosen=? WHERE id=?').run(offerId,requestId)
@@ -465,9 +472,26 @@ test('обновление со схемы main сохраняет старый 
     assert.equal(await (await download('master',revision)).text(),pdf)
     const boardData=await board(api(env),'master')
     assert.deepEqual(boardData.events.find(event=>event.id==='legacy-pin')?.extra,JSON.parse(extra))
+    const response=boardData.sent.find(row=>row.id===requestId)
+    assert.deepEqual([response.status,response.offer_id,response.cents,response.selected],['accepted',offerId,10000,1])
+    for (const row of [response,boardData.available.find(row=>row.id===openId)]) {
+      assert.deepEqual(JSON.parse(row.measured),measured)
+      assert.deepEqual(JSON.parse(row.quantities),quantities)
+      assert.equal(row.plan_revision,'')
+    }
+    assert.deepEqual(boardData.rates,rates)
+    assert.equal(boardData.rateVersion,1)
+    const saveRates=(values,expectedVersion)=>call('board/rates','master',{rates:values,expectedVersion})
+    await expect(await saveRates(rates,1),200,{ok:true,rateVersion:1})
+    await expect(await saveRates({...rates,'1:2':13000},1),200,{ok:true,rateVersion:2})
+    assert.equal((await saveRates(rates,1)).status,409)
     const current=await (await read('customer')).json()
     assert.equal((await call('work/plan-access','customer',{request:requestId,revisionKey:current.revisionKey,version:0,shared:false})).status,200)
     assert.equal((await download('master',revision)).status,403)
     assert.equal(await (await download('customer',revision)).text(),pdf)
+    applyMigrations(db)
+    const afterUpgradeRetry=await board(api(env),'master')
+    assert.deepEqual(afterUpgradeRetry.rates,{...rates,'1:2':13000})
+    assert.equal(afterUpgradeRetry.rateVersion,2)
   } finally { db.close() }
 })
