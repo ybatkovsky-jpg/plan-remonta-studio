@@ -420,11 +420,19 @@ test('закрытие доступа к плану после приёмки и
   assert.equal((await (await read('customer')).json()).data,data)
 })
 
-test('обновление со схемы main сохраняет переданный план, заявки, отклик и прайс',async()=>{
+test('обновление старой базы сохраняет переданный план, заявки, отклик и прайс',async(t)=>{
+  await t.test('опубликованная версия Sites 11 (до 0007)',()=>checkLegacyUpgrade('0007_reviews'))
+  await t.test('main (до 0008)',()=>checkLegacyUpgrade('0008_plan_history'))
+})
+
+async function checkLegacyUpgrade(firstPendingMigration){
   const db=new DatabaseSync(':memory:')
   try {
     db.exec('CREATE TABLE local_migrations (tag TEXT PRIMARY KEY NOT NULL)')
-    const previous=migrations().filter(m=>m.name<'0008_plan_history')
+    const journal=migrations()
+    const firstPendingIndex=journal.findIndex(m=>m.name===firstPendingMigration)
+    assert.ok(firstPendingIndex>0)
+    const previous=journal.slice(0,firstPendingIndex)
     for(const migration of previous){
       db.exec(migration.sql)
       db.prepare('INSERT INTO local_migrations(tag) VALUES(?)').run(migration.name)
@@ -493,5 +501,14 @@ test('обновление со схемы main сохраняет переда�
     const afterUpgradeRetry=await board(api(env),'master')
     assert.deepEqual(afterUpgradeRetry.rates,{...rates,'1:2':13000})
     assert.equal(afterUpgradeRetry.rateVersion,2)
+
+    const a=api(env)
+    await expect(await a.message('master',{request:requestId,kind:'done',note:'Готово'}),200)
+    const done=(await board(a,'master')).events.find(event=>event.request_id===requestId && event.kind==='done')
+    await expect(await a.resolve('customer',{request:requestId,event:done.id,approve:true}),200,{ok:true})
+    await expect(await a.review('customer',{request:requestId,rating:9,text:'Всё по обмерам'}),200,{ok:true})
+    const directory=await expect(await call('work/directory?city='+encodeURIComponent('Владивосток'),'other'),200)
+    const card=directory.find(item=>item.public_id==='master-public')
+    assert.deepEqual([card.rating,card.reviews,card.reviewsList[0].text],[9,1,'Всё по обмерам'])
   } finally { db.close() }
-})
+}
