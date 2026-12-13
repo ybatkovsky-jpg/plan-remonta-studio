@@ -49,11 +49,21 @@ function drawElevations(stage,plan,room,selectedWalls){
         'font-size':.14,'font-family':'Arial, sans-serif',
         'text-anchor':'middle','dominant-baseline':'central'}).textContent=code
     }
+    const mounts=document.createElement('ul')
+    mounts.setAttribute('aria-label','Монтажные привязки')
+    const mm=value=>Math.round(Math.max(0,value)*1000)
     for(const [index,f] of (plan.fixtures||[]).entries()){
       if(f.room!==room.id||!f.to||plannerWallKey(a,b)!==[f.from,f.to].sort().join('|')||!sheetPosition(plan,f))continue
-      const x=f.from===a.node?f.offset:length-f.offset
-      plannerSvg(svg,'circle',{cx:x,cy:h-f.height,r:.07,fill:'#9c5028'})
-      plannerSvg(svg,'text',{x:x+.08,y:h-f.height,'font-size':.12}).textContent=(index+1)+'. '+f.name+' · '+f.height+' м'
+      const {before,after}=fixtureWallAxis({a,b},face,f)
+      const x=x1+before,y=h-f.height,number=String(index+1)
+      const radius=Math.max(.095,number.length*.043+.025)
+      plannerSvg(svg,'circle',{cx:x,cy:y,r:radius,fill:'#8e461e','data-elevation-fixture':f.id})
+      plannerSvg(svg,'text',{x,y,fill:'#fff','font-size':.11,'font-family':'Arial, sans-serif',
+        'text-anchor':'middle','dominant-baseline':'central'}).textContent=number
+      const item=document.createElement('li')
+      item.textContent=number+'. '+f.name+(f.group?' · '+f.group:'')+' · '+mm(before)+' мм от левого и '+mm(after)+
+        ' мм от правого внутреннего угла · '+mm(f.height)+' мм от пола до центра'
+      mounts.append(item)
     }
     for(const c of cuts){
       const size=document.createElement('p')
@@ -63,6 +73,7 @@ function drawElevations(stage,plan,room,selectedWalls){
       figure.append(size,offsets)
       if(c.surveyNote){const note=document.createElement('p');note.textContent=c.surveyNote;figure.append(note)}
     }
+    if(mounts.childElementCount)figure.append(mounts)
     const finish=(plan.materials||[]).filter(m=>m.room===room.id&&m.surface==='walls').map(m=>m.name)
     if(finish.length)caption.append(' · '+finish.join(', '))
   })

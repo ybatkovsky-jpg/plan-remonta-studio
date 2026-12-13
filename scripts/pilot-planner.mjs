@@ -94,9 +94,12 @@ async function waitFor(expression, description){
   throw Error(description+' · '+await ev('document.querySelector("#toast")?.textContent || ""'))
 }
 async function signin(user){
+  const {owner}=await api(user,'work/index')
   await call('Page.navigate',{url:origin+'/__signin?as='+user+'&return_to=/workspace.html'})
-  for(let i=0;i<100;i++){await pause(100);try{if(await ev('location.origin==='+JSON.stringify(origin)+' && typeof pinMap==="function" && cloud.ready && !!cloud.owner'))return}catch{}}
-  throw Error('Login failed')
+  const ready='location.origin==='+JSON.stringify(origin)+' && typeof pinMap==="function" && cloud.ready && cloud.owner==='+
+    JSON.stringify(owner)+' && !cloud.running && Boolean(document.querySelector("#content [data-apartment-plan]"))'
+  for(let i=0;i<100;i++){await pause(100);try{if(await ev(ready))return}catch{}}
+  throw Error('Pilot workspace did not finish loading for '+user)
 }
 try{
 origin=await serverAddress(server,'127.0.0.1')
@@ -353,6 +356,25 @@ const windowGeometry=await ev(`(() => {
 assert.deepEqual(windowGeometry,{wall:[3900],elevation:[500,1200,1300],volume:[500,1200,1300],marker:'П1'})
 assert.match(await ev('dialog.querySelector("[data-elevation-opening=win]").closest("figure").innerText'),/слева 0.5 м, справа 2.2 м/)
 console.log('PASS opening numbers, inside wall span and dimensions match on the elevation and in 3D')
+const mounting=await ev(`(() => {
+  const plan=structuredClone(project().issuedAlbums.find(album=>album.id==='rev1').plan)
+  const socket=plan.fixtures.find(item=>item.id==='socket')
+  Object.assign(socket,{from:socket.to,to:socket.from,offset:1.2})
+  plan.wallWidths['n0_0|n4_0']=100
+  const preview=document.createElement('div')
+  drawElevations(preview,plan,plan.rooms[0],new Set(['n4_0|n4_3']))
+  const marker=preview.querySelector('[data-elevation-fixture=socket]')
+  return {
+    point:['cx','cy'].map(attr=>Math.round(Number(marker.getAttribute(attr))*1000)),
+    row:preview.querySelector('[aria-label="Монтажные привязки"] li').textContent,
+    plan:sheetFixtureRows(plan,'power')[0].at(-1),
+  }
+})()`)
+assert.deepEqual(mounting.point,[1800,2400])
+assert.match(mounting.row,/Розетка · К1 · 1750 мм от левого и 1200 мм от правого внутреннего угла · 300 мм от пола до центра/)
+assert.match(mounting.plan,/1750 мм от верхнего и 1200 мм от нижнего/)
+assert.match(await ev('dialog.querySelector("[data-elevation-fixture=socket]").closest("figure").innerText'),/1800 мм от левого.*300 мм от пола/)
+console.log('PASS wall fixture offsets agree between plan, elevation and reversed mounting anchor')
 await click('[data-album]')
 await ev('document.querySelectorAll("[name=album-page]").forEach(input=>{input.checked=["layout","power"].includes(input.value)})')
 const availableTabs=async()=>await (await fetch(debug+'/json/list')).json()
@@ -793,7 +815,7 @@ if(process.argv.includes('--elevation')){
   await ev(`(() => {
     document.querySelectorAll('[name=album-page]').forEach(input=>{input.checked=input.value==='elevation'})
     document.querySelectorAll('[name=album-wall]').forEach(input=>{
-      input.checked=input.dataset.elevationRoom==='a' && input.value==='n0_0|n4_0'
+      input.checked=input.dataset.elevationRoom==='a' && ['n0_0|n4_0','n4_0|n4_3'].includes(input.value)
     })
   })()`)
   writeFileSync(join(folder,'control-elevation.pdf'),await printAlbum())
@@ -826,7 +848,7 @@ previewReady=Boolean(preview)
 }finally{
   ws.close()
   await stopServer(server)
-  try { await fetch(debug+'/json/close/'+page.id) }
+  try { await fetch(debug+'/json/close/'+page.id).catch(()=>{}) }
   finally { console.log('Pilot files kept in '+folder) }
 }
 if(previewReady){
