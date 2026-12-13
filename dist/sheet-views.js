@@ -200,11 +200,23 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   const zones=sheetFinishZones(plan,room)
   const activeScene={room,ring,doors,zones}
   let apartment
+  const fixturesByRoom=new Map(), fixtureFacesByRoom=new Map()
+  for(const item of plan.fixtures||[]){
+    if(item.sheet!=='furniture' && !(item.sheet==='water' && plumbingModels.has(item.name)))continue
+    if(!fixturesByRoom.has(item.room))fixturesByRoom.set(item.room,[])
+    fixturesByRoom.get(item.room).push(item)
+  }
+  function modelsInRoom(id){
+    if(!fixtureFacesByRoom.has(id))fixtureFacesByRoom.set(id,(fixturesByRoom.get(id)||[]).flatMap(item=>{
+      const position=sheetPosition(plan,item)
+      return position?fixtureModelFaces(item,position).map(panel=>({...panel,fixture:item.id})):[]
+    }))
+    return fixtureFacesByRoom.get(id)
+  }
   const legend=document.createElement('ul')
   legend.setAttribute('aria-label','Зоны отделки')
   stage.append(legend)
   function draw(){
-    svg.replaceChildren()
     const rad=angle.value*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
     const faces=[],interior=view.value==='inside',whole=view.value==='apartment'
     if(whole && !apartment){
@@ -281,25 +293,42 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     }
     if(!whole)for(const panel of panels)wallPanels(panel.start,panel.end,panel.cuts)
     for(const scene of scenes)for(const door of scene.doors)face(door.points,'#b68b65',{door:door.id})
-    const visibleRooms=new Set(scenes.map(scene=>scene.room.id))
-    for(const f of plan.fixtures||[]){
-      if(!visibleRooms.has(f.room) || f.sheet!=='furniture' && !(f.sheet==='water' && plumbingModels.has(f.name)))continue
-      const p=sheetPosition(plan,f)
-      if(!p)continue
-      for(const panel of fixtureModelFaces(f,p))face(panel.points,panel.color,{fixture:f.id})
+    for(const scene of scenes){
+      for(const model of modelsInRoom(scene.room.id))face(model.points,model.color,{fixture:model.fixture})
     }
-    const coords=faces.flatMap(f=>f.projected),xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1])
-    const x=Math.min(...xs),y=Math.min(...ys)
-    svg.setAttribute('viewBox',interior?'-1.2 -0.75 2.4 1.5':[x-.3,y-.3,Math.max(...xs)-x+.6,Math.max(...ys)-y+.6].join(' '))
+    if(interior)svg.setAttribute('viewBox','-1.2 -0.75 2.4 1.5')
+    else {
+      let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity
+      for(const f of faces)for(const [x,y] of f.projected){
+        left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y)
+      }
+      svg.setAttribute('viewBox',[left-.3,top-.3,right-left+.6,bottom-top+.6].join(' '))
+    }
     const backgrounds=faces.splice(0,surfaceCount)
-    for(const f of [...backgrounds,...faces.sort((a,b)=>a.depth-b.depth)]){
-      const attributes={points:f.projected.map(p=>p.slice(0,2).join(',')).join(' '),fill:f.fill,stroke:'#58675c','stroke-width':.016}
-      if(f.zone)attributes['data-finish-zone']=f.zone
-      if(f.fixture)attributes['data-3d-fixture']=f.fixture
-      if(f.door)attributes['data-3d-door']=f.door
-      if(f.floor)attributes['data-3d-floor']=f.floor
-      plannerSvg(svg,'polygon',attributes)
+    const ordered=backgrounds.concat(faces.sort((a,b)=>a.depth-b.depth))
+    for(const [index,f] of ordered.entries()){
+      const polygon=svg.children[index]||plannerSvg(svg,'polygon',{stroke:'#58675c','stroke-width':.016})
+      polygon.setAttribute('points',f.projected.map(([x,y])=>x+','+y).join(' '))
+      if(polygon.getAttribute('fill')!==f.fill)polygon.setAttribute('fill',f.fill)
+      setMarker(polygon,'data-finish-zone',f.zone)
+      setMarker(polygon,'data-3d-fixture',f.fixture)
+      setMarker(polygon,'data-3d-door',f.door)
+      setMarker(polygon,'data-3d-floor',f.floor)
     }
+    while(svg.childElementCount>ordered.length)svg.lastElementChild.remove()
   }
-  angle.oninput=draw;view.onchange=draw;draw()
+  function setMarker(polygon,name,value){
+    const previous=polygon.getAttribute(name)
+    if(value && value!==previous)polygon.setAttribute(name,value)
+    if(!value && previous!==null)polygon.removeAttribute(name)
+  }
+  let pendingFrame=null
+  angle.oninput=()=>{
+    if(pendingFrame!==null)return
+    pendingFrame=requestAnimationFrame(()=>{
+      pendingFrame=null
+      if(svg.isConnected)draw()
+    })
+  }
+  view.onchange=draw;draw()
 }

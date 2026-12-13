@@ -301,6 +301,17 @@ assert.deepEqual(await ev('Array.from(dialog.querySelectorAll("[data-3d-floor]")
 assert.ok(await ev('dialog.querySelectorAll("[data-3d-fixture=bath]").length>5'))
 assert.ok(await ev('dialog.querySelectorAll("[data-3d-fixture=bed]").length>5'))
 assert.equal(await ev('dialog.querySelectorAll("[data-3d-door=door]").length'),1)
+assert.equal(await ev(`(async () => {
+  const floor=dialog.querySelector('[data-3d-floor=a]')
+  const points=floor.getAttribute('points')
+  const angle=dialog.querySelector('[data-work-drawing] input[type=range]')
+  for(const value of [20,35,60]){
+    angle.value=value
+    angle.dispatchEvent(new Event('input'))
+  }
+  await new Promise(resolve=>requestAnimationFrame(resolve))
+  return floor===dialog.querySelector('[data-3d-floor=a]') && floor.getAttribute('points')!==points
+})()`),true)
 await ev('dialog.querySelector(".work-board").scrollIntoView({block:"center"})')
 const apartmentImage=await call('Page.captureScreenshot',{format:'png'})
 writeFileSync(join(folder,'apartment-3d.png'),Buffer.from(apartmentImage.data,'base64'))
