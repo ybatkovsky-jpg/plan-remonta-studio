@@ -555,9 +555,12 @@ for(let attempt=0;attempt<150 && !backupFile;attempt++){
   if(!backupFile)await pause(100)
 }
 assert.ok(backupFile,'Plan backup download is missing')
-const backupPath=join(folder,backupFile)
-const backup=JSON.parse(readFileSync(backupPath,'utf8'))
+const backupContents=readFileSync(join(folder,backupFile))
+const backup=JSON.parse(backupContents.toString('utf8'))
 assert.equal(backup.albums[0].workRows,undefined)
+// Chromium can still touch its download after the completed file appears.
+const backupPath=join(folder,'legacy-backup-import.json')
+writeFileSync(backupPath,backupContents)
 const backupRoot=(await call('DOM.getDocument')).root.nodeId
 const backupInput=(await call('DOM.querySelector',{nodeId:backupRoot,selector:'dialog [name=backup]'})).nodeId
 await call('DOM.setFileInputFiles',{nodeId:backupInput,files:[backupPath]})
