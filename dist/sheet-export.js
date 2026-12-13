@@ -73,8 +73,12 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
   add(cover,'h1',name);add(cover,'p',rev+' · '+new Date(date).toLocaleDateString('ru-RU'))
   add(cover,'h2','Состав альбома')
   list.forEach((id,i)=>add(cover,'p','Лист '+(i+1)+' · '+sheetNames[id]))
-  const surveyChecks=list.includes('layout') && !list.includes('quantities')?surveyCheckTable(plan):null
-  if(surveyChecks?.rows.length)add(cover,'p','Дополнение · '+surveyChecks.name)
+  const fieldChecks=[]
+  if(list.includes('survey'))fieldChecks.push(['survey',surveyCheckTable(base)])
+  if(list.includes('layout') && !list.includes('quantities'))fieldChecks.push(['layout',surveyCheckTable(plan)])
+  const supplements=fieldChecks.filter(([,table])=>table.rows.length)
+  const checkHeading=(id,table)=>sheetNames[id]+' · '+table.name
+  for(const [id,table] of supplements)add(cover,'p','Дополнение · '+checkHeading(id,table))
   const currentScale=plannerScaleText(plannerSourceScale(plan))
   const originalScale=list.includes('survey')?plannerScaleText(plannerSourceScale(base)):''
   if(originalScale && originalScale!==currentScale)add(cover,'p','Масштаб подложки исходного плана. '+originalScale)
@@ -114,9 +118,9 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
       if(rows.length)page.append(sheetTable(['№','Предмет','Помещение','Высота, м','Группа','Положение'],rows))
     }
   })
-  if(surveyChecks?.rows.length){
+  for(const [id,table] of supplements){
     const review=add(doc.body,'section','')
-    add(review,'h2',surveyChecks.name)
-    review.append(sheetTable(surveyChecks.headers,surveyChecks.rows))
+    add(review,'h2',checkHeading(id,table))
+    review.append(sheetTable(table.headers,table.rows))
   }
 }

@@ -36,7 +36,8 @@ ws.onmessage=({data})=>{
 function call(method,params={}){
   return new Promise((ok,fail)=>{
     const callId=++id
-    const timeout=setTimeout(()=>{pending.delete(callId);fail(Error(method+' timed out'))},10000)
+    const timeoutError=Error(method+' timed out')
+    const timeout=setTimeout(()=>{pending.delete(callId);fail(timeoutError)},10000)
     pending.set(callId,message=>{
       clearTimeout(timeout)
       if(message.error)fail(Error(message.error.message))
@@ -386,10 +387,8 @@ assert.match(mounting.row,/Розетка · К1 · 1750 мм от левого 
 assert.match(mounting.plan,/1750 мм от верхнего и 1200 мм от нижнего/)
 assert.match(await ev('dialog.querySelector("[data-elevation-fixture=socket]").closest("figure").innerText'),/1800 мм от левого.*300 мм от пола/)
 console.log('PASS wall fixture offsets agree between plan, elevation and reversed mounting anchor')
-await click('[data-album]')
-await ev('document.querySelectorAll("[name=album-page]").forEach(input=>{input.checked=["layout","power"].includes(input.value)})')
 const availableTabs=async()=>await (await fetch(debug+'/json/list')).json()
-async function printAlbum(){
+async function printAlbum(checkPreview){
   const existing=new Set((await availableTabs()).map(tab=>tab.id))
   await click('[data-album-options] button')
   let pdfTab
@@ -400,23 +399,48 @@ async function printAlbum(){
   assert.ok(pdfTab,'Album preview did not open.')
   const pdfSocket=new WebSocket(pdfTab.webSocketDebuggerUrl)
   await new Promise((ok,fail)=>{pdfSocket.onopen=ok;pdfSocket.onerror=fail})
-  try{
-    return await new Promise((ok,fail)=>{
-      const timeout=setTimeout(()=>fail(Error('Printing the pilot album timed out')),10000)
+  function fromPreview(method,params){
+    return new Promise((ok,fail)=>{
+      const timeout=setTimeout(()=>fail(Error(method+' timed out in the album preview')),10000)
       pdfSocket.onmessage=event=>{
+        const reply=JSON.parse(event.data)
+        if(reply.id!==1)return
         clearTimeout(timeout)
-        const result=JSON.parse(event.data)
-        if(result.error)fail(Error(result.error.message))
-        else ok(Buffer.from(result.result.data,'base64'))
+        if(reply.error)fail(Error(reply.error.message))
+        else ok(reply.result)
       }
-      pdfSocket.send(JSON.stringify({id:1,method:'Page.printToPDF',params:{preferCSSPageSize:true,printBackground:true}}))
+      pdfSocket.send(JSON.stringify({id:1,method,params}))
     })
+  }
+  try{
+    if(checkPreview){
+      const expression=`Array.from(document.querySelectorAll('section:has(> table)'), section=>({
+        heading:section.querySelector('h2')?.textContent,
+        rows:Array.from(section.querySelectorAll('tr'),row=>row.innerText)
+      }))`
+      const {result,exceptionDetails}=await fromPreview('Runtime.evaluate',{expression,returnByValue:true})
+      assert.equal(exceptionDetails,undefined)
+      checkPreview(result.value)
+    }
+    const printed=await fromPreview('Page.printToPDF',{preferCSSPageSize:true,printBackground:true})
+    return Buffer.from(printed.data,'base64')
   }finally{
     pdfSocket.close()
     await fetch(debug+'/json/close/'+pdfTab.id)
+    await call('Page.bringToFront')
   }
 }
-const pdf=await printAlbum()
+await click('[data-album]')
+await ev('document.querySelectorAll("[name=album-page]").forEach(input=>{input.checked=["survey","layout","power"].includes(input.value)})')
+const pdf=await printAlbum(tables=>{
+  const original=tables.find(table=>table.heading==='Исходный план · Проверить на объекте')
+  assert.ok(original,'The original drawing is missing its field checks')
+  assert.ok(original.rows.some(row=>/Исходная\s+С3\s+Измерить толщину стены/.test(row)))
+  assert.ok(!original.rows.some(row=>row.includes('П1 · С1')))
+  const checks=tables.find(table=>table.heading==='Итоговый план · Проверить на объекте')
+  assert.ok(checks?.rows.some(row=>/Кухня\s+П1 · С1\s+Измерить высоту от пола до подоконника/.test(row)))
+})
+console.log('PASS original and final PDFs list field measurements from their own drawings')
 const pdfPath=join(folder,'control-album.pdf')
 writeFileSync(pdfPath,pdf)
 await ev('pinMap('+record+')')
@@ -426,7 +450,7 @@ for(const field of ['attachment','album']){
  const {nodeId}=await call('DOM.querySelector',{nodeId:root,selector:'input[name='+field+']'})
  await call('DOM.setFileInputFiles',{nodeId,files:[pdfPath]})
 }
-await choose('input[name=sheet]','2')
+await choose('input[name=sheet]','3')
 await click('dialog form > button.primary')
 for(let i=0;i<80;i++){await pause(100);if(await ev('!!document.querySelector("[data-plan-history]")'))break}
 assert.equal(await ev('document.querySelectorAll("[data-plan-history] option").length'),2,await ev('document.querySelector("#toast").textContent'))
@@ -434,7 +458,7 @@ await signin('master')
 await ev('refreshMarket()')
 await ev('pinMap('+record+')')
 assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),0)
-assert.match(await ev('dialog.innerText'),/Страница 2 из /)
+assert.match(await ev('dialog.innerText'),/Страница 3 из /)
 const current=await ev('document.querySelector("[data-plan-history]").value')
 assert.notEqual(current,uploaded.revisionKey)
 const download=await ev('document.querySelector("a[href*=plan-album]").href')
