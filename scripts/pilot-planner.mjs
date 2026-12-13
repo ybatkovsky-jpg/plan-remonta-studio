@@ -335,6 +335,24 @@ await choose('[data-archive]','')
 assert.equal(await ev('document.querySelectorAll("[data-survey-mark]").length'),0)
 await choose('[data-archive]','rev1')
 console.log('PASS survey checklist highlights a window and wall in their selected revision')
+await choose('[data-sheet]','elevation')
+const windowGeometry=await ev(`(() => {
+  const aperture=dialog.querySelector('[data-elevation-opening=win]')
+  const wall=aperture.parentElement.querySelector('[data-elevation-face]')
+  const plan=project().issuedAlbums.find(album=>album.id==='rev1').plan
+  const panel=room3DGeometry(plan,plan.rooms[0]).panels.find(entry=>entry.cuts.some(c=>c.id==='win'))
+  const cut=panel.cuts.find(c=>c.id==='win')
+  const round = values => values.map(value=>Math.round(Number(value)*1000))
+  return {
+    wall:round([wall.getAttribute('width')]),
+    elevation:round([aperture.getAttribute('x'),aperture.getAttribute('width'),aperture.getAttribute('height')]),
+    volume:round([panel.start.x+cut.start,cut.end-cut.start,cut.head-cut.sill]),
+    marker:aperture.nextElementSibling.textContent,
+  }
+})()`)
+assert.deepEqual(windowGeometry,{wall:[3900],elevation:[500,1200,1300],volume:[500,1200,1300],marker:'П1'})
+assert.match(await ev('dialog.querySelector("[data-elevation-opening=win]").closest("figure").innerText'),/слева 0.5 м, справа 2.2 м/)
+console.log('PASS opening numbers, inside wall span and dimensions match on the elevation and in 3D')
 await click('[data-album]')
 await ev('document.querySelectorAll("[name=album-page]").forEach(input=>{input.checked=["layout","power"].includes(input.value)})')
 const availableTabs=async()=>await (await fetch(debug+'/json/list')).json()
@@ -768,6 +786,19 @@ assert.equal(moved[0].extra.files[0].name,'survey-photo.png')
 assert.equal(moved[0].note,'Сверить положение окна')
 console.log('PASS replaced plan: form text and photo survived choosing a new coordinate, one pin on the new revision')
 await signin('owner')
+if(process.argv.includes('--elevation')){
+  await ev('state.active='+JSON.stringify(projectId)+'; openWorkSheets()')
+  await choose('[data-archive]','rev1')
+  await click('[data-album]')
+  await ev(`(() => {
+    document.querySelectorAll('[name=album-page]').forEach(input=>{input.checked=input.value==='elevation'})
+    document.querySelectorAll('[name=album-wall]').forEach(input=>{
+      input.checked=input.dataset.elevationRoom==='a' && input.value==='n0_0|n4_0'
+    })
+  })()`)
+  writeFileSync(join(folder,'control-elevation.pdf'),await printAlbum())
+  await ev('dialog.close()')
+}
 assert.deepEqual(errors,[])
 console.log('PASS mobile master, opt-out='+optOut+', outsider 403, revision only')
 if(preview){
