@@ -646,11 +646,22 @@ console.log('PASS downloaded and restored legacy backup with a revision without 
 const originalRates=(await api('owner','board')).rates
 const {rateVersion:issuedPriceVersion}=await api('owner','board/rates',{rates:{'1:2':12500}})
 await ev(`(() => {
-  project().jobs = [{id:'rate-qa',trade:1,rooms:['Кухня'],req:[],volumes:{2:10}}]
+  project().jobs = [{id:'rate-qa',trade:1,rooms:['Кухня'],req:[],volumes:{}}]
   state.rateCards ||= {}
   state.rateCards[state.user.id] = {'1:2':12500}
 })()`)
 await ev('refreshMarket()')
+const laminateInput='dialog.querySelector("[name=v2]")'
+async function setLaminateVolume(value){
+  await ev(`(()=>{const input=${laminateInput};input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+}
+await ev('volumesForm("rate-qa")')
+const originalAutomaticVolume=Number(await ev(laminateInput+'.placeholder'))
+assert.ok(originalAutomaticVolume>10)
+await setLaminateVolume('10')
+assert.match(await ev('dialog.querySelector("#volume-source-2").textContent'),/Введено вручную.*По обмерам/)
+await click('dialog form > button.primary')
+await waitFor('!dialog.open && project().jobs[0].volumes[2]===10','Manual work quantity did not save')
 await ev('openWorkSheets()')
 await choose('[data-sheet]','quantities')
 const laminateRow='Array.from(dialog.querySelectorAll("tr")).find(row=>row.cells[2]?.textContent==="Уложить ламинат")'
@@ -662,6 +673,35 @@ assert.ok(ratedRevision)
 await click('dialog form > button.primary')
 await waitFor('!dialog.open && project().issuedAlbums.at(-1)?.id === '+JSON.stringify(ratedRevision),'Could not save priced revision')
 assert.equal(await ev('checkPlanBackup(JSON.parse(JSON.stringify(makePlanBackup(project())))).albums.at(-1).rateVersion'),issuedPriceVersion)
+
+const beforeWallMove=await ev('project().apartmentPlan')
+await ev(`(() => {
+  const plan=project().apartmentPlan,wall=plan.openings.find(item=>item.id==='door')
+  for(const room of plan.rooms){
+    for(const point of room.points)if(point.node===wall.from || point.node===wall.to)point.x+=.25
+  }
+  plannerCheckRoomOverlap(plan)
+  plannerCheckOpenings(plan.rooms,plan.openings,plan)
+  volumesForm('rate-qa')
+})()`)
+const movedAutomaticVolume=Number(await ev(laminateInput+'.placeholder'))
+assert.equal(Number((movedAutomaticVolume-originalAutomaticVolume).toFixed(3)),.75)
+assert.equal(await ev(laminateInput+'.value'),'10')
+assert.match(await ev('dialog.querySelector("#volume-source-2").textContent'),/Введено вручную.*По обмерам/)
+await setLaminateVolume('')
+assert.equal(await ev('dialog.querySelector("#volume-source-2").textContent'),'По обмерам')
+await click('dialog form > button.primary')
+await waitFor('!dialog.open && project().jobs[0].volumes[2]===undefined','The manual quantity did not clear')
+await ev('openWorkSheets()')
+await choose('[data-sheet]','quantities')
+assert.deepEqual(await ev(laminatePrice),[String(movedAutomaticVolume),'125',String(Math.round(movedAutomaticVolume*12500)/100)])
+await choose('[data-archive]',ratedRevision)
+assert.deepEqual(await ev(laminatePrice),['10','125','1250'])
+await ev('dialog.close(); project().apartmentPlan='+JSON.stringify(beforeWallMove)+'; volumesForm("rate-qa")')
+await setLaminateVolume('10')
+await click('dialog form > button.primary')
+await waitFor('!dialog.open && project().jobs[0].volumes[2]===10','Could not restore the pilot quantity')
+console.log('PASS geometry recalculates automatic work volumes; the manual value survives until cleared and the archive stays fixed')
 
 const {rateVersion:draftPriceVersion}=await api('owner','board/rates',{rates:{}})
 assert.equal(draftPriceVersion,issuedPriceVersion+1)

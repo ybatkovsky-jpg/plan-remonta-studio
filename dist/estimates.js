@@ -32,7 +32,7 @@ function jobQuantities(p, j) {
 function volumesForm(jid) {
   const p = project(),
     j = p.jobs.find((j) => j.id === jid),
-    rows = jobQuantities(p, j)
+    rows = jobQuantities(p, { ...j, volumes: {} })
   show(
     'Состав и объёмы · ' + trades[j.trade][1],
     '<p class="muted">Расчёт по обмеренным комнатам: ' +
@@ -45,17 +45,17 @@ function volumesForm(jid) {
       '. Поля без исходных данных заполните после замера. Чтобы вернуть расчёт по плану, очистите ручное значение.</p>' +
       rows
         .map((r, i) =>
-          field(
+          '<div>' + field(
             esc(r.label) + ' · ' + r.unit,
             input(
               'v' + i,
               'type="number" step=".001" min=".001" placeholder="' +
                 (r.qty ?? 'После замера') +
-                '" value="' +
+                '" aria-describedby="volume-source-' + i + '" value="' +
                 (j.volumes?.[i] ?? '') +
                 '"',
             ),
-          ),
+          ) + '<small class="muted" id="volume-source-' + i + '" hidden></small></div>',
         )
         .join(''),
     (f) => {
@@ -66,6 +66,19 @@ function volumesForm(jid) {
       finish('Объёмы сохранены')
     },
   )
+  const form = dialog.querySelector('form')
+  for (const [i, row] of rows.entries()) {
+    const volume = form.elements.namedItem('v' + i)
+    const source = form.querySelector('#volume-source-' + i)
+    function updateSource() {
+      const automatic = row.qty == null ? '' : 'По обмерам'
+      source.textContent = volume.value === '' ? automatic : 'Введено вручную' +
+        (automatic ? ' · ' + automatic + ' ' + row.qty.toLocaleString('ru-RU') + ' ' + row.unit : '')
+      source.hidden = !source.textContent
+    }
+    volume.addEventListener('input', updateSource)
+    updateSource()
+  }
 }
 function ratesFor(makerId) {
   const serverRates = makerId === state.user.id ? market.rates : null
