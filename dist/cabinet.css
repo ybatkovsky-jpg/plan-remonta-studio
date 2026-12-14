@@ -857,6 +857,10 @@ dialog #trace {
 .shared-plan-file {
   overflow-wrap: anywhere;
 }
+.shared-pdf-preview canvas {
+  width: 100%;
+  height: auto;
+}
 .shared-zoom {
   display: flex;
   align-items: center;

@@ -47,6 +47,74 @@ function sharedLegendHtml(text) {
   return html + (opened ? '</ul></details>' : '') + '</div>'
 }
 
+function bindSharedPdfPreview(preview, albumUrl) {
+  const pages=preview.querySelector('select')
+  const canvas=preview.querySelector('canvas')
+  const status=preview.querySelector('[role=status]')
+  let release=()=>{}
+  preview.ontoggle=async()=>{
+    release()
+    if(!preview.open)return
+    const loading=new AbortController()
+    const active=()=>preview.open && preview.isConnected && dialog.open && !loading.signal.aborted
+    let task
+    const removed=new MutationObserver(()=>{if(!preview.isConnected)release()})
+    removed.observe(dialog,{childList:true})
+    dialog.addEventListener('close',()=>release(),{once:true,signal:loading.signal})
+    release=()=>{
+      loading.abort()
+      removed.disconnect()
+      if(task)task.destroy().catch(()=>{})
+    }
+    pages.parentElement.hidden=true
+    canvas.hidden=true
+    status.textContent='Открываем PDF…'
+    try{
+      const response=await fetch(albumUrl,{signal:loading.signal})
+      if(!response.ok){
+        if(active())status.textContent='Альбом недоступен. Обновите план и попробуйте снова.'
+        return
+      }
+      const data=await response.arrayBuffer()
+      const lib=await import('./vendor/pdf.js')
+      if(!active())return
+      lib.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf-worker.js',location.href).href
+      task=lib.getDocument({data,isEvalSupported:false,useSystemFonts:true})
+      const pdf=await task.promise
+      if(!active())return
+      pages.replaceChildren(...Array.from({length:pdf.numPages},(_,i)=>new Option(String(i+1),String(i+1))))
+      pages.parentElement.hidden=false
+      pages.onchange=renderPage
+      await renderPage()
+      async function renderPage(){
+        const pageNumber=Number(pages.value)
+        pages.disabled=true
+        canvas.hidden=true
+        status.textContent='Загружаем страницу '+pageNumber+'…'
+        try{
+          const page=await pdf.getPage(pageNumber)
+          if(!active())return
+          const size=page.getViewport({scale:1})
+          const viewport=page.getViewport({scale:1800/Math.max(size.width,size.height)})
+          canvas.width=Math.ceil(viewport.width)
+          canvas.height=Math.ceil(viewport.height)
+          await page.render({canvasContext:canvas.getContext('2d'),viewport,annotationMode:lib.AnnotationMode.DISABLE}).promise
+          if(!active())return
+          canvas.hidden=false
+          canvas.setAttribute('aria-label','Страница '+pageNumber+' из '+pdf.numPages)
+          status.textContent='Страница '+pageNumber+' из '+pdf.numPages
+        }catch{
+          if(active())status.textContent='Страница не открылась. Выберите другую страницу или скачайте PDF.'
+        }finally{
+          if(active())pages.disabled=false
+        }
+      }
+    }catch{
+      if(active())status.textContent='Не удалось открыть PDF. Попробуйте скачать альбом.'
+    }
+  }
+}
+
 function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fixtureLegend, history = [], canUpdate, planAccess}, pinId, relocate) {
   const closed = planAccess?.shared === false
   const accessControls = planAccess ? '<details class="shared-plan-file"><summary>' +
@@ -61,12 +129,15 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
     history.map((v,i) => '<option value="' + esc(v.key) + '"' + (v.key === revisionKey ? ' selected' : '') + '>' +
       (i ? 'Архив' : 'Текущая') + ' №' + v.number + (v.title ? ' · ' + esc(v.title) : '') + '</option>').join('') + '</select></label>' : ''
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map === 'actual' && (e.extra.revisionKey ? e.extra.revisionKey === revisionKey : first))
+  const albumUrl='/api/work/plan-album?'+new URLSearchParams({request:r.id,revision:revisionKey})
   show(
     'Фото и замечания · ' + r.title,
     (relocate ? '<button type="button" class="button" data-pin-cancel>К тексту замечания</button>' :
       versions + accessControls + (canUpdate ? '<button type="button" class="button" data-next-plan>Передать новую версию</button>' : '')) +
     (revisionTitle ? '<p class="shared-plan-file">' + esc(revisionTitle) + '</p>' : '') +
-      (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="/api/work/plan-album?request='+encodeURIComponent(r.id)+'&amp;revision='+encodeURIComponent(revisionKey)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' : '') +
+      (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="'+esc(albumUrl)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' +
+        '<details class="shared-plan-file shared-pdf-preview" data-album-preview><summary>Посмотреть PDF</summary>' +
+        '<label hidden>Страница PDF <select></select></label><p role="status"></p><canvas hidden role="img"></canvas></details>' : '') +
       (closed ? '<p>План доступен только вам. Чтобы передать новую версию или поставить отметку, верните доступ мастеру.</p>' : archived ? '<p><strong>Архивная версия.</strong> Здесь сохранены прежние замечания. Для новой отметки выберите текущую версию.</p>' :
         '<p>' + (relocate ? 'Выберите новое место для замечания.' : 'Нажмите на план, чтобы оставить замечание.') +
         ' Разведите два пальца для увеличения. Увеличенный лист можно перемещать пальцем или мышью.</p>') +
@@ -108,6 +179,7 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
         .join('') +
       (relocate ? '' : btn('Типовая схема и её отметки', 'data-typical="' + r.id + '"')),
   )
+  if(hasAlbum)bindSharedPdfPreview(dialog.querySelector('[data-album-preview]'),albumUrl)
   if (relocate) dialog.querySelector('[data-pin-cancel]').onclick = relocate.cancel
   const accessButton = dialog.querySelector('[data-plan-access]')
   if (accessButton) accessButton.onclick = async () => {
