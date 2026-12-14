@@ -342,6 +342,20 @@ function openWorkSheets() {
             return {offset:axis.offsetAt(corner.value==='start'?metres:Math.max(0,face.length-metres))}
           }
         }
+      }else{
+        const fixtureRoom=room()
+        const corner=fixtureRoomCorner(fixtureRoom,plannerRoomFaces(fixtureRoom,plan.wallWidths,plan.wallSides),item)
+        if(corner){
+          const toAnchorX=corner.point.x-corner.anchor.x,toAnchorY=corner.point.y-corner.anchor.y
+          const initialX=Math.round((item.dx-toAnchorX)*1000),initialY=Math.round((item.dy-toAnchorY)*1000)
+          const x=control('X от '+corner.code+', мм (+ вправо)','number',initialX,{name:'fixture-offset-x',step:'any'})
+          const y=control('Y от '+corner.code+', мм (+ вниз)','number',initialY,{name:'fixture-offset-y',step:'any'})
+          readOffset=()=>{
+            const dx=x.valueAsNumber,dy=y.valueAsNumber
+            if(!Number.isFinite(dx)||!Number.isFinite(dy))throw Error('Введите оба расстояния от внутреннего угла.')
+            return {dx:dx===initialX?item.dx:toAnchorX+dx/1000,dy:dy===initialY?item.dy:toAnchorY+dy/1000}
+          }
+        }
       }
       action('Применить свойства',()=>{
         const next={...item,...read(),...readOffset()}

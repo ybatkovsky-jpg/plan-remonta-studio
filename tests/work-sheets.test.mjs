@@ -455,6 +455,22 @@ test('перекрытые отделкой точки остаются в ве�
   assert.deepEqual(rendered(),['socket','lamp'])
 })
 
+test('светильники используют один отмеченный внутренний угол и размеры до центров',()=>{
+  const plan=survey()
+  const lamp={id:'lamp',room:'room',from:'n0',dx:1.5,dy:1.2,height:2.5,sheet:'power',name:'Светильник',w:.3,d:.3,angle:0}
+  plan.fixtures=[lamp,{...lamp,id:'lamp-two',dx:2}]
+  plan.wallWidths={'n0|n1':200,'n0|n3':200}
+  const svg=svgNode()
+  model.drawWorkSheet(svg,plan,plan,'power')
+  const markers=svg.children.filter(el=>el.attrs['data-fixture-origin'])
+  assert.equal(markers.length,1)
+  assert.deepEqual([markers[0].attrs.cx,markers[0].attrs.cy],[.1,.1])
+  const [first,second]=model.sheetFixtureRows(plan,'power')
+  assert.equal(first[5],'У1 · от внутреннего угла на плане до центра: 1400 мм вправо, 1100 мм вниз')
+  assert.match(second[5],/1900 мм вправо, 1100 мм вниз/)
+  assert.equal(model.workDataTables(plan,[]).find(t=>t.name==='Оснащение').rows[0].at(-1),first[5])
+})
+
 test('сводка выдачи перечисляет только потерянные привязки с исходными номерами',()=>{
   const plan=survey()
   const common={room:'room',from:'n0',to:'n1',offset:1,height:.3,sheet:'power',name:'Розетка'}

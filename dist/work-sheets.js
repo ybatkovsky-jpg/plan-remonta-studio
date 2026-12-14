@@ -32,14 +32,30 @@ function fixtureWallAxis(wall,face,item){
   }
   return {before,after:face.length-before,offsetAt,vertical:wall.a.x===wall.b.x}
 }
+function fixtureRoomCorner(room,faces,item){
+  const index=room.points.findIndex(point=>point.node===item.from)
+  return index<0?null:{index,code:'У'+(index+1),anchor:room.points[index],point:faces[index].start}
+}
 function fixtureMountingPositions(plan){
   const walls=new Map([...wallInventory(plan)].map(([key,wall],i)=>[key,{...wall,number:i+1}]))
   const roomFaces=new Map()
   return (item,room,position)=>{
     if(position.issue)return 'Требуется привязка · '+position.issue
-    if(!item.to)return 'На плане'
     if(!roomFaces.has(room.id))roomFaces.set(room.id,plannerRoomFaces(room,plan.wallWidths,plan.wallSides))
-    const faces=roomFaces.get(room.id),key=[item.from,item.to].sort().join('|')
+    const faces=roomFaces.get(room.id)
+    if(!item.to){
+      const {index,code,point}=fixtureRoomCorner(room,faces,item)
+      const format=(delta,positive,negative)=>{
+        const mm=Math.round(delta*1000)
+        return Math.abs(mm)+' мм'+(mm===0?'':mm>0?' '+positive:' '+negative)
+      }
+      const x=format(position.point.x-point.x,'вправо','влево')
+      const y=format(position.point.y-point.y,'вниз','вверх')
+      const incomplete=[faces[(index+faces.length-1)%faces.length],faces[index]].some(f=>!plan.wallWidths?.[f.key])
+      return code+' · от внутреннего угла на плане до центра: '+x+', '+y+
+        (incomplete?' (для незаданной толщины принято 0 мм)':'')
+    }
+    const key=[item.from,item.to].sort().join('|')
     const index=faces.findIndex(f=>f.key===key),face=faces[index],wall=walls.get(key)
     const {before,after,vertical}=fixtureWallAxis(wall,face,item)
     const prefix='С'+wall.number+' · '
@@ -404,10 +420,20 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
   const sx=l,sy=t+h+margin*.72
   plannerSvg(svg,'path',{d:'M'+sx+' '+(sy-font*.35)+'v'+font*.35+'h'+scaleLength+'v'+(-font*.35),fill:'none',stroke:'#32463c','stroke-width':font*.12})
   label(sx+scaleLength/2,sy-font*.45,scaleLength+' м',font*.85)
+  const markedCorners=new Set(), fixtureFaces=new Map()
   for(const [index,item] of (plan.fixtures||[]).entries()){
     if(item.sheet!==sheet)continue
     const p=sheetPosition(plan,item)
     if(!p)continue
+    const cornerKey=item.room+'|'+item.from
+    if(!item.to && !markedCorners.has(cornerKey)){
+      const room=closedRooms.find(r=>r.id===item.room)
+      if(!fixtureFaces.has(room.id))fixtureFaces.set(room.id,plannerRoomFaces(room,plan.wallWidths,plan.wallSides))
+      const {code,point}=fixtureRoomCorner(room,fixtureFaces.get(room.id),item)
+      plannerSvg(svg,'circle',{cx:point.x,cy:point.y,r:font*.23,fill:'#427583','data-fixture-origin':cornerKey})
+      label(point.x+font*.65,point.y+font*.75,code,font*.75,'#315963')
+      markedCorners.add(cornerKey)
+    }
     const g=plannerSvg(svg,'g',{transform:'translate('+p.x+' '+p.y+') rotate('+item.angle+')','data-fixture':item.id})
     plannerSvg(g,'rect',{x:-item.w/2,y:-item.d/2,width:item.w,height:item.d,rx:Math.min(.05,item.w/6),fill:item.id===options.selected?'#f2cd96':'#d7e9e1',stroke:'#2d6654','stroke-width':font*.17})
     label(p.x,p.y-font*.35,String(index+1),font,'#78451a')

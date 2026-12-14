@@ -122,6 +122,7 @@ const plan=structuredClone(base)
 plan.materials.push({id:'mat',room:'a',surface:'floor',name:'Плитка',zone:0,usage:1,waste:10,pack:1.5,price:800})
 plan.fixtures.push({id:'socket',name:'Розетка',sheet:'power',room:'a',from:'n4_0',to:'n4_3',offset:1.8,w:.12,d:.1,height:.3,angle:0,group:'К1'},{id:'bed',name:'Кровать',sheet:'furniture',room:'b',from:'n4_0',dx:2,dy:1.5,w:1.6,d:2,height:.55,angle:0,group:''})
 plan.fixtures.push({id:'bath',name:'Ванна',sheet:'water',room:'a',from:'n0_0',dx:1.1,dy:1.9,w:1.7,d:.7,height:.6,angle:90,group:''})
+plan.fixtures.push({id:'lamp',name:'Светильник',sheet:'power',room:'a',from:'n0_0',dx:2,dy:1.2,w:.3,d:.3,height:2.5,angle:0,group:'К1'})
 
 plan.rooms[0].surveyNote="Не передавать"
 plan.openings[0].surveyNote="Не передавать"
@@ -329,6 +330,16 @@ await ev(`(() => {
   board.dispatchEvent(new MouseEvent('click', { bubbles:true, clientX:p.x, clientY:p.y }))
 })()`)
 const shower=await ev('dialog.querySelector("[data-fixture]").dataset.fixture')
+await choose('[name=fixture-offset-x]','1600')
+await choose('[name=fixture-offset-y]','1300')
+await ev('Array.from(dialog.querySelectorAll("[data-sheet-tools] button")).find(b=>b.textContent==="Применить свойства").click()')
+assert.deepEqual(await ev(`(() => {
+  const marker=dialog.querySelector('[data-fixture-origin="a|n0_0"]')
+  const item=dialog.querySelector(${JSON.stringify('[data-fixture="'+shower+'"]')})
+  const center=item.transform.baseVal.getItem(0).matrix
+  return [Math.round((center.e-marker.cx.baseVal.value)*1000),Math.round((center.f-marker.cy.baseVal.value)*1000)]
+})()`),[1600,1300])
+console.log('PASS exact offsets from the marked inner corner move a free-standing fixture')
 await choose('[data-sheet]','3d')
 assert.equal(await ev('Boolean(dialog.querySelector('+JSON.stringify('[data-3d-fixture="'+shower+'"]')+'))'),true)
 await choose('[data-archive]','rev1')
@@ -439,6 +450,8 @@ const pdf=await printAlbum(tables=>{
   assert.ok(!original.rows.some(row=>row.includes('П1 · С1')))
   const checks=tables.find(table=>table.heading==='Итоговый план · Проверить на объекте')
   assert.ok(checks?.rows.some(row=>/Кухня\s+П1 · С1\s+Измерить высоту от пола до подоконника/.test(row)))
+  const power=tables.find(table=>table.heading==='Электрика и освещение')
+  assert.ok(power?.rows.some(row=>/Светильник.*У1.*2000 мм вправо, 1200 мм вниз/.test(row)))
 })
 console.log('PASS original and final PDFs list field measurements from their own drawings')
 const pdfPath=join(folder,'control-album.pdf')
