@@ -67,15 +67,30 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
   const doc=tab.document
   doc.documentElement.lang='ru';doc.title=name+' — '+rev
   const add=(parent,tag,text)=>{const el=doc.createElement(tag);el.textContent=text;parent.append(el);return el}
-  add(doc.head,'style','@page{size:A4 landscape;margin:12mm;@bottom-right{content:"Стр. " counter(page) " / " counter(pages);font:9pt Arial;color:#526357}}body{font:14px Arial,sans-serif;color:#233f36;margin:1rem}section{break-before:page}section:first-of-type{break-before:auto}h1{font-size:30px}svg{display:block;width:100%;height:140mm}table{border-collapse:collapse;font-size:12px;width:100%;margin-bottom:1em}td,th{border:1px solid #aaa;padding:4px}tr,figure{break-inside:avoid}figure svg{height:65mm}figure{margin:8px}button{padding:.75em}@media print{body{margin:0}button{display:none}section:has(>svg) p{margin:1.5mm 0;font-size:10pt}section:has(>svg) h2{margin:2mm 0}}')
+  add(doc.head,'style',`
+    @page{size:A4 landscape;margin:12mm;@bottom-right{content:"Стр. " counter(page) " / " counter(pages);font:9pt Arial;color:#526357}}
+    body{font:14px Arial,sans-serif;color:#233f36;margin:1rem}
+    section{break-before:page}section:first-of-type{break-before:auto}
+    h1{font-size:30px}h2,h3{break-after:avoid}
+    svg{display:block;width:100%;height:140mm}
+    table{border-collapse:collapse;font-size:12px;width:100%;margin-bottom:1em}
+    td,th{border:1px solid #aaa;padding:4px}thead,tr,figure{break-inside:avoid}
+    figure svg{height:65mm}figure{margin:8px}button{padding:.75em}
+    @media print{body{margin:0}button{display:none}section:has(>svg) p{margin:1.5mm 0;font-size:10pt}section:has(>svg) h2{margin:2mm 0}}
+  `)
   const print=add(doc.body,'button','Печать / Сохранить PDF');print.onclick=()=>tab.print()
   const cover=add(doc.body,'section','')
   add(cover,'h1',name);add(cover,'p',rev+' · '+new Date(date).toLocaleDateString('ru-RU'))
   add(cover,'h2','Состав альбома')
   list.forEach((id,i)=>add(cover,'p','Лист '+(i+1)+' · '+sheetNames[id]))
   const fieldChecks=[]
-  if(list.includes('survey'))fieldChecks.push(['survey',surveyCheckTable(base)])
-  if(list.includes('layout') && !list.includes('quantities'))fieldChecks.push(['layout',surveyCheckTable(plan)])
+  const hasQuantities=list.includes('quantities')
+  if(list.includes('survey')){
+    const sameGeometry=base===plan || ['rooms','openings','wallWidths','wallSides'].every(key=>
+      JSON.stringify(base[key])===JSON.stringify(plan[key]))
+    if(!hasQuantities || !sameGeometry)fieldChecks.push(['survey',surveyCheckTable(base)])
+  }
+  if(list.includes('layout') && !hasQuantities)fieldChecks.push(['layout',surveyCheckTable(plan)])
   const supplements=fieldChecks.filter(([,table])=>table.rows.length)
   const checkHeading=(id,table)=>sheetNames[id]+' · '+table.name
   for(const [id,table] of supplements)add(cover,'p','Дополнение · '+checkHeading(id,table))
