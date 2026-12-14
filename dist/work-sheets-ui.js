@@ -10,14 +10,17 @@ function sheetTable(headers, rows) {
 function workRowsForProject(p) {
   const rates=ratesFor(state.user.id)
   const measured=projectMeasurements(p)
-  return p.jobs.flatMap((job)=>jobQuantities(p,job).map((row,i)=>{
-    const rate=rates[job.trade+':'+i]
-    const price=rate==null?null:rate/100
-    return [trades[job.trade][1],job.rooms.join(', ')||'Весь объект',row.label,row.unit,row.qty,price,
-      price!=null&&row.qty!=null?Math.round(row.qty*price*100)/100:null,
-      job.volumes?.[i]!=null?'Введено вручную':row.qty==null?'Требуется обмер или ввод':
-      [...new Set(measured.filter(r=>!job.rooms.length||job.rooms.includes(r.name)).map(r=>r.source==='apartment-plan'?'План квартиры':'Ручной обмер'))].join(' + ')]
-  }))
+  return p.jobs.flatMap(job=>{
+    const sources=matchMeasuredRooms(measured,job.rooms).rooms.map(r=>r.source==='apartment-plan'?'План квартиры':'Ручной обмер')
+    const automaticSource=[...new Set(sources)].join(' + ')
+    return jobQuantities(p,job).map((row,i)=>{
+      const rate=rates[job.trade+':'+i]
+      const price=rate==null?null:rate/100
+      return [trades[job.trade][1],job.rooms.join(', ')||'Весь объект',row.label,row.unit,row.qty,price,
+        price!=null&&row.qty!=null?Math.round(row.qty*price*100)/100:null,
+        job.volumes?.[i]!=null?'Введено вручную':row.qty==null?'Требуется обмер или ввод':automaticSource]
+    })
+  })
 }
 // Issued estimates can contain identical operations from separate jobs.
 function changedEstimateRows(before,after) {

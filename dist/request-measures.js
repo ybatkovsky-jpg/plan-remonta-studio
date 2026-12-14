@@ -1,10 +1,8 @@
 function measuredScope(p, j) {
-  const requested = j.rooms || [],
-    available = projectMeasurements(p)
+  const requested = j.rooms || []
   const needs = p.type === 'Квартира' || requested.length > 0
-  const missing = requested.filter((name) => !available.some((r) => r.name === name))
+  const { rooms: selected, missing } = matchMeasuredRooms(projectMeasurements(p), requested)
   if (missing.length) throw Error('Добавьте обмеры: ' + missing.join(', ') + '.')
-  const selected = available.filter((r) => !requested.length || requested.includes(r.name))
   if (needs && !selected.length) throw Error('Добавьте комнаты, в которых будут выполняться работы.')
   return selected.map((r) => {
     if (r.source === 'apartment-plan') return measuredRoom(r)
@@ -27,7 +25,8 @@ function measuredScope(p, j) {
 }
 function scopePayload(p, j) {
   const measured = measuredScope(p, j)
-  return { propertyType: p.type, measured, rooms: j.rooms || [], volumeOverrides: j.volumes || {} }
+  return { propertyType: p.type, measured, rooms: j.rooms?.length ? measured.map(room => room.name) : [],
+    volumeOverrides: j.volumes || {} }
 }
 function issuedRequestScope(p) {
   const measured = new Map(), jobs = []

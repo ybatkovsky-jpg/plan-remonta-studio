@@ -1,11 +1,13 @@
+const roomMeasureKey = name => name.trim().replace(/\s+/g, ' ').toLowerCase()
+
 function projectMeasurements(p) {
   const manual = p.measures || []
   if (!p.apartmentPlan) return manual
   const plan = plannerDocument(p.apartmentPlan)
-  const names = new Set(manual.map((room) => room.name.trim().toLowerCase()))
+  const names = new Set(manual.map((room) => roomMeasureKey(room.name)))
   const result = [...manual]
   for (const room of plan.rooms) {
-    if (!room.closed || names.has(room.name.trim().toLowerCase())) continue
+    if (!room.closed || names.has(roomMeasureKey(room.name))) continue
     const openings = plan.openings.filter((item) => plannerSharesWall(room, { node: item.from }, { node: item.to }))
       .map(({ kind, w, h }) => ({ kind, w, h, count: 1 }))
     const measured = repairGeometry.measuredRoom({ ...room, points: plannerInsidePoints(room, plan.wallWidths, plan.wallSides), mode: 'polygon', openings })
@@ -14,9 +16,26 @@ function projectMeasurements(p) {
   return result
 }
 
+function matchMeasuredRooms(available, names = []) {
+  if (!names.length) return { rooms: available, missing: [] }
+  const selected = new Set(), missing = []
+  for (const name of names) {
+    const exact = available.filter(room => room.name === name)
+    if (exact.length) {
+      for (const room of exact) selected.add(room)
+      continue
+    }
+    const key = roomMeasureKey(name)
+    const matches = available.filter(room => roomMeasureKey(room.name) === key)
+    if (matches.length === 1) selected.add(matches[0])
+    else missing.push(name)
+  }
+  return { rooms: available.filter(room => selected.has(room)), missing }
+}
+
 function jobQuantities(p, j) {
-  const rooms = projectMeasurements(p).filter((r) => !j.rooms.length || j.rooms.includes(r.name))
-  const complete = rooms.length && (!j.rooms.length || j.rooms.every((name) => rooms.some((r) => r.name === name)))
+  const { rooms, missing } = matchMeasuredRooms(projectMeasurements(p), j.rooms)
+  const complete = rooms.length && !missing.length
   return [
     ...operationSets[j.trade],
     { label: 'Материалы по спецификации', unit: 'компл.', basis: null },
@@ -37,8 +56,7 @@ function volumesForm(jid) {
     'Состав и объёмы · ' + trades[j.trade][1],
     '<p class="muted">Расчёт по обмеренным комнатам: ' +
       esc(
-        projectMeasurements(p)
-          .filter((r) => !j.rooms.length || j.rooms.includes(r.name))
+        matchMeasuredRooms(projectMeasurements(p), j.rooms).rooms
           .map((r) => r.name + (r.source === 'apartment-plan' ? ' (план)' : ' (ручной обмер)'))
           .join(', ') || 'ещё нет обмеров',
       ) +

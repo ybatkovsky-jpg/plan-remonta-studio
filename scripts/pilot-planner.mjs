@@ -97,7 +97,7 @@ async function waitFor(expression, description){
 async function signin(user){
   const {owner}=await api(user,'work/index')
   await call('Page.navigate',{url:origin+'/__signin?as='+user+'&return_to=/workspace.html'})
-  const ready='location.origin==='+JSON.stringify(origin)+' && typeof pinMap==="function" && cloud.ready && cloud.owner==='+
+  const ready='location.origin==='+JSON.stringify(origin)+' && typeof pinMap==="function" && typeof openWorkSheets==="function" && cloud.ready && cloud.owner==='+
     JSON.stringify(owner)+' && !cloud.running && Boolean(document.querySelector("#content [data-apartment-plan]"))'
   for(let i=0;i<100;i++){await pause(100);try{if(await ev(ready))return}catch{}}
   throw Error('Pilot workspace did not finish loading for '+user)
@@ -508,7 +508,7 @@ await waitFor('dialog.querySelector("[data-album-preview] canvas:not([hidden])")
 assert.equal(await ev(pdfZoom),'100%')
 console.log('PASS the master can zoom, pan and turn pages of the PDF without downloading it')
 await choose('[data-plan-history]',uploaded.revisionKey)
-await pause(550)
+await waitFor('dialog.innerText.includes("Архивная версия")','The archived sheet did not open')
 assert.match(await ev('dialog.innerText'),/Архивная версия/)
 assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),2)
 assert.equal(await ev('document.querySelectorAll("a[href*=plan-album]").length'),0)
@@ -518,7 +518,7 @@ assert.ok(await ev('dialog.scrollWidth<=dialog.clientWidth+1'))
 await click('.actual-plan img')
 assert.equal(await ev('document.querySelectorAll("dialog textarea").length'),0)
 await choose('[data-plan-history]',current)
-await pause(450)
+await waitFor('Boolean(dialog.querySelector("[data-album-preview]"))','The current sheet did not reopen')
 assert.equal(await ev('document.querySelectorAll("[data-jump]").length'),0)
 await ev('thread(requestRecord('+JSON.stringify(id)+'))')
 const secondLink='[data-map-pin="'+secondPinId+'"]'
@@ -820,6 +820,38 @@ assert.ok(invitee.invitations.some(row=>row.request_id===directRequest.id))
 assert.equal(JSON.parse(invitee.available.find(row=>row.id===directRequest.id).quantities)[2].qty,10)
 await api('owner','board/close',{request:directRequest.id})
 console.log('PASS two direct invitations use the selected revision and reuse the exact same request')
+
+const legacyMeasureState=await ev('({measures:project().measures ?? null,jobs:project().jobs})')
+await ev(`(() => {
+  const projectData=project()
+  const measurement=measuredRoom({name:'кухня',mode:'rectangle',width:4,depth:3.5,height:2.8,openings:[]})
+  projectData.measures=[{...measurement,id:'legacy-room'}]
+  projectData.jobs.push({id:'legacy-room-names',trade:1,rooms:[' КУХНЯ ','Кухня'],req:[]})
+  volumesForm('legacy-room-names')
+})()`)
+assert.equal(await ev(laminateInput+'.placeholder'),'14')
+assert.match(await ev('dialog.innerText'),/кухня \(ручной обмер\)/)
+await ev('dialog.close(); openWorkSheets()')
+await choose('[data-sheet]','quantities')
+assert.match(await ev(`Array.from(dialog.querySelectorAll('tr')).find(row=>
+  row.cells[1]?.textContent===' КУХНЯ , Кухня' && row.cells[2]?.textContent==='Уложить ламинат').innerText`),/14.*Ручной обмер/s)
+await ev('dialog.close(); publishForm("legacy-room-names")')
+assert.match(await ev('dialog.querySelector(".scope-rooms").textContent'),/высота 2,8 м/)
+await click('[name=confirmRooms]')
+await choose('[name=note]','Проверка старого ручного обмера')
+await click('dialog form > button.primary')
+await waitFor('!dialog.open','Could not publish using a legacy manual measurement')
+const legacyRequest=(await api('owner','board')).mine.find(row=>row.job==='legacy-room-names')
+const legacyMaster=(await api('master','board')).available.find(row=>row.id===legacyRequest.id)
+assert.deepEqual(JSON.parse(legacyMaster.measured).map(room=>[room.name,room.metrics.floor]),[['кухня',14]])
+assert.equal(JSON.parse(legacyMaster.quantities)[2].qty,14)
+await api('owner','board/close',{request:legacyRequest.id})
+await ev(`(()=>{const original=${JSON.stringify(legacyMeasureState)};
+  if(original.measures===null)delete project().measures
+  else project().measures=original.measures
+  project().jobs=original.jobs;save();render()
+})()`)
+console.log('PASS legacy room name variants resolve to one manual measurement in the estimate and published request')
 
 const doorProjectId=await ev('project().id')
 await ev('dialog.close(); openApartmentPlanner()')
