@@ -482,10 +482,31 @@ assert.deepEqual(Buffer.from(await received.arrayBuffer()),readFileSync(pdfPath)
 await click('[data-album-preview] summary')
 await waitFor('Boolean(dialog.querySelector("[data-album-preview] canvas:not([hidden])"))','The PDF did not open in the master cabinet')
 assert.ok(await ev('dialog.scrollWidth<=dialog.clientWidth+1'))
+const pdfViewport='dialog.querySelector("[data-album-preview] .shared-viewport")'
+const pdfZoom='dialog.querySelector("[data-album-preview] output").textContent'
+await click('[data-album-preview] [data-zoom-in]')
+await click('[data-album-preview] [data-zoom-in]')
+assert.equal(await ev(pdfZoom),'200%')
+const [pdfX,pdfY]=await ev(`(()=>{const viewport=${pdfViewport};viewport.scrollIntoView({block:'center'});
+  const b=viewport.getBoundingClientRect();return [Math.round(b.x+b.width/2),Math.round(b.y+b.height/2)]})()`)
+const pdfFingers=(type,gap)=>call('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[
+  {id:1,x:pdfX-gap,y:pdfY},{id:2,x:pdfX+gap,y:pdfY}
+]})
+await pdfFingers('touchStart',32)
+await pdfFingers('touchMove',48)
+await pdfFingers('touchEnd')
+assert.equal(await ev(pdfZoom),'300%')
+const beforePdfDrag=await ev(pdfViewport+'.scrollLeft')
+await touch('touchStart',pdfX,pdfY)
+for(let i=1;i<6;i++){await touch('touchMove',pdfX-i*14,pdfY);await pause(35)}
+await touch('touchEnd')
+await waitFor(pdfViewport+'.scrollLeft>'+String(beforePdfDrag+25),'The enlarged PDF did not pan')
+assert.ok(await ev('dialog.scrollWidth<=dialog.clientWidth+1'))
 await choose('[data-album-preview] select','2')
 await waitFor('dialog.querySelector("[data-album-preview] canvas:not([hidden])")?.getAttribute("aria-label")?.startsWith("Страница 2 из ")',
   'The cabinet did not render the second PDF page')
-console.log('PASS the master can view and turn pages of the PDF without downloading it')
+assert.equal(await ev(pdfZoom),'100%')
+console.log('PASS the master can zoom, pan and turn pages of the PDF without downloading it')
 await choose('[data-plan-history]',uploaded.revisionKey)
 await pause(550)
 assert.match(await ev('dialog.innerText'),/Архивная версия/)

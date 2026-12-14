@@ -47,10 +47,79 @@ function sharedLegendHtml(text) {
   return html + (opened ? '</ul></details>' : '') + '</div>'
 }
 
+function bindSharedViewport(viewport,surface,controls) {
+  const levels = [1, 1.5, 2, 3, 4, 6]
+  let scale = 1, drag = null, moved = false, pinch = null, usedPinch = false
+  const plus = controls.querySelector('[data-zoom-in]')
+  const minus = controls.querySelector('[data-zoom-out]')
+  const scaleLabel = controls.querySelector('output')
+  function planPoint({x,y}) {
+    return { x:(viewport.scrollLeft + x) / surface.offsetWidth,
+      y:(viewport.scrollTop + y) / (surface.offsetHeight || 1) }
+  }
+  const center = () => ({ x:viewport.clientWidth / 2, y:viewport.clientHeight / 2 })
+  function zoom(next, point = center(), anchor = planPoint(point)) {
+    scale = Math.max(levels[0], Math.min(next, levels.at(-1)))
+    surface.style.width = scale * 100 + '%'
+    viewport.scrollLeft = scale > 1 ? anchor.x * surface.offsetWidth - point.x : 0
+    viewport.scrollTop = scale > 1 ? anchor.y * surface.offsetHeight - point.y : 0
+    plus.disabled = scale === levels.at(-1)
+    minus.disabled = scale === levels[0]
+    scaleLabel.textContent = Math.round(scale * 100) + '%'
+  }
+  plus.onclick = () => zoom(levels.find(value => value > scale) ?? scale)
+  minus.onclick = () => zoom(levels.findLast(value => value < scale) ?? scale)
+  controls.querySelector('[data-zoom-reset]').onclick = () => zoom(1)
+  function touchPair(event) {
+    const [a,b] = Array.from(event.touches).filter(touch => viewport.contains(touch.target))
+    if (!b) return null
+    const bounds = viewport.getBoundingClientRect()
+    return { point:{ x:(a.clientX + b.clientX) / 2 - bounds.left, y:(a.clientY + b.clientY) / 2 - bounds.top },
+      distance:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }
+  }
+  viewport.addEventListener('touchstart', event => {
+    if (event.touches.length === 1) usedPinch = false
+    const pair = touchPair(event)
+    if (!pair?.distance) return
+    event.preventDefault()
+    usedPinch = true
+    if (!pinch) pinch = { scale, anchor:planPoint(pair.point), distance:pair.distance }
+  }, { passive:false })
+  viewport.addEventListener('touchmove', event => {
+    const pair = pinch && touchPair(event)
+    if (!pair) return
+    event.preventDefault()
+    zoom(pinch.scale * pair.distance / pinch.distance, pair.point, pinch.anchor)
+  }, { passive:false })
+  viewport.addEventListener('touchend', event => {
+    if (usedPinch) event.preventDefault()
+    pinch = null
+  }, { passive:false })
+  viewport.addEventListener('touchcancel', () => { pinch = null })
+  surface.onpointerdown = e => {
+    moved = false
+    if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('button')) return
+    drag = { x:e.clientX, y:e.clientY, left:viewport.scrollLeft, top:viewport.scrollTop }
+  }
+  surface.onpointermove = e => {
+    if (!drag || !(e.buttons & 1)) return
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y
+    if (!moved && Math.hypot(dx,dy) < 5) return
+    moved = true
+    surface.setPointerCapture(e.pointerId)
+    viewport.scrollLeft = drag.left - dx
+    viewport.scrollTop = drag.top - dy
+  }
+  surface.onpointerup = surface.onpointercancel = () => { drag = null }
+  return {reset:()=>zoom(1),didMove:e=>Boolean((moved || usedPinch && e.pointerType==='touch') && e.detail)}
+}
+
 function bindSharedPdfPreview(preview, albumUrl) {
   const pages=preview.querySelector('select')
   const canvas=preview.querySelector('canvas')
   const status=preview.querySelector('[role=status]')
+  const viewer=preview.querySelector('[data-pdf-page]')
+  const navigation=bindSharedViewport(canvas.parentElement,canvas,viewer.querySelector('.shared-zoom'))
   let release=()=>{}
   preview.ontoggle=async()=>{
     release()
@@ -67,6 +136,7 @@ function bindSharedPdfPreview(preview, albumUrl) {
       if(task)task.destroy().catch(()=>{})
     }
     pages.parentElement.hidden=true
+    viewer.hidden=true
     canvas.hidden=true
     status.textContent='Открываем PDF…'
     try{
@@ -90,6 +160,7 @@ function bindSharedPdfPreview(preview, albumUrl) {
         const pageNumber=Number(pages.value)
         pages.disabled=true
         canvas.hidden=true
+        viewer.hidden=true
         status.textContent='Загружаем страницу '+pageNumber+'…'
         try{
           const page=await pdf.getPage(pageNumber)
@@ -101,6 +172,8 @@ function bindSharedPdfPreview(preview, albumUrl) {
           await page.render({canvasContext:canvas.getContext('2d'),viewport,annotationMode:lib.AnnotationMode.DISABLE}).promise
           if(!active())return
           canvas.hidden=false
+          viewer.hidden=false
+          navigation.reset()
           canvas.setAttribute('aria-label','Страница '+pageNumber+' из '+pdf.numPages)
           status.textContent='Страница '+pageNumber+' из '+pdf.numPages
         }catch{
@@ -137,11 +210,16 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
     (revisionTitle ? '<p class="shared-plan-file">' + esc(revisionTitle) + '</p>' : '') +
       (hasAlbum ? '<p class="shared-plan-file"><a class="button" href="'+esc(albumUrl)+'">Скачать PDF · '+esc(albumName||'Альбом')+'</a></p>' +
         '<details class="shared-plan-file shared-pdf-preview" data-album-preview><summary>Посмотреть PDF</summary>' +
-        '<label hidden>Страница PDF <select></select></label><p role="status"></p><canvas hidden role="img"></canvas></details>' : '') +
+        '<label hidden>Страница PDF <select></select></label><p role="status"></p>' +
+        '<div data-pdf-page hidden><div class="shared-zoom">' +
+        '<button type="button" data-zoom-out aria-label="Уменьшить страницу PDF" disabled>−</button>' +
+        '<output aria-live="polite">100%</output><button type="button" data-zoom-in aria-label="Увеличить страницу PDF">+</button>' +
+        '<button type="button" data-zoom-reset>Вся страница</button></div>' +
+        '<div class="shared-viewport" tabindex="0" aria-label="Страница PDF"><canvas hidden role="img"></canvas></div></div></details>' : '') +
       (closed ? '<p>План доступен только вам. Чтобы передать новую версию или поставить отметку, верните доступ мастеру.</p>' : archived ? '<p><strong>Архивная версия.</strong> Здесь сохранены прежние замечания. Для новой отметки выберите текущую версию.</p>' :
         '<p>' + (relocate ? 'Выберите новое место для замечания.' : 'Нажмите на план, чтобы оставить замечание.') +
         ' Разведите два пальца для увеличения. Увеличенный лист можно перемещать пальцем или мышью.</p>') +
-      '<div class="shared-zoom"><button type="button" data-zoom-out aria-label="Уменьшить план" disabled>−</button>' +
+      '<div class="shared-zoom" data-plan-zoom><button type="button" data-zoom-out aria-label="Уменьшить план" disabled>−</button>' +
       '<output aria-live="polite">100%</output><button type="button" data-zoom-in aria-label="Увеличить план">+</button>' +
       '<button type="button" data-zoom-reset>Весь лист</button></div>' +
       '<div class="shared-viewport"><div class="actual-plan" tabindex="0" role="button" aria-label="Добавить отметку в центре плана"><img draggable="false" alt="План объекта" src="' +
@@ -206,72 +284,11 @@ function actualMap(r, {data, revisionTitle, revisionKey, hasAlbum, albumName, fi
     surface.style.cursor = 'default'
   }
   const viewport = surface.parentElement
-  const levels = [1, 1.5, 2, 3, 4, 6]
-  let scale = 1, drag = null, moved = false, pinch = null, usedPinch = false
-  const plus = dialog.querySelector('[data-zoom-in]')
-  const minus = dialog.querySelector('[data-zoom-out]')
-  function planPoint({x,y}) {
-    return { x:(viewport.scrollLeft + x) / surface.offsetWidth,
-      y:(viewport.scrollTop + y) / (surface.offsetHeight || 1) }
-  }
-  const center = () => ({ x:viewport.clientWidth / 2, y:viewport.clientHeight / 2 })
-  function zoom(next, point = center(), anchor = planPoint(point)) {
-    scale = Math.max(levels[0], Math.min(next, levels.at(-1)))
-    surface.style.width = scale * 100 + '%'
-    viewport.scrollLeft = scale > 1 ? anchor.x * surface.offsetWidth - point.x : 0
-    viewport.scrollTop = scale > 1 ? anchor.y * surface.offsetHeight - point.y : 0
-    plus.disabled = scale === levels.at(-1)
-    minus.disabled = scale === levels[0]
-    dialog.querySelector('.shared-zoom output').textContent = Math.round(scale * 100) + '%'
-  }
-  plus.onclick = () => zoom(levels.find(value => value > scale) ?? scale)
-  minus.onclick = () => zoom(levels.findLast(value => value < scale) ?? scale)
-  dialog.querySelector('[data-zoom-reset]').onclick = () => zoom(1)
-  function touchPair(event) {
-    const [a,b] = Array.from(event.touches).filter(touch => viewport.contains(touch.target))
-    if (!b) return null
-    const bounds = viewport.getBoundingClientRect()
-    return { point:{ x:(a.clientX + b.clientX) / 2 - bounds.left, y:(a.clientY + b.clientY) / 2 - bounds.top },
-      distance:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }
-  }
-  viewport.addEventListener('touchstart', event => {
-    if (event.touches.length === 1) usedPinch = false
-    const pair = touchPair(event)
-    if (!pair?.distance) return
-    event.preventDefault()
-    usedPinch = true
-    if (!pinch) pinch = { scale, anchor:planPoint(pair.point), distance:pair.distance }
-  }, { passive:false })
-  viewport.addEventListener('touchmove', event => {
-    const pair = pinch && touchPair(event)
-    if (!pair) return
-    event.preventDefault()
-    zoom(pinch.scale * pair.distance / pinch.distance, pair.point, pinch.anchor)
-  }, { passive:false })
-  viewport.addEventListener('touchend', event => {
-    if (usedPinch) event.preventDefault()
-    pinch = null
-  }, { passive:false })
-  viewport.addEventListener('touchcancel', () => { pinch = null })
-  surface.onpointerdown = e => {
-    moved = false
-    if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('button')) return
-    drag = { x:e.clientX, y:e.clientY, left:viewport.scrollLeft, top:viewport.scrollTop }
-  }
-  surface.onpointermove = e => {
-    if (!drag || !(e.buttons & 1)) return
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y
-    if (!moved && Math.hypot(dx,dy) < 5) return
-    moved = true
-    surface.setPointerCapture(e.pointerId)
-    viewport.scrollLeft = drag.left - dx
-    viewport.scrollTop = drag.top - dy
-  }
-  surface.onpointerup = surface.onpointercancel = () => { drag = null }
+  const navigation=bindSharedViewport(viewport,surface,dialog.querySelector('[data-plan-zoom]'))
   const pin = relocate ? relocate.choose : (x, y) =>
     eventForm('pin', r, null, null, { room: '', x, y, map: 'actual', revisionKey })
   surface.onclick = (e) => {
-    if ((moved || usedPinch && e.pointerType === 'touch') && e.detail) return
+    if (navigation.didMove(e)) return
     if (e.target.dataset.jump) return dialog.querySelector('#pin-' + e.target.dataset.jump)?.scrollIntoView()
     if (archived || closed) return
     const bounds = surface.getBoundingClientRect()
