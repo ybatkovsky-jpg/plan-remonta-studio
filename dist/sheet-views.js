@@ -361,7 +361,7 @@ function previewDoorPortals(plan,roomId){
     if(from.normal.x*to.normal.x+from.normal.y*to.normal.y>-.999999)continue
     if((from.boundary.x-to.boundary.x)*from.normal.x+(from.boundary.y-to.boundary.y)*from.normal.y< -1e-8)continue
     if(![from,to].every(s=>sheetPointInside(s.point,s.ring)&&cameraClearance(s.point,s.ring)>=.05-1e-8))continue
-    result.push({id:door.id,index:index+1,target:target.id,name:target.name,head:door.h,from,to})
+    result.push({id:door.id,index:index+1,target:target.id,name:target.name,head:door.h,width:door.w,from,to})
   }
   return result
 }
@@ -387,6 +387,47 @@ function previewDoorPassage(portal,camera,eye,sourceObstacles,targetObstacles){
   const hit=[...sourceObstacles,...targetObstacles].find(o=>previewObstacleHit(o,camera,a)||previewObstacleHit(o,a,b))
   if(hit)return {issue:'Препятствие: '+hit.name+'.'}
   return {point:b}
+}
+// Clip world-space faces against the viewing cone of BOTH inner doorway faces.
+// Each test is a linear half-space: the ray from the eye must intersect the
+// rectangular opening at both planes. No adjacent geometry can escape that cone.
+function previewClipHalfSpace(points,distance){
+  const result=[]
+  for(const [i,p] of points.entries()){
+    const q=points[(i+1)%points.length],a=distance(p),b=distance(q)
+    if(a>=0)result.push(p)
+    if((a>=0)!==(b>=0)){
+      const t=a/(a-b)
+      result.push(p.map((value,j)=>value+(q[j]-value)*t))
+    }
+  }
+  return result
+}
+function previewPortalClip(portal,camera,eye){
+  if(!camera||!Number.isFinite(eye))return null
+  const n=portal.to.normal,t={x:-n.y,y:n.x}
+  const depth=p=>(p[0]-camera.x)*n.x+(p[1]-camera.y)*n.y
+  const lateral=p=>(p[0]-camera.x)*t.x+(p[1]-camera.y)*t.y
+  const planes=[]
+  for(const side of [portal.from,portal.to]){
+    const center=side.boundary
+    const d=(center.x-camera.x)*n.x+(center.y-camera.y)*n.y
+    if(d<=1e-8)return null
+    const offset=(camera.x-center.x)*t.x+(camera.y-center.y)*t.y
+    planes.push(p=>depth(p)-d,
+      p=>(portal.width/2-offset)*depth(p)-d*lateral(p),
+      p=>(portal.width/2+offset)*depth(p)+d*lateral(p),
+      p=>(portal.head-eye)*depth(p)-d*(p[2]-eye),
+      p=>eye*depth(p)+d*(p[2]-eye))
+  }
+  return points=>{
+    let clipped=points
+    for(const plane of planes){
+      clipped=previewClipHalfSpace(clipped,plane)
+      if(clipped.length<3)return []
+    }
+    return clipped
+  }
 }
 // Positive pitch looks upwards; rotate in camera space before near-plane clipping.
 function previewEyeBounds(height){
@@ -586,7 +627,9 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
     heightControl.input.setAttribute('aria-valuetext',heightControl.output.textContent)
     pitchControl.output.textContent=pitch+'°'
     pitchControl.input.setAttribute('aria-valuetext',pitchControl.output.textContent)
+    let portalClip=null,portalId=null
     function face(points,fill,detail={},sceneRoom=room){
+      if(portalClip){points=portalClip(points);if(points.length<3)return;detail={...detail,portal:portalId}}
       if(!detail.light)fill=previewLightColor(fill,roomPreviewLight(sceneRoom))
       const texture=detail.surface?roomPreviewTexture(sceneRoom,detail.surface):'solid'
       detail={...detail,texture}
@@ -608,7 +651,7 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
       faces.push({projected,fill,...detail,depth:projected.reduce((n,p)=>n+p[2],0)/points.length})
     }
     const surfaces=interior?['floor','ceiling']:['floor']
-    for(const scene of scenes){
+    function drawSurfaces(scene){
       for(const surface of surfaces){
         const z=surface==='floor'?0:scene.room.height
         face(scene.ring.map(p=>[p.x,p.y,z]),roomSurfaceColor(scene.room,surface),
@@ -618,6 +661,7 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
         }
       }
     }
+    for(const scene of scenes)drawSurfaces(scene)
     const surfaceCount=faces.length
     const visibleZones=new Set(faces.map(panel=>panel.zone).filter(Boolean))
     legend.replaceChildren()
@@ -632,24 +676,44 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
         legend.append(item)
       }
     }
-    function wallPanels(a,b,cuts){
+    function wallPanels(a,b,cuts,sceneRoom=room){
       if(!interior&&((b.y-a.y)*sin-(b.x-a.x)*cos)*winding>0)return
       const len=length2d(a,b)
+      if(!(len>0))return
       const pt=(d,z)=>[a.x+(b.x-a.x)*d/len,a.y+(b.y-a.y)*d/len,z]
-      const panel=(start,end,bot,top)=>{if(end>start&&top>bot)face([pt(start,bot),pt(end,bot),pt(end,top),pt(start,top)],roomSurfaceColor(room,'walls'),{surface:'walls'})}
+      const panel=(start,end,bot,top)=>{if(end>start&&top>bot)face([pt(start,bot),pt(end,bot),pt(end,top),pt(start,top)],roomSurfaceColor(sceneRoom,'walls'),{surface:'walls'},sceneRoom)}
       let start=0
       for(const o of cuts){
         const left=Math.max(0,o.start),right=Math.min(len,o.end)
         if(right<=left)continue
-        panel(start,left,0,room.height);panel(left,right,0,o.sill);panel(left,right,o.head,room.height);start=right
+        panel(start,left,0,sceneRoom.height);panel(left,right,0,o.sill);panel(left,right,o.head,sceneRoom.height);start=right
       }
-      panel(start,len,0,room.height)
+      panel(start,len,0,sceneRoom.height)
     }
     if(!whole)for(const panel of panels)wallPanels(panel.start,panel.end,panel.cuts)
-    for(const scene of scenes)for(const door of scene.doors)face(door.points,'#b68b65',{door:door.id},scene.room)
-    for(const scene of scenes){
+    function drawObjects(scene){
+      for(const door of scene.doors)face(door.points,'#b68b65',{door:door.id},scene.room)
       for(const model of modelsInRoom(scene.room.id))face(model.points,model.color,{fixture:model.fixture},scene.room)
       if(lights.checked)for(const light of lightsByRoom.get(scene.room.id)||[])face(light.points,light.color,{light:light.light},scene.room)
+    }
+    for(const scene of scenes)drawObjects(scene)
+    // Only one doorway deep. Render each clipped neighbor behind the local
+    // walls and objects, so the existing open door leaf can occlude the view.
+    const neighborFaces=[]
+    if(interior&&camera)for(const portal of portals){
+      portalClip=previewPortalClip(portal,camera,eye)
+      if(!portalClip)continue
+      portalId=portal.id
+      const target=plan.rooms.find(r=>r.id===portal.target)
+      const scene={room:target,...room3DGeometry(plan,target),zones:sheetFinishZones(plan,target)}
+      const start=faces.length
+      drawSurfaces(scene)
+      const surfaceEnd=faces.length
+      for(const panel of scene.panels)wallPanels(panel.start,panel.end,panel.cuts,target)
+      drawObjects(scene)
+      const localBackgrounds=faces.splice(start,surfaceEnd-start)
+      neighborFaces.push(...localBackgrounds,...faces.splice(start).sort((a,b)=>a.depth-b.depth))
+      portalClip=null;portalId=null
     }
     if(interior)fittedBox=[-1.2,-.75,2.4,1.5]
     else {
@@ -661,7 +725,7 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
     }
     applyZoom()
     const backgrounds=faces.splice(0,surfaceCount)
-    const ordered=backgrounds.concat(faces.sort((a,b)=>a.depth-b.depth))
+    const ordered=backgrounds.concat(neighborFaces,faces.sort((a,b)=>a.depth-b.depth))
     // Keep polygon indices stable and remove old definitions before reusing them.
     if(textureDefs){svg.lastElementChild.remove();textureDefs=null}
     const fills=new Map()
@@ -685,6 +749,7 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
       setMarker(polygon,'data-3d-door',f.door)
       setMarker(polygon,'data-3d-floor',f.floor)
       setMarker(polygon,'data-3d-light',f.light)
+      setMarker(polygon,'data-3d-portal',f.portal)
     }
     while(svg.childElementCount>ordered.length)svg.lastElementChild.remove()
     if(textureDefs)svg.append(textureDefs)

@@ -10,7 +10,7 @@ function svgNode(){
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
-  '\n;({previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({previewPortalClip,previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -1164,6 +1164,66 @@ test('дверной переход обновляет помещение, от�
     door().onclick()
     assert.deepEqual(visits,['hall','room'])
     assert.match(svg.attrs['aria-label'],/Кухня/)
+    assert.equal(JSON.stringify(plan),original)
+  }
+})
+
+test('соседняя сцена отсекается обеими гранями проёма, включая толщину стены и косой взгляд',()=>{
+  const plan=twoRoomDoorPlan(),p=model.previewDoorPortals(plan,'room')[0]
+  const eye=1.6,camera={x:1.6,y:1.5},clip=model.previewPortalClip(p,camera,eye)
+  const polygon=[[-10,-2,-10],[10,-2,-10],[10,-2,10],[-10,-2,10]]
+  const clipped=clip(polygon)
+  assert.ok(clipped.length>=3)
+  for(const point of clipped)for(const side of [p.from,p.to]){
+    const k=(side.boundary.y-camera.y)/(point[1]-camera.y)
+    const x=camera.x+k*(point[0]-camera.x),z=eye+k*(point[2]-eye)
+    assert.ok(x>=1.55-1e-8&&x<=2.45+1e-8)
+    assert.ok(z>=-1e-8&&z<=2.1+1e-8)
+  }
+  assert.equal(clip([[0,-1,0],[.1,-1,0],[.1,-1,.1],[0,-1,.1]]).length,0)
+  assert.equal(clip([[1.8,.2,0],[2.2,.2,0],[2.2,.2,1],[1.8,.2,1]]).length,0)
+  assert.equal(model.previewPortalClip(p,{x:2,y:-1},eye),null)
+  const reverse=model.previewDoorPortals(plan,'hall')[0]
+  assert.ok(model.previewPortalClip(reverse,{x:2,y:-1.5},eye)([[1,2,0],[3,2,0],[3,2,2],[1,2,2]]).length>=3)
+})
+test('вид через дверь показывает соседнюю отделку и мебель до перехода, исчезает при повороте и не меняет план',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},
+      get lastElementChild(){return {remove:()=>this.children.pop()}}
+    }
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const camera=runInNewContext(modelSource+'\n;({drawSheet3D})',{document:doc,Option,structuredClone})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  for(const editable of [true,false]){
+    const plan=twoRoomDoorPlan(),stage=element('section'),visits=[]
+    plan.rooms[1].finishTextures={floor:'wood'}
+    plan.fixtures=[{id:'neighbor',room:'hall',from:'n1',to:null,dx:-2,dy:-1.5,sheet:'furniture',name:'Стол',w:.5,d:.5,height:.8,angle:0,group:''},
+      {id:'hidden',room:'hall',from:'n1',to:null,dx:-3.8,dy:-.4,sheet:'furniture',name:'Стул',w:.2,d:.2,height:.8,angle:0,group:''}]
+    const original=JSON.stringify(plan)
+    camera.drawSheet3D(stage,plan,'room',editable,id=>visits.push(id))
+    const nodes=descendants(stage),svg=nodes.find(n=>n.tag==='svg'),view=nodes.find(n=>n.tag==='select'),angle=nodes.find(n=>n.type==='range')
+    const visible=()=>svg.children.filter(n=>n.attrs['data-3d-portal'])
+    assert.equal(visible().length,0)
+    angle.value='180';view.value='inside';view.onchange()
+    const aperture=visible()
+    assert.ok(aperture.length>0)
+    assert.ok(aperture.some(n=>n.attrs['data-3d-floor']==='hall'&&n.attrs['data-3d-texture']==='wood'))
+    assert.ok(aperture.some(n=>n.attrs['data-3d-fixture']==='neighbor'))
+    assert.ok(!aperture.some(n=>n.attrs['data-3d-fixture']==='hidden'))
+    assert.ok(aperture.every(n=>n.attrs['data-3d-portal']==='window'))
+    assert.ok(aperture.every(n=>n.attrs.points.split(/[ ,]+/).every(x=>Number.isFinite(Number(x)))))
+    assert.equal(svg.children.filter(n=>n.tag==='defs').length,1)
+    view.onchange();assert.equal(svg.children.filter(n=>n.tag==='defs').length,1)
+    angle.value='0';view.onchange();assert.equal(visible().length,0)
+    angle.value='180';view.onchange();assert.ok(visible().length>0)
+    view.value='overview';view.onchange();assert.equal(visible().length,0)
+    assert.deepEqual(visits,[])
     assert.equal(JSON.stringify(plan),original)
   }
 })
