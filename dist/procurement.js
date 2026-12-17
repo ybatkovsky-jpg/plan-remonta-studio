@@ -57,7 +57,10 @@
       say(data.shares.length?'Действующие ссылки. Отзыв закрывает дальнейший доступ, но не удаляет уже скачанные файлы.':'Действующих ссылок нет.')
       for(const row of data.shares){
         const section=text('section','')
-        text('p','Ревизия '+row.revision+' · '+(row.claimed?'Получатель закреплён':'Ещё не открыта')+' · до '+row.expires+' UTC',section)
+        text('h2',row.project_name||'Объект '+row.project,section)
+        text('p',row.revision_title||'Ревизия '+row.revision,section)
+        text('p','Ссылка '+row.id.slice(0,12)+' · создана '+row.created+' UTC · '+(row.claimed?'Получатель закреплён':'Ещё не открыта')+' · до '+row.expires+' UTC',section)
+        if(!row.project_name||!row.revision_title)text('p','Старая ссылка: название не сохранялось. Идентификаторы показаны для сверки.',section)
         button('Отозвать ссылку',async()=>{await api('revoke',{id:row.id},data.owner);await load()},section)
       }
     }

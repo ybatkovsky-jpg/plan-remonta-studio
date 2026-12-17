@@ -43,6 +43,12 @@ async function procurementToken(token) {
   demand(typeof token==='string' && /^[a-f0-9]{64}$/.test(token),400,'Некорректная ссылка.')
   return accountTag(token)
 }
+function procurementLabel(value,max) {
+  // Older clients and existing links may not have display names.
+  if(value==null)return null
+  demand(typeof value==='string' && value.trim().length>0 && value.trim().length<=max && !/[\x00-\x1f\x7f]/.test(value),400,'Проверьте название объекта или ревизии.')
+  return value.trim()
+}
 function procurementReference(value) {
   demand(typeof value==='string' && /^[a-zA-Z0-9_-]{1,120}$/.test(value),400,'Некорректная ревизия.')
   return value
@@ -96,7 +102,7 @@ export async function workspace(request, env) {
     }
     if (request.method === 'GET') {
       if (path === 'procurement-list') {
-        return send({owner,shares:await list('SELECT id,project,revision,created,expires,recipient IS NOT NULL AS claimed FROM procurement_shares WHERE owner=? AND revoked=0 AND expires>CURRENT_TIMESTAMP ORDER BY created DESC,id',user)})
+        return send({owner,shares:await list('SELECT id,project,revision,project_name,revision_title,created,expires,recipient IS NOT NULL AS claimed FROM procurement_shares WHERE owner=? AND revoked=0 AND expires>CURRENT_TIMESTAMP ORDER BY created DESC,id',user)})
       }
       if (path === 'index')
         return send({
@@ -274,16 +280,17 @@ export async function workspace(request, env) {
       demand(request.headers.get('X-Workspace')===owner,403,'Проверьте аккаунт.')
       const id=await procurementToken(b.token), project=procurementReference(b.project), revision=procurementReference(b.revision)
       const spec=JSON.stringify(procurementPayload(b.rows))
+      const projectName=procurementLabel(b.projectName,95), revisionTitle=procurementLabel(b.revisionTitle,250)
       // At most 20 new links per UTC day. The quota and unique token insert are a single SQL statement.
-      const inserted=await sql(`INSERT INTO procurement_shares(id,owner,project,revision,spec,expires)
-        SELECT ?,?,?,?,?,datetime('now','+7 days') WHERE
+      const inserted=await sql(`INSERT INTO procurement_shares(id,owner,project,revision,spec,project_name,revision_title,expires)
+        SELECT ?,?,?,?,?,?,?,datetime('now','+7 days') WHERE
         (SELECT count(*) FROM procurement_shares WHERE owner=? AND created>=date('now'))<20
-        ON CONFLICT(id) DO NOTHING RETURNING id`,id,user,project,revision,spec,user).first()
+        ON CONFLICT(id) DO NOTHING RETURNING id`,id,user,project,revision,spec,projectName,revisionTitle,user).first()
       if(!inserted){
-        const previous=await get('SELECT owner,project,revision,spec,revoked,expires>CURRENT_TIMESTAMP AS active FROM procurement_shares WHERE id=?',id)
+        const previous=await get('SELECT owner,project,revision,spec,project_name,revision_title,revoked,expires>CURRENT_TIMESTAMP AS active FROM procurement_shares WHERE id=?',id)
         if(!previous)throw Object.assign(new Error('До 20 новых ссылок в сутки.'),{status:429})
         demand(previous.owner===user && previous.project===project && previous.revision===revision &&
-          previous.spec===spec && !previous.revoked && previous.active,409,'Создайте новую ссылку.')
+          previous.spec===spec && previous.project_name===projectName && previous.revision_title===revisionTitle && !previous.revoked && previous.active,409,'Создайте новую ссылку.')
       }
       return send({id})
     }

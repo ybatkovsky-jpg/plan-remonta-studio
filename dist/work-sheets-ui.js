@@ -622,7 +622,8 @@ function openWorkSheets() {
       try{
         if(project()?.id!==projectId || !cloud.owner || !project().issuedAlbums?.some(a=>a.id===saved.id))throw Error('Ревизия или аккаунт изменились. Откройте лист заново.')
         pending ||= Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
-        await cloudRequest('procurement-create',{token:pending,project:projectId,revision:saved.id,rows})
+        await cloudRequest('procurement-create',{token:pending,project:projectId,revision:saved.id,
+          projectName:project().name,revisionTitle:saved.title,rows})
         const url=new URL('/procurement.html',location.origin);url.hash=pending
         pending=null
         const field=document.createElement('input');field.type='text';field.readOnly=true;field.value=url.href;field.setAttribute('aria-label','Ссылка для поставщика')
