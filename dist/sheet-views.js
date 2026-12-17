@@ -457,6 +457,40 @@ function previewDoorSweepHit(leaf,camera){
     Math.min(cameraPointSegmentDistance(p,origin,{x:len,y:0}),cameraPointSegmentDistance(p,origin,{x:0,y:len}))
   return distance<=.07+1e-9
 }
+// Test the entire quarter-disc against the rotated fixture footprint. Expand
+// the rectangle by half the assumed 4 cm leaf thickness (conservative corners).
+// Clipping first to the positive quadrant avoids treating the whole circle as
+// the swept area. The nearest point on the clipped polygon detects even a
+// thin obstacle crossing the arc with no vertices inside the disc.
+function previewDoorFixtureHit(leaf,item,center){
+  if(!leaf||!center||![item.w,item.d,item.height,item.angle,center.x,center.y].every(Number.isFinite)||
+    item.w<=0||item.d<=0||item.height<=0)return false
+  const [h,o]=leaf.points,[,c]=leaf.closedPoints
+  if(!(leaf.points[2][2]>0))return false
+  const len=Math.hypot(o[0]-h[0],o[1]-h[1])
+  if(!(len>0))return false
+  const rad=item.angle*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
+  const w=item.w/2+.02,d=item.d/2+.02
+  let polygon=[[-w,-d],[w,-d],[w,d],[-w,d]].map(([u,v])=>{
+    const x=center.x+u*cos-v*sin-h[0],y=center.y+u*sin+v*cos-h[1]
+    return [(x*(c[0]-h[0])+y*(c[1]-h[1]))/len,(x*(o[0]-h[0])+y*(o[1]-h[1]))/len]
+  })
+  for(const axis of [0,1]){
+    polygon=previewClipHalfSpace(polygon,p=>p[axis])
+    if(!polygon.length)return false
+  }
+  const origin={x:0,y:0}
+  const points=polygon.map(([x,y])=>({x,y}))
+  if(points.length>=3&&sheetPointInside(origin,points))return true
+  return points.some((p,i)=>cameraPointSegmentDistance(origin,p,points[(i+1)%points.length])<=len+1e-8)
+}
+function previewDoorFixtureConflict(plan,leaf,roomIds){
+  if(!leaf)return null
+  return (plan.fixtures||[]).find(item=>{
+    if(!roomIds.includes(item.room)||(item.sheet!=='furniture'&&!(item.sheet==='water'&&plumbingModels.has(item.name))))return false
+    return previewDoorFixtureHit(leaf,item,sheetPosition(plan,item))
+  })||null
+}
 // Positive pitch looks upwards; rotate in camera space before near-plane clipping.
 function previewEyeBounds(height){
   return {min:Math.min(.5,height*.25),max:Math.min(2,height*.9),initial:Math.min(1.6,height*.65)}
@@ -535,6 +569,19 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
   function geometryFor(id){
     if(!geometryByRoom.has(id))geometryByRoom.set(id,room3DGeometry(plan,plan.rooms.find(r=>r.id===id)))
     return geometryByRoom.get(id)
+  }
+  // Do not start a walk-through with a leaf already intersecting furniture.
+  // Compute once per shared door, including doors reached later in this session.
+  const doorConflicts=new Map()
+  for(const door of plan.openings){
+    if(door.kind!=='door')continue
+    const attached=plannerWallRooms(plan.rooms,door)
+    if(attached.length!==2)continue
+    const geometries=attached.map(r=>geometryFor(r.id))
+    if(!geometries.every(g=>g.closedDoors.some(d=>d.id===door.id)))continue
+    const leaf=geometries.flatMap(g=>g.doors).find(d=>d.id===door.id)
+    const conflict=previewDoorFixtureConflict(plan,leaf,attached.map(r=>r.id))
+    if(conflict){doorConflicts.set(door.id,conflict);closedDoorIds.add(door.id)}
   }
   function obstaclesFor(id){
     return [...previewCameraObstacles(plan,id),...previewSceneLeaves(geometryFor(id),closedDoorIds).map(previewDoorLeafObstacle).filter(Boolean)]
@@ -626,6 +673,8 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
         const closed=closedDoorIds.has(portal.id)
         toggle.textContent=(closed?'Открыть':'Закрыть')+' П'+portal.index+' · '+portal.name
         toggle.setAttribute('aria-pressed',String(closed))
+        const conflict=doorConflicts.get(portal.id)
+        if(conflict)toggle.setAttribute('title','Створке мешает: '+conflict.name)
       }
       syncToggle()
       // The swing owner may be on either side of the partition.
@@ -633,6 +682,10 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
       toggle.disabled=!leaf||!camera
       toggle.onclick=()=>{
         if(view.value!=='inside'||!camera||!leaf)return
+        const conflict=doorConflicts.get(portal.id)
+        if(conflict){
+          movementStatus.textContent='Створке мешает: '+conflict.name+'. '+positionText();return
+        }
         if(previewDoorSweepHit(leaf,camera)){
           movementStatus.textContent='Камера в зоне поворота створки. Отойдите от двери. '+positionText();return
         }
