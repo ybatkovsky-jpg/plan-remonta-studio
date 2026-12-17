@@ -149,9 +149,73 @@ function materialPurchaseTable(materials) {
     rows:materials.map(m=>[m.label,m.name,materialUnit(m)||'Не задана',display(m.required),m.pack,m.packs,
       display(m.purchased),m.sum,m.issue||(!materialUnit(m)?'Уточнить единицу':'')])}
 }
+// Preserve the existing per-position package rounding: combining demand must not silently reduce the approved purchase.
+function procurementGroups(materials) {
+  const groups=new Map(), blocked=[]
+  for(const m of materials){
+    const name=typeof m.name==='string'?m.name.trim():'',unit=materialUnit(m)
+    const valid=name && name.length<=80 && unit && Number.isFinite(m.pack) && m.pack>0 && m.pack<=1e8 &&
+      Number.isSafeInteger(m.packs) && m.packs>=0 && m.packs<=1e8 &&
+      Number.isFinite(m.required) && m.required>=0 && Number.isFinite(m.purchased) && m.purchased<=1e12
+    if(m.issue || !valid){blocked.push({name:name||'Без названия',reason:m.issue||'Уточнить единицу или количество'});continue}
+    if(!m.packs)continue
+    const key=JSON.stringify([name,unit,m.pack])
+    const row=groups.get(key)||{name,unit,pack:m.pack,packs:0,required:0}
+    row.packs+=m.packs;row.required+=m.required
+    groups.set(key,row)
+  }
+  const rows=[...groups.values()].map(g=>({...g,purchased:g.packs*g.pack}))
+  for(const g of rows)if(g.packs>1e8 || !Number.isFinite(g.required) || g.purchased>1e12)
+    blocked.push({name:g.name,reason:'Слишком большой объём закупки'})
+  return {rows,blocked}
+}
+function procurementTable(spec) {
+  const display=v=>Number.isFinite(v)?Number(v.toPrecision(12)):null
+  return {name:'Сводная закупка',headers:['Материал','Ед. материала','С запасом','В упаковке','Упаковок','К закупке'],
+    rows:spec.rows.map(g=>[g.name,g.unit,display(g.required),g.pack,g.packs,display(g.purchased)])}
+}
+function supplierSpecification(materials) {
+  const spec=procurementGroups(materials)
+  if(spec.blocked.length)throw Error('Уточните все позиции закупки: '+spec.blocked.length+'.')
+  if(!spec.rows.length)throw Error('В ревизии нет материалов к закупке.')
+  if(spec.rows.length>100)throw Error('Для одного запроса допускается до 100 разных позиций.')
+  // Only these four fields are sent to the supplier. No geometry, address, price, owner, or room names.
+  return spec.rows.map(({name,unit,pack,packs})=>({name,unit,pack,packs}))
+}
+function supplierTable(rows) {
+  return {name:'Запрос поставщику',headers:['Материал','Ед. материала','В упаковке','Упаковок','К закупке'],
+    rows:rows.map(g=>[g.name,g.unit,g.pack,g.packs,Number((g.pack*g.packs).toPrecision(12))])}
+}
+function projectEstimateTable(workRows,materials,spec) {
+  const sum=values=>{
+    let cents=0, missing=0
+    for(const value of values){
+      const amount=typeof value==='number' && value>=0?Math.round(value*100):NaN
+      if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(cents+amount)){missing++;continue}
+      cents+=amount
+    }
+    return {cents,missing}
+  }
+  const work=sum((workRows||[]).map(r=>r[6]))
+  const material=sum(materials.map(m=>m.issue?null:m.sum))
+  const combined=work.cents+material.cents
+  const complete=workRows!==null && work.missing===0 && material.missing===0 && spec.blocked.length===0 &&
+    Number.isSafeInteger(combined)
+  return {name:'Сводная смета',headers:['Показатель','Значение'],rows:[
+    ['Работы с известной суммой, ₽',workRows===null?null:work.cents/100],
+    ['Материалы с известной суммой, ₽',material.cents/100],
+    ['Известный подытог, ₽',Number.isSafeInteger(combined)?combined/100:null],
+    ['Полная смета, ₽',complete?combined/100:null],
+    ['Работ без суммы',workRows===null?null:work.missing],
+    ['Материалов без суммы',material.missing],
+    ['Позиций закупки требуют уточнения',spec.blocked.length],
+    ['Статус',complete?'Расчёт полный по введённым позициям':'Неполная смета — уточните данные'],
+  ]}
+}
 function workDataTables(plan, workRows, rateVersion) {
   const mountingPosition=fixtureMountingPositions(plan)
   const materials=materialLines(plan)
+  const procurement=procurementGroups(materials)
   const walls=[...wallInventory(plan).values()]
   const wallNumbers=new Map(walls.map((w,i)=>[w.key,i+1]))
   const openingNumbers=new Map(plan.openings.map((o,i)=>[o.id,i+1]))
@@ -216,7 +280,9 @@ function workDataTables(plan, workRows, rateVersion) {
       : {name:'Работы',headers:['Вид работ','Помещение','Операция','Ед.','Объём','Ставка, ₽','Сумма, ₽','Источник объёма'],rows:workRows},
     {name:'Материалы',headers:['Помещение','Поверхность','Материал','Объём','Расход на ед.','Запас, %','В упаковке','Упаковок','Цена упаковки, ₽','Сумма, ₽','Ед. объёма','Ед. материала'],
       rows:materials.map(m=>[m.label,sheetSurfaces[m.surface],m.name,m.qty,m.usage,m.waste,m.pack,m.packs,m.price,m.sum,materialBasisUnit(m.surface),materialUnit(m)||'Не задана'])},
-    ...(materials.length?[materialPurchaseTable(materials)]:[]),
+    ...(materials.length?[materialPurchaseTable(materials),procurementTable(procurement)]:[]),
+    ...(procurement.blocked.length?[{name:'Уточнить закупку',headers:['Материал','Причина'],rows:procurement.blocked.map(m=>[m.name,m.reason])}]:[]),
+    projectEstimateTable(workRows,materials,procurement),
     {name:'Итоги',headers:['Показатель','Значение'],rows:[
       ['Работы с указанной ценой, ₽',workRows===null?null:rnd(workRows.reduce((n,r)=>n+(r[6]||0),0))],
       ['Строк работ без суммы',workRows===null?null:workRows.filter(r=>r[6]==null).length],
@@ -526,6 +592,45 @@ function openWorkSheets() {
     }
     details.append(list);region.append(details)
   }
+  // Publication is explicit and always uses a previously saved revision, never the editable draft.
+  function renderProcurementActions(){
+    const area=document.createElement('section')
+    const heading=document.createElement('h3');heading.textContent='Запрос материалов поставщику'
+    const note=document.createElement('p');area.append(heading,note);stage.append(area)
+    const saved=archive && project()?.id===projectId && (project().issuedAlbums||[]).find(a=>a.id===archive.id)
+    if(!saved){note.textContent='Зафиксируйте ревизию, сохраните рабочие листы и снова откройте её для передачи.';return}
+    let rows
+    try{rows=supplierSpecification(materialLines(saved.plan))}
+    catch(error){note.textContent=error.message;return}
+    note.textContent='В запрос войдут только названия, единицы и количества. Проверьте названия на отсутствие личных сведений. Внутренние цены и план не передаются.'
+    area.append(sheetTable(supplierTable(rows).headers,supplierTable(rows).rows))
+    action('Скачать спецификацию для поставщика',()=>downloadSheetWorkbook([supplierTable(rows)],'Запрос материалов'),area)
+    const manage=document.createElement('a');manage.href='procurement.html';manage.target='_blank';manage.rel='noopener';manage.textContent='Управление ссылками'
+    area.append(manage)
+    if(!cloud.owner){const message=document.createElement('p');message.textContent='Для создания ссылки войдите в аккаунт.';area.append(message);return}
+    const explanation=document.createElement('p');explanation.textContent='Отдельная ссылка для каждого поставщика: действует 7 дней, закрепляется за первым вошедшим получателем (кроме владельца). Передайте её лично. Можно отозвать.'
+    area.append(explanation)
+    const output=document.createElement('div');area.append(output)
+    let pending=null
+    const create=action('Создать ссылку для поставщика',()=>{},area)
+    create.onclick=async()=>{
+      if(create.disabled)return
+      create.disabled=true
+      try{
+        if(project()?.id!==projectId || !cloud.owner || !project().issuedAlbums?.some(a=>a.id===saved.id))throw Error('Ревизия или аккаунт изменились. Откройте лист заново.')
+        pending ||= Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
+        await cloudRequest('procurement-create',{token:pending,project:projectId,revision:saved.id,rows})
+        const url=new URL('procurement.html',location.href);url.hash=pending
+        pending=null
+        const field=document.createElement('input');field.type='text';field.readOnly=true;field.value=url.href;field.setAttribute('aria-label','Ссылка для поставщика')
+        const message=document.createElement('p');message.textContent='Ссылка создана. Скопируйте и отправьте выбранному поставщику. Новая ссылка предназначена для другого получателя.'
+        output.replaceChildren(message,field)
+        field.select()
+        if(navigator.clipboard)action('Копировать ссылку',()=>{navigator.clipboard.writeText(field.value).catch(()=>field.select())},output)
+      }catch(error){report(error.message)}
+      finally{create.disabled=false}
+    }
+  }
   function render(){
     refreshElevationPicker()
     stage.replaceChildren();tools.replaceChildren();placing=false
@@ -536,6 +641,7 @@ function openWorkSheets() {
     renderPlacementIssues()
     if(sheet==='quantities'){
       const tables=workDataTables(source(),workRows(),rateVersion())
+      renderProcurementActions()
       const candidates=comparisonCandidates()
       if(candidates.length){
         const label=document.createElement('label')

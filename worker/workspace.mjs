@@ -22,6 +22,31 @@ async function webshop(env, method, path, order, body) {
   demand(response.ok, 502, 'Платёжный сервис не подтвердил операцию. Попробуйте позже.')
   return response.json()
 }
+// The token is a capability: never store the raw token. A recipient is bound on the first explicit read.
+const procurementUnits = new Set(['кг','г','л','м³','м²','м','шт.','компл.'])
+function procurementPayload(value) {
+  demand(Array.isArray(value) && value.length>0 && value.length<=100,400,'Запрос должен содержать от 1 до 100 позиций.')
+  const seen=new Set()
+  return value.map(row=>{
+    demand(row && typeof row==='object' && !Array.isArray(row) &&
+      typeof row.name==='string' && row.name.trim().length>0 && row.name.trim().length<=80 &&
+      procurementUnits.has(row.unit) && Number.isFinite(row.pack) && row.pack>0 && row.pack<=1e8 &&
+      Number.isSafeInteger(row.packs) && row.packs>0 && row.packs<=1e8 &&
+      row.pack*row.packs<=1e12,400,'Проверьте материал, единицу и количество.')
+    const {unit,pack,packs}=row,name=row.name.trim(),key=JSON.stringify([name,unit,pack])
+    demand(!seen.has(key),400,'Объедините одинаковые позиции.')
+    seen.add(key)
+    return {name,unit,pack,packs}
+  })
+}
+async function procurementToken(token) {
+  demand(typeof token==='string' && /^[a-f0-9]{64}$/.test(token),400,'Некорректная ссылка.')
+  return accountTag(token)
+}
+function procurementReference(value) {
+  demand(typeof value==='string' && /^[a-zA-Z0-9_-]{1,120}$/.test(value),400,'Некорректная ревизия.')
+  return value
+}
 export async function workspace(request, env) {
   try {
     const url = new URL(request.url),
@@ -70,6 +95,9 @@ export async function workspace(request, env) {
       return { r, peer }
     }
     if (request.method === 'GET') {
+      if (path === 'procurement-list') {
+        return send({owner,shares:await list('SELECT id,project,revision,created,expires,recipient IS NOT NULL AS claimed FROM procurement_shares WHERE owner=? AND revoked=0 AND expires>CURRENT_TIMESTAMP ORDER BY created DESC,id',user)})
+      }
       if (path === 'index')
         return send({
           owner,
@@ -242,6 +270,40 @@ export async function workspace(request, env) {
       try { b=JSON.parse(raw) } catch {}
     }
     demand(b && typeof b === 'object', 400, 'Проверьте данные.')
+    if (path === 'procurement-create') {
+      demand(request.headers.get('X-Workspace')===owner,403,'Проверьте аккаунт.')
+      const id=await procurementToken(b.token), project=procurementReference(b.project), revision=procurementReference(b.revision)
+      const spec=JSON.stringify(procurementPayload(b.rows))
+      // At most 20 new links per UTC day. The quota and unique token insert are a single SQL statement.
+      const inserted=await sql(`INSERT INTO procurement_shares(id,owner,project,revision,spec,expires)
+        SELECT ?,?,?,?,?,datetime('now','+7 days') WHERE
+        (SELECT count(*) FROM procurement_shares WHERE owner=? AND created>=date('now'))<20
+        ON CONFLICT(id) DO NOTHING RETURNING id`,id,user,project,revision,spec,user).first()
+      if(!inserted){
+        const previous=await get('SELECT owner,project,revision,spec,revoked,expires>CURRENT_TIMESTAMP AS active FROM procurement_shares WHERE id=?',id)
+        if(!previous)throw Object.assign(new Error('До 20 новых ссылок в сутки.'),{status:429})
+        demand(previous.owner===user && previous.project===project && previous.revision===revision &&
+          previous.spec===spec && !previous.revoked && previous.active,409,'Создайте новую ссылку.')
+      }
+      return send({id})
+    }
+    if (path === 'procurement-read') {
+      const id=await procurementToken(b.token)
+      // An owner preview must not consume the recipient slot.
+      const own=await get('SELECT spec,expires FROM procurement_shares WHERE id=? AND owner=? AND revoked=0 AND expires>CURRENT_TIMESTAMP',id,user)
+      const item=own||await sql(`UPDATE procurement_shares SET recipient=?
+        WHERE id=? AND revoked=0 AND expires>CURRENT_TIMESTAMP AND (recipient IS NULL OR recipient=?)
+        RETURNING spec,expires`,user,id,user).first()
+      demand(item,404,'Ссылка недоступна, истекла или уже закреплена за другим аккаунтом.')
+      return send({rows:JSON.parse(item.spec),expires:item.expires})
+    }
+    if (path === 'procurement-revoke') {
+      demand(request.headers.get('X-Workspace')===owner,403,'Проверьте аккаунт.')
+      demand(typeof b.id==='string' && /^[a-f0-9]{64}$/.test(b.id),400,'Некорректная ссылка.')
+      const result=await sql('UPDATE procurement_shares SET revoked=1 WHERE id=? AND owner=? RETURNING id',b.id,user).first()
+      demand(result,404,'Ссылка отсутствует.')
+      return send({ok:true})
+    }
     if (path === 'card') {
       const profile = await get('SELECT public_id,skills FROM board_profiles WHERE account=?', user)
       demand(profile, 403, 'Сначала сохраните специализации.')

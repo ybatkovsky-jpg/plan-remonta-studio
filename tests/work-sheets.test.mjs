@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -680,4 +680,27 @@ test('единицы материала переживают резервную 
   assert.equal(restored.materials[1].unit,undefined)
   backup.active.plan.materials[0].unit='invalid'
   assert.throws(()=>model.checkPlanBackup(backup))
+})
+
+test('сводная закупка объединяет одинаковую фасовку без изменения округления и не смешивает единицы',()=>{
+  const plan=survey()
+  const common={id:'m1',room:'room',surface:'floor',name:'Смесь',zone:0,usage:2,waste:10,pack:25,price:500,unit:'кг'}
+  plan.materials=[common,{...common,id:'m2',zone:1},{...common,id:'m3',pack:10},{...common,id:'m4',unit:'л'}]
+  const materials=model.materialLines(plan)
+  const spec=model.procurementGroups(materials)
+  assert.equal(spec.blocked.length,0)
+  assert.deepEqual(Array.from(spec.rows,g=>Array.from([g.unit,g.pack,g.packs,g.purchased])),[['кг',25,3,75],['кг',10,3,30],['л',25,2,50]])
+  const shared=model.supplierSpecification(materials)
+  assert.deepEqual(Array.from(Object.keys(shared[0])),['name','unit','pack','packs'])
+  assert.equal(shared[0].packs,3)
+  assert.equal(model.supplierTable(shared).rows[0][4],75)
+  const tables=model.workDataTables(plan,[['Работы','Кухня','Операция','м²',1,10.01,10.01]])
+  const summary=tables.find(t=>t.name==='Сводная смета')
+  assert.equal(summary.rows[3][1],4010.01)
+  plan.materials.push({...common,id:'bad',unit:undefined})
+  assert.throws(()=>model.supplierSpecification(model.materialLines(plan)),/Уточните/)
+  const incomplete=model.workDataTables(plan,null).find(t=>t.name==='Сводная смета')
+  assert.equal(incomplete.rows[0][1],null)
+  assert.equal(incomplete.rows[3][1],null)
+  assert.equal(incomplete.rows[6][1],1)
 })
