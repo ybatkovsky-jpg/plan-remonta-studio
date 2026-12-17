@@ -142,6 +142,13 @@ function surveyCheckTable(plan, walls=[...wallInventory(plan).values()]) {
   }
   return {name:surveyCheckTitle,headers:['Помещение','На плане','Что измерить'],rows}
 }
+// Keep quantities numeric in exports; round only display noise, never the pack calculation.
+function materialPurchaseTable(materials) {
+  const display=v=>Number.isFinite(v)?Number(v.toPrecision(12)):null
+  return {name:'Закупка по позициям',headers:['Помещение','Материал','Ед. материала','С запасом','В упаковке','Упаковок','К закупке','Сумма, ₽','Статус'],
+    rows:materials.map(m=>[m.label,m.name,materialUnit(m)||'Не задана',display(m.required),m.pack,m.packs,
+      display(m.purchased),m.sum,m.issue||(!materialUnit(m)?'Уточнить единицу':'')])}
+}
 function workDataTables(plan, workRows, rateVersion) {
   const mountingPosition=fixtureMountingPositions(plan)
   const materials=materialLines(plan)
@@ -209,6 +216,7 @@ function workDataTables(plan, workRows, rateVersion) {
       : {name:'Работы',headers:['Вид работ','Помещение','Операция','Ед.','Объём','Ставка, ₽','Сумма, ₽','Источник объёма'],rows:workRows},
     {name:'Материалы',headers:['Помещение','Поверхность','Материал','Объём','Расход на ед.','Запас, %','В упаковке','Упаковок','Цена упаковки, ₽','Сумма, ₽','Ед. объёма','Ед. материала'],
       rows:materials.map(m=>[m.label,sheetSurfaces[m.surface],m.name,m.qty,m.usage,m.waste,m.pack,m.packs,m.price,m.sum,materialBasisUnit(m.surface),materialUnit(m)||'Не задана'])},
+    ...(materials.length?[materialPurchaseTable(materials)]:[]),
     {name:'Итоги',headers:['Показатель','Значение'],rows:[
       ['Работы с указанной ценой, ₽',workRows===null?null:rnd(workRows.reduce((n,r)=>n+(r[6]||0),0))],
       ['Строк работ без суммы',workRows===null?null:workRows.filter(r=>r[6]==null).length],
@@ -396,8 +404,15 @@ function openWorkSheets() {
     const waste=control('Запас, %','number',item?.waste??0,{min:'0',step:'any'})
     const pack=control('Количество в упаковке','number',item?.pack??1,{min:'0.001',step:'any'})
     const price=control('Цена упаковки, ₽','number',item?.price??0,{min:'0',step:'any'})
+    function updateUnitLabels(){
+      const basis=materialBasisUnit(surface.value), measure=unit.value
+      usage.parentElement.firstChild.textContent=measure?'Расход, '+measure+'/'+basis:'Расход материала на '+basis
+      pack.parentElement.firstChild.textContent=measure?'Количество в упаковке, '+measure:'Количество в упаковке'
+    }
+    unit.onchange=updateUnitLabels
     const resetBox=()=>{areaBox=null;first=null;drawingZone=false;zone.readOnly=false;zone.value='';svg.querySelector('[data-zone-preview]')?.remove()}
     function showBasis(){
+      updateUnitLabels()
       const threshold=surface.value==='threshold'
       doorField.parentElement.hidden=!threshold
       zone.parentElement.hidden=threshold

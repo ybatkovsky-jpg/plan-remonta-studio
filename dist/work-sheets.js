@@ -218,8 +218,10 @@ function materialLines(plan) {
     else if (m.surface==='threshold' && !door) issue='потерян дверной проём'
     if(door)label+=' · П'+(plan.openings.indexOf(door)+1)
     const qty = issue ? 0 : door ? door.w : box ? rnd(box.w*box.d) : m.zone || sheetMetrics(plan,room)[m.surface]
-    const packs = Math.ceil(Math.max(0, qty*m.usage*(1+m.waste/100)/m.pack - 1e-10))
-    return { ...m, label:issue?label+' · требуется привязка':label, issue, qty, packs, sum:Math.round(packs*m.price*100)/100 }
+    const required = qty*m.usage*(1+m.waste/100)
+    const packs = Math.ceil(Math.max(0, required/m.pack - 1e-10))
+    return { ...m, label:issue?label+' · требуется привязка':label, issue, qty, packs, sum:Math.round(packs*m.price*100)/100,
+      required:issue?null:required, purchased:issue?null:packs*m.pack }
   })
 }
 function sheetPlacementIssues(plan) {

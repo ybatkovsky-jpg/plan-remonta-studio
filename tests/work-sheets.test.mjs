@@ -655,3 +655,29 @@ test('ведомость различает единицу площади и е�
   assert.equal(changes.rows[0][4],'м² / не задана → кг')
   assert.equal(changes.rows[0].at(-1),0)
 })
+
+test('закупка показывает расход с запасом и фактическое количество в целых упаковках',()=>{
+  const plan=survey()
+  const common={id:'mix',room:'room',surface:'floor',name:'Смесь',zone:0,usage:2,waste:10,pack:25,price:500}
+  plan.materials=[{...common,unit:'кг'},{...common,id:'legacy'},{...common,id:'lost',room:'removed',unit:'кг'}]
+  const table=model.workDataTables(plan,[]).find(t=>t.name==='Закупка по позициям')
+  assert.deepEqual(Array.from(table.rows[0].slice(2)),['кг',26.4,25,2,50,1000,''])
+  assert.deepEqual(Array.from(table.rows[1].slice(2)),['Не задана',26.4,25,2,50,1000,'Уточнить единицу'])
+  assert.equal(table.rows[2][3],null)
+  assert.equal(table.rows[2][6],null)
+  assert.equal(table.rows[2][7],0)
+  assert.match(table.rows[2][8],/удалено/)
+  assert.equal(model.workDataTables(plan,[]).find(t=>t.name==='Итоги').rows[2][1],2000)
+  assert.ok(!model.workDataTables(survey(),[]).some(t=>t.name==='Закупка по позициям'))
+})
+test('единицы материала переживают резервную копию, неизвестные единицы не принимаются',()=>{
+  const plan=survey()
+  const common={id:'mix',room:'room',surface:'floor',name:'Смесь',zone:0,usage:2,waste:10,pack:25,price:500}
+  plan.materials=[{...common,unit:'кг'},{...common,id:'legacy'}]
+  const backup=JSON.parse(JSON.stringify(model.makePlanBackup({name:'Контроль',apartmentPlan:plan})))
+  const restored=model.checkPlanBackup(backup).active.plan
+  assert.equal(restored.materials[0].unit,'кг')
+  assert.equal(restored.materials[1].unit,undefined)
+  backup.active.plan.materials[0].unit='invalid'
+  assert.throws(()=>model.checkPlanBackup(backup))
+})
