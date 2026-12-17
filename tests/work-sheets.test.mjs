@@ -10,7 +10,7 @@ function svgNode(){
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
-  '\n;({previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -933,6 +933,78 @@ test('перемещение камеры доступно только внут
     const stopped=points();forward.onclick();assert.deepEqual(points(),stopped)
     reset.onclick();assert.deepEqual(points(),initial)
     assert.match(status.textContent,/X 0 см, Y 0 см/)
+    assert.equal(JSON.stringify(plan),original)
+  }
+})
+
+test('высота камеры ограничена помещением, а наклон поворачивает глубину и вертикаль до отсечения',()=>{
+  const normal=model.previewEyeBounds(2.7)
+  assert.deepEqual({...normal},{min:.5,max:2,initial:1.6})
+  for(const h of [.001,.8,1.5,2.7,20]){
+    const b=model.previewEyeBounds(h)
+    assert.ok(b.min>0 && b.min<=b.initial && b.initial<=b.max && b.max<h)
+    assert.equal(model.previewCameraValue('999',b.min,b.max,b.initial),b.max)
+    assert.equal(model.previewCameraValue('-999',b.min,b.max,b.initial),b.min)
+    assert.equal(model.previewCameraValue('bad',b.min,b.max,b.initial),b.initial)
+    assert.equal(model.previewCameraValue('',b.min,b.max,b.initial),b.initial)
+  }
+  const camera={x:1,y:2},eye=1.6,p=[1,4,1.6]
+  assert.deepEqual(Array.from(model.previewCameraLocal(p,camera,eye,1,0,1,0)),[0,0,2])
+  const c=Math.SQRT1_2,s=Math.SQRT1_2
+  const up=model.previewCameraLocal(p,camera,eye,1,0,c,s)
+  const down=model.previewCameraLocal(p,camera,eye,1,0,c,-s)
+  assert.ok(Math.abs(up[1]/up[2]-1)<1e-10)
+  assert.ok(Math.abs(down[1]/down[2]+1)<1e-10)
+  const aheadUp=model.previewCameraLocal([1,4,3.6],camera,eye,1,0,c,s)
+  assert.ok(Math.abs(aheadUp[1])<1e-10 && aheadUp[2]>2)
+  const raised=model.previewCameraLocal(p,camera,2,1,0,1,0)
+  assert.ok(Math.abs(raised[1]-.4)<1e-10 && raised[2]===2)
+})
+test('высота и наклон камеры работают только во внутреннем виде и не изменяют проект или масштаб',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},
+      get lastElementChild(){return {remove:()=>this.children.pop()}}
+    }
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const frames=[]
+  const camera=runInNewContext(modelSource+'\n;({drawSheet3D})',{document:doc,Option,structuredClone,requestAnimationFrame:fn=>{frames.push(fn);return frames.length}})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  const flush=()=>{while(frames.length)frames.shift()()}
+  for(const editable of [true,false]){
+    const plan=survey(),original=JSON.stringify(plan),stage=element('section')
+    camera.drawSheet3D(stage,plan,'room',editable)
+    const nodes=descendants(stage),svg=nodes.find(n=>n.tag==='svg'),view=nodes.find(n=>n.tag==='select')
+    const height=nodes.find(n=>n.attrs?.['aria-label']==='Высота камеры, м')
+    const pitch=nodes.find(n=>n.attrs?.['aria-label']==='Вертикальный угол обзора, °')
+    const zoom=nodes.find(n=>n.attrs?.['aria-label']==='Масштаб вида')
+    const panel=nodes.find(n=>n.tag==='fieldset' && n.children[0].textContent==='Высота и наклон камеры')
+    const reset=nodes.find(n=>n.textContent==='Сбросить высоту и наклон')
+    const points=()=>svg.children.filter(n=>n.tag==='polygon').map(n=>n.attrs.points)
+    const finite=()=>points().every(s=>s.split(/[ ,]+/).every(v=>Number.isFinite(Number(v))))
+    assert.equal(panel.hidden,true)
+    const overview=points();pitch.oninput();assert.equal(frames.length,0);assert.deepEqual(points(),overview)
+    view.value='inside';view.onchange()
+    assert.equal(panel.hidden,false)
+    assert.equal(height.value,'1.6');assert.equal(pitch.value,'0')
+    assert.equal(height.attrs['aria-valuetext'],'1.60 м')
+    zoom.value='200';zoom.oninput();const box=svg.attrs.viewBox,initial=points()
+    height.value='1';height.oninput();flush()
+    assert.notDeepEqual(points(),initial);assert.equal(height.attrs['aria-valuetext'],'1.00 м')
+    const lower=points()
+    pitch.value='45';pitch.oninput();pitch.oninput();assert.equal(frames.length,1);flush()
+    assert.notDeepEqual(points(),lower);assert.ok(finite());assert.equal(svg.attrs.viewBox,box)
+    pitch.value='-45';pitch.oninput();flush();assert.ok(finite())
+    const tilted=points()
+    view.value='overview';view.onchange();assert.deepEqual(points(),overview);assert.equal(panel.hidden,true)
+    view.value='inside';view.onchange();assert.deepEqual(points(),tilted)
+    reset.onclick();assert.deepEqual(points(),initial);assert.equal(svg.attrs.viewBox,box)
+    assert.equal(height.value,'1.6');assert.equal(pitch.value,'0')
     assert.equal(JSON.stringify(plan),original)
   }
 })

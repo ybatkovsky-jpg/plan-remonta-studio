@@ -284,6 +284,20 @@ function previewCameraStep(ring,point,degrees,direction){
   }
   return next
 }
+// Positive pitch looks upwards; rotate in camera space before near-plane clipping.
+function previewEyeBounds(height){
+  return {min:Math.min(.5,height*.25),max:Math.min(2,height*.9),initial:Math.min(1.6,height*.65)}
+}
+function previewCameraValue(value,min,max,fallback){
+  const n=Number(value)
+  return value===''||!Number.isFinite(n)?fallback:Math.max(min,Math.min(max,n))
+}
+function previewCameraLocal([x,y,z],camera,eye,cos,sin,pitchCos,pitchSin){
+  const side=(x-camera.x)*cos-(y-camera.y)*sin
+  const depth=(x-camera.x)*sin+(y-camera.y)*cos
+  const down=eye-z
+  return [side,down*pitchCos+depth*pitchSin,depth*pitchCos-down*pitchSin]
+}
 function drawSheet3D(stage,plan,roomId,editable=false){
   const room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
@@ -368,6 +382,22 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   })
   movementStatus.textContent=positionText();movement.append(movementStatus);stage.append(movement)
   for(const button of movementButtons)button.disabled=!cameraStart
+  const vertical=document.createElement('fieldset'),verticalLegend=document.createElement('legend')
+  verticalLegend.textContent='Высота и наклон камеры';vertical.append(verticalLegend)
+  const eyeBounds=previewEyeBounds(room.height)
+  function verticalSlider(name,min,max,step,value){
+    const label=document.createElement('label'),input=document.createElement('input'),output=document.createElement('output')
+    label.textContent=name;input.type='range';input.min=String(min);input.max=String(max)
+    input.step=String(step);input.value=String(value);input.setAttribute('aria-label',name)
+    label.append(input,output);vertical.append(label)
+    return {input,output}
+  }
+  const heightControl=verticalSlider('Высота камеры, м',eyeBounds.min,eyeBounds.max,'any',eyeBounds.initial)
+  const pitchControl=verticalSlider('Вертикальный угол обзора, °',-45,45,1,0)
+  const resetVertical=document.createElement('button')
+  resetVertical.type='button';resetVertical.className='button';resetVertical.textContent='Сбросить высоту и наклон'
+  vertical.append(resetVertical);stage.append(vertical)
+  for(const control of [heightControl.input,pitchControl.input,resetVertical])control.disabled=!cameraStart
   const winding=plannerWinding(ring)
   const zones=sheetFinishZones(plan,room)
   const activeScene={room,ring,doors,zones}
@@ -404,14 +434,21 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     lightNote.textContent=(whole?'Для каждой комнаты используется её сохранённый режим.':'Освещение: '+previewLightModes[roomPreviewLight(room)].label+'.')+
       ' Цветовой предпросмотр, не светотехнический расчёт. Маркеры светильников показывают монтажные отметки. Текстуры условные, без масштаба укладки.'
     movement.hidden=!interior
-    const eye=Math.min(1.6,room.height*.65)
+    vertical.hidden=!interior
+    const eye=previewCameraValue(heightControl.input.value,eyeBounds.min,eyeBounds.max,eyeBounds.initial)
+    const pitch=previewCameraValue(pitchControl.input.value,-45,45,0)
+    const pitchRad=pitch*Math.PI/180,pitchCos=Math.cos(pitchRad),pitchSin=Math.sin(pitchRad)
+    heightControl.output.textContent=eye.toFixed(2)+' м'
+    heightControl.input.setAttribute('aria-valuetext',heightControl.output.textContent)
+    pitchControl.output.textContent=pitch+'°'
+    pitchControl.input.setAttribute('aria-valuetext',pitchControl.output.textContent)
     function face(points,fill,detail={},sceneRoom=room){
       if(!detail.light)fill=previewLightColor(fill,roomPreviewLight(sceneRoom))
       const texture=detail.surface?roomPreviewTexture(sceneRoom,detail.surface):'solid'
       detail={...detail,texture}
       if(interior){
         if(!camera)return
-        const local=points.map(([x,y,z])=>[(x-camera.x)*cos-(y-camera.y)*sin,eye-z,(x-camera.x)*sin+(y-camera.y)*cos])
+        const local=points.map(point=>previewCameraLocal(point,camera,eye,cos,sin,pitchCos,pitchSin))
         const clipped=[]
         local.forEach((p,i)=>{
           const q=local[(i+1)%local.length],near=.06
@@ -514,12 +551,18 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     if(!value && previous!==null)polygon.removeAttribute(name)
   }
   let pendingFrame=null
-  angle.oninput=()=>{
+  function queueDraw(){
     if(pendingFrame!==null)return
     pendingFrame=requestAnimationFrame(()=>{
       pendingFrame=null
       if(svg.isConnected)draw()
     })
+  }
+  angle.oninput=queueDraw
+  heightControl.input.oninput=pitchControl.input.oninput=()=>{if(view.value==='inside')queueDraw()}
+  resetVertical.onclick=()=>{
+    if(view.value!=='inside')return
+    heightControl.input.value=String(eyeBounds.initial);pitchControl.input.value='0';draw()
   }
   zoom.oninput=applyZoom
   reset.onclick=()=>{angle.value='35';zoom.value='100';draw()}
