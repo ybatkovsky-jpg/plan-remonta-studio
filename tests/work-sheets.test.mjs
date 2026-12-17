@@ -10,7 +10,7 @@ function svgNode(){
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
-  '\n;({previewPortalClip,previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({previewDoorLeafObstacle,previewDoorSweepHit,previewSceneLeaves,previewPortalClip,previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -1224,6 +1224,81 @@ test('вид через дверь показывает соседнюю отд�
     angle.value='180';view.onchange();assert.ok(visible().length>0)
     view.value='overview';view.onchange();assert.equal(visible().length,0)
     assert.deepEqual(visits,[])
+    assert.equal(JSON.stringify(plan),original)
+  }
+})
+
+test('створка сохраняет петлю и ширину, препятствие и сектор поворота учитывают обе стороны и направление обхода',()=>{
+  const plan=twoRoomDoorPlan(),door=plan.openings[0]
+  for(const hinge of ['from','to'])for(const swing of [1,-1]){
+    door.hinge=hinge;door.swing=swing
+    const a=model.room3DGeometry(plan,plan.rooms[0]),b=model.room3DGeometry(plan,plan.rooms[1])
+    const leaves=[...a.doors,...b.doors]
+    assert.equal(leaves.length,1)
+    const leaf=leaves[0],[h,o]=leaf.points,[,c]=leaf.closedPoints
+    assert.deepEqual(Array.from(leaf.closedPoints[0]),Array.from(h))
+    assert.ok(Math.abs(Math.hypot(o[0]-h[0],o[1]-h[1])-.9)<1e-8)
+    assert.ok(Math.abs(Math.hypot(c[0]-h[0],c[1]-h[1])-.9)<1e-8)
+    const obstacle=model.previewDoorLeafObstacle(leaf)
+    const mid={x:(h[0]+o[0])/2,y:(h[1]+o[1])/2}
+    assert.ok(model.previewObstacleHit(obstacle,{x:mid.x-.15,y:mid.y},{x:mid.x+.15,y:mid.y}))
+    const swept={x:h[0]+(o[0]-h[0]+c[0]-h[0])*.4,y:h[1]+(o[1]-h[1]+c[1]-h[1])*.4}
+    assert.ok(model.previewDoorSweepHit(leaf,swept))
+    assert.equal(model.previewDoorSweepHit(leaf,{x:10,y:10}),false)
+    for(const scene of [a,b]){
+      const closed=model.previewSceneLeaves(scene,new Set([door.id]))
+      assert.equal(closed.length,1)
+      assert.ok(Math.abs(closed[0].points[0][1]-closed[0].points[1][1])<1e-8)
+    }
+    plan.rooms[1].points.reverse()
+  }
+})
+test('дверь закрывает соседнюю сцену и проход, открывается с обеих сторон, створка блокирует движение и поворот при камере',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},
+      get lastElementChild(){return {remove:()=>this.children.pop()}}
+    }
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const camera=runInNewContext(modelSource+'\n;({drawSheet3D})',{document:doc,Option,structuredClone})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  for(const editable of [true,false]){
+    const plan=twoRoomDoorPlan(),stage=element('section'),visits=[]
+    const original=JSON.stringify(plan)
+    camera.drawSheet3D(stage,plan,'room',editable,id=>visits.push(id))
+    const nodes=descendants(stage),svg=nodes.find(n=>n.tag==='svg'),view=nodes.find(n=>n.tag==='select'),angle=nodes.find(n=>n.type==='range')
+    const status=nodes.find(n=>n.attrs?.role==='status')
+    const toggle=()=>descendants(stage).find(n=>n.attrs?.['data-door-toggle']==='window')
+    const passage=()=>descendants(stage).find(n=>n.tag==='button'&&n.textContent.startsWith('Через П'))
+    const move=name=>nodes.find(n=>n.textContent===name).onclick()
+    const visible=()=>svg.children.filter(n=>n.attrs['data-3d-portal'])
+    const leaves=()=>svg.children.filter(n=>n.attrs['data-3d-door']==='window'&&!n.attrs['data-3d-portal'])
+    angle.value='180';view.value='inside';view.onchange()
+    assert.ok(visible().length>0)
+    toggle().onclick();assert.equal(toggle().attrs['aria-pressed'],'true')
+    assert.equal(visible().length,0);assert.ok(leaves().some(n=>n.attrs['data-3d-door-state']==='closed'))
+    for(let i=0;i<4;i++)move('Вперёд')
+    passage().onclick();assert.match(status.textContent,/Дверь закрыта/);assert.deepEqual(visits,[])
+    // Move back out of the swept sector before opening.
+    move('Назад');move('Назад');move('Назад')
+    toggle().onclick();assert.equal(toggle().attrs['aria-pressed'],'false');assert.ok(visible().length>0)
+    for(let i=0;i<3;i++)move('Вперёд')
+    // At x=2, y=.5: in the open leaf's sweep, but not inside the leaf itself.
+    toggle().onclick();assert.match(status.textContent,/зоне поворота/);assert.equal(toggle().attrs['aria-pressed'],'false')
+    move('Вправо');move('Вправо')
+    assert.match(status.textContent,/Препятствие: дверь/)
+    move('Влево')
+    passage().onclick();assert.deepEqual(visits,['hall'])
+    assert.equal(toggle().attrs['aria-pressed'],'false')
+    toggle().onclick();assert.equal(toggle().attrs['aria-pressed'],'true')
+    passage().onclick();assert.deepEqual(visits,['hall'])
+    toggle().onclick();passage().onclick();assert.deepEqual(visits,['hall','room'])
+    assert.equal(toggle().attrs['aria-pressed'],'false')
     assert.equal(JSON.stringify(plan),original)
   }
 })

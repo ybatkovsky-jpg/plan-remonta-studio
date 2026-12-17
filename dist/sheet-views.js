@@ -82,7 +82,7 @@ function room3DGeometry(plan,room){
   const walls=plannerRoomFaces(room,plan.wallWidths,plan.wallSides)
   const ring=walls.flatMap((wall,i)=>wall.cornerReturn
     ? [walls[(i+walls.length-1)%walls.length].end,wall.start] : [wall.start])
-  const panels=[], doors=[]
+  const panels=[], doors=[], closedDoors=[]
   const winding=plannerWinding(room.points)
   const openings=new Map(plan.openings.map(o=>[o.id,o]))
   walls.forEach((wall,i)=>{
@@ -93,16 +93,20 @@ function room3DGeometry(plan,room){
     for(const cut of cuts){
       if(cut.kind!=='door' || !cut.fits)continue
       const door=openings.get(cut.id), forward=door.from===a.node
-      if(plannerDoorSide(door)*(forward?1:-1)!==winding)continue
       const dx=(wall.end.x-wall.start.x)/wall.length, dy=(wall.end.y-wall.start.y)/wall.length
-      const offset=(door.hinge==='to')===forward?cut.end:cut.start
+      const hingeAtEnd=(door.hinge==='to')===forward
+      const offset=hingeAtEnd?cut.end:cut.start
       const x=wall.start.x+dx*offset, y=wall.start.y+dy*offset
+      const closedX=x+dx*door.w*(hingeAtEnd?-1:1),closedY=y+dy*door.w*(hingeAtEnd?-1:1)
+      const closed={id:door.id,points:[[x,y,0],[closedX,closedY,0],[closedX,closedY,cut.head],[x,y,cut.head]]}
+      closedDoors.push(closed)
+      if(plannerDoorSide(door)*(forward?1:-1)!==winding)continue
       const tipX=x-dy*winding*door.w, tipY=y+dx*winding*door.w
-      doors.push({id:door.id,points:[[x,y,0],[tipX,tipY,0],[tipX,tipY,cut.head],[x,y,cut.head]]})
+      doors.push({id:door.id,points:[[x,y,0],[tipX,tipY,0],[tipX,tipY,cut.head],[x,y,cut.head]],closedPoints:closed.points})
     }
     if(wall.cornerReturn)panels.push({start:walls[(i+walls.length-1)%walls.length].end,end:wall.start,cuts:[]})
   })
-  return {ring,panels,doors}
+  return {ring,panels,doors,closedDoors}
 }
 // Original models assembled from prisms in normalized coordinates.
 // Each item's plan dimensions, height and rotation set the actual model bounds.
@@ -429,6 +433,30 @@ function previewPortalClip(portal,camera,eye){
     return clipped
   }
 }
+// Door leaves use the same hinge and swing as the drawing. A thin rectangular
+// obstacle is expanded by 5 cm for the camera, just like furniture.
+function previewDoorLeafObstacle(leaf){
+  const [a,b]=leaf.points,dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)
+  if(!(len>0))return null
+  return {name:'дверь',center:{x:(a[0]+b[0])/2,y:(a[1]+b[1])/2},cos:dx/len,sin:dy/len,halfW:len/2+.05,halfD:.07}
+}
+function previewSceneLeaves(scene,closedIds){
+  return [...scene.doors.filter(d=>!closedIds.has(d.id)),...(scene.closedDoors||[]).filter(d=>closedIds.has(d.id))]
+}
+// Distance to the entire 90-degree swing sector, not only its two end states.
+function previewDoorSweepHit(leaf,camera){
+  if(!leaf||!camera)return false
+  const [h,o]=leaf.points,[,c]=leaf.closedPoints
+  const len=Math.hypot(o[0]-h[0],o[1]-h[1])
+  if(!(len>0))return false
+  const dx=camera.x-h[0],dy=camera.y-h[1]
+  const x=(dx*(c[0]-h[0])+dy*(c[1]-h[1]))/len
+  const y=(dx*(o[0]-h[0])+dy*(o[1]-h[1]))/len
+  const p={x,y},origin={x:0,y:0}
+  const distance=x>=0&&y>=0?Math.max(0,Math.hypot(x,y)-len):
+    Math.min(cameraPointSegmentDistance(p,origin,{x:len,y:0}),cameraPointSegmentDistance(p,origin,{x:0,y:len}))
+  return distance<=.07+1e-9
+}
 // Positive pitch looks upwards; rotate in camera space before near-plane clipping.
 function previewEyeBounds(height){
   return {min:Math.min(.5,height*.25),max:Math.min(2,height*.9),initial:Math.min(1.6,height*.65)}
@@ -502,8 +530,17 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
     zoom.setAttribute('aria-valuetext',zoom.value+' %')
     if(fittedBox)svg.setAttribute('viewBox',previewZoomBox(fittedBox,zoom.value).join(' '))
   }
-  let {ring,panels,doors}=room3DGeometry(plan,room)
-  let cameraObstacles=previewCameraObstacles(plan,roomId)
+  const closedDoorIds=new Set()
+  const geometryByRoom=new Map()
+  function geometryFor(id){
+    if(!geometryByRoom.has(id))geometryByRoom.set(id,room3DGeometry(plan,plan.rooms.find(r=>r.id===id)))
+    return geometryByRoom.get(id)
+  }
+  function obstaclesFor(id){
+    return [...previewCameraObstacles(plan,id),...previewSceneLeaves(geometryFor(id),closedDoorIds).map(previewDoorLeafObstacle).filter(Boolean)]
+  }
+  let {ring,panels,doors,closedDoors}=geometryFor(roomId)
+  let cameraObstacles=obstaclesFor(roomId)
   let cameraStart=previewCameraFreeStart(ring,cameraObstacles)
   let camera=cameraStart
   const movement=document.createElement('fieldset'),movementLegend=document.createElement('legend')
@@ -551,7 +588,7 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
   vertical.append(resetVertical);stage.append(vertical)
   for(const control of [heightControl.input,pitchControl.input,resetVertical])control.disabled=!cameraStart
   let winding=plannerWinding(ring)
-  let activeScene={room,ring,doors,zones:sheetFinishZones(plan,room)}
+  let activeScene={room,ring,doors,closedDoors,zones:sheetFinishZones(plan,room)}
   const passagePanel=document.createElement('fieldset'),passageLegend=document.createElement('legend'),passageList=document.createElement('div')
   passageLegend.textContent='Переход через дверь';passagePanel.append(passageLegend,passageList);stage.append(passagePanel)
   let portals=[]
@@ -565,15 +602,16 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
       button.textContent='Через П'+portal.index+' в '+portal.name
       button.onclick=()=>{
         if(view.value!=='inside'||!camera)return
+        if(closedDoorIds.has(portal.id)){movementStatus.textContent='Дверь закрыта. '+positionText();return}
         const destination=plan.rooms.find(r=>r.id===portal.target)
-        const obstacles=previewCameraObstacles(plan,destination.id)
+        const obstacles=obstaclesFor(destination.id)
         const eye=previewCameraValue(heightControl.input.value,eyeBounds.min,eyeBounds.max,eyeBounds.initial)
         const passage=previewDoorPassage(portal,camera,eye,cameraObstacles,obstacles)
         if(passage.issue){movementStatus.textContent=passage.issue+' '+positionText();return}
         room=destination;roomId=room.id
-        ;({ring,panels,doors}=room3DGeometry(plan,room))
+        ;({ring,panels,doors,closedDoors}=geometryFor(roomId))
         cameraObstacles=obstacles;cameraStart=passage.point;camera=cameraStart
-        winding=plannerWinding(ring);activeScene={room,ring,doors,zones:sheetFinishZones(plan,room)}
+        winding=plannerWinding(ring);activeScene={room,ring,doors,closedDoors,zones:sheetFinishZones(plan,room)}
         eyeBounds=previewEyeBounds(room.height)
         heightControl.input.min=String(eyeBounds.min);heightControl.input.max=String(eyeBounds.max)
         heightControl.input.value=String(previewCameraValue(eye,eyeBounds.min,eyeBounds.max,eyeBounds.initial))
@@ -582,6 +620,36 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
         movementStatus.textContent='Переход выполнен: '+room.name+'. '+positionText();draw()
       }
       passageList.append(button)
+      const toggle=document.createElement('button');toggle.type='button';toggle.className='button'
+      toggle.setAttribute('data-door-toggle',portal.id)
+      function syncToggle(){
+        const closed=closedDoorIds.has(portal.id)
+        toggle.textContent=(closed?'Открыть':'Закрыть')+' П'+portal.index+' · '+portal.name
+        toggle.setAttribute('aria-pressed',String(closed))
+      }
+      syncToggle()
+      // The swing owner may be on either side of the partition.
+      const leaf=[...geometryFor(roomId).doors,...geometryFor(portal.target).doors].find(d=>d.id===portal.id)
+      toggle.disabled=!leaf||!camera
+      toggle.onclick=()=>{
+        if(view.value!=='inside'||!camera||!leaf)return
+        if(previewDoorSweepHit(leaf,camera)){
+          movementStatus.textContent='Камера в зоне поворота створки. Отойдите от двери. '+positionText();return
+        }
+        const closed=!closedDoorIds.has(portal.id)
+        if(closed)closedDoorIds.add(portal.id);else closedDoorIds.delete(portal.id)
+        cameraObstacles=obstaclesFor(roomId)
+        if(cameraObstacles.some(o=>previewObstacleHit(o,camera,camera))){
+          if(closed)closedDoorIds.delete(portal.id);else closedDoorIds.add(portal.id)
+          cameraObstacles=obstaclesFor(roomId)
+          movementStatus.textContent='Камера слишком близко к створке. '+positionText();return
+        }
+        // A reset must never place the camera inside a newly positioned leaf.
+        if(cameraObstacles.some(o=>previewObstacleHit(o,cameraStart,cameraStart)))cameraStart=camera
+        syncToggle()
+        movementStatus.textContent=(closed?'Дверь закрыта. ':'Дверь открыта. ')+positionText();draw()
+      }
+      passageList.append(toggle)
     }
   }
   refreshPortals()
@@ -609,7 +677,7 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
     const faces=[],interior=view.value==='inside',whole=view.value==='apartment'
     if(whole && !apartment){
       apartment=plan.rooms.filter(entry=>entry.closed).map(entry=>entry.id===roomId?activeScene:{
-        room:entry,...room3DGeometry(plan,entry),zones:sheetFinishZones(plan,entry),
+        room:entry,...geometryFor(entry.id),zones:sheetFinishZones(plan,entry),
       })
     }
     const scenes=whole?apartment:[activeScene]
@@ -692,7 +760,7 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
     }
     if(!whole)for(const panel of panels)wallPanels(panel.start,panel.end,panel.cuts)
     function drawObjects(scene){
-      for(const door of scene.doors)face(door.points,'#b68b65',{door:door.id},scene.room)
+      for(const door of previewSceneLeaves(scene,closedDoorIds))face(door.points,'#b68b65',{door:door.id,doorState:closedDoorIds.has(door.id)?'closed':'open'},scene.room)
       for(const model of modelsInRoom(scene.room.id))face(model.points,model.color,{fixture:model.fixture},scene.room)
       if(lights.checked)for(const light of lightsByRoom.get(scene.room.id)||[])face(light.points,light.color,{light:light.light},scene.room)
     }
@@ -701,11 +769,12 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
     // walls and objects, so the existing open door leaf can occlude the view.
     const neighborFaces=[]
     if(interior&&camera)for(const portal of portals){
+      if(closedDoorIds.has(portal.id))continue
       portalClip=previewPortalClip(portal,camera,eye)
       if(!portalClip)continue
       portalId=portal.id
       const target=plan.rooms.find(r=>r.id===portal.target)
-      const scene={room:target,...room3DGeometry(plan,target),zones:sheetFinishZones(plan,target)}
+      const scene={room:target,...geometryFor(target.id),zones:sheetFinishZones(plan,target)}
       const start=faces.length
       drawSurfaces(scene)
       const surfaceEnd=faces.length
@@ -747,6 +816,7 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
       setMarker(polygon,'data-finish-zone',f.zone)
       setMarker(polygon,'data-3d-fixture',f.fixture)
       setMarker(polygon,'data-3d-door',f.door)
+      setMarker(polygon,'data-3d-door-state',f.doorState)
       setMarker(polygon,'data-3d-floor',f.floor)
       setMarker(polygon,'data-3d-light',f.light)
       setMarker(polygon,'data-3d-portal',f.portal)
