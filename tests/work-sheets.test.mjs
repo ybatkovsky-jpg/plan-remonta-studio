@@ -8,8 +8,9 @@ function svgNode(){
     removeAttribute(k){delete this.attrs[k]},append(el){this.children.push(el)},replaceChildren(){this.children=[]}}
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
-const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
+const model=runInNewContext(modelSource+
+  '\n;({previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -758,4 +759,53 @@ test('этап 6: светильник использует привязку, о
   assert.equal(model.fixtureLightFace(plan,{...fixture,height:3}),null)
   assert.equal(model.fixtureLightFace(plan,{...fixture,from:'lost'}),null)
   assert.equal(model.fixtureLightFace(plan,{...fixture,name:'Розетка'}),null)
+})
+
+test('масштаб 3D сохраняет центр, ограничен диапазоном 50–300% и не изменяет исходную рамку',()=>{
+  const base=[-1.2,-.75,2.4,1.5]
+  assert.deepEqual(Array.from(model.previewZoomBox(base,100)),base)
+  assert.deepEqual(Array.from(model.previewZoomBox(base,200)),[-.6,-.375,1.2,.75])
+  assert.deepEqual(Array.from(model.previewZoomBox(base,50)),[-2.4,-1.5,4.8,3])
+  assert.deepEqual(Array.from(model.previewZoomBox(base,1)),Array.from(model.previewZoomBox(base,50)))
+  assert.deepEqual(Array.from(model.previewZoomBox(base,999)),Array.from(model.previewZoomBox(base,300)))
+  assert.deepEqual(Array.from(model.previewZoomBox(base,NaN)),base)
+  assert.deepEqual(base,[-1.2,-.75,2.4,1.5])
+})
+test('масштаб и сброс 3D работают в черновике и ревизии без изменения геометрии или настроек',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},
+      get lastElementChild(){return {remove:()=>this.children.pop()}}
+    }
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const camera=runInNewContext(modelSource+'\n;({drawSheet3D,previewZoomBox})',{document:doc,Option,structuredClone})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  for(const editable of [true,false]){
+    const plan=survey()
+    plan.rooms[0].previewLight='warm'
+    const original=JSON.stringify(plan),stage=element('section')
+    camera.drawSheet3D(stage,plan,'room',editable)
+    const nodes=descendants(stage),svg=nodes.find(n=>n.tag==='svg')
+    const zoom=nodes.find(n=>n.attrs?.['aria-label']==='Масштаб вида')
+    const angle=nodes.find(n=>n.type==='range'&&n!==zoom)
+    const view=nodes.find(n=>n.tag==='select')
+    const reset=nodes.find(n=>n.textContent==='Сбросить поворот и масштаб')
+    const initial=svg.getAttribute('viewBox').split(' ').map(Number)
+    const polygons=Array.from(svg.children,p=>p.getAttribute('points'))
+    zoom.value='200';zoom.oninput()
+    assert.deepEqual(svg.getAttribute('viewBox').split(' ').map(Number),Array.from(camera.previewZoomBox(initial,200)))
+    assert.deepEqual(Array.from(svg.children,p=>p.getAttribute('points')),polygons)
+    assert.equal(zoom.attrs['aria-valuetext'],'200 %')
+    angle.value='-20';view.value='inside';view.onchange()
+    assert.deepEqual(svg.getAttribute('viewBox').split(' ').map(Number),[-.6,-.375,1.2,.75])
+    reset.onclick()
+    assert.equal(angle.value,'35');assert.equal(zoom.value,'100');assert.equal(view.value,'inside')
+    assert.deepEqual(svg.getAttribute('viewBox').split(' ').map(Number),[-1.2,-.75,2.4,1.5])
+    assert.equal(JSON.stringify(plan),original)
+  }
 })

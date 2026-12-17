@@ -213,6 +213,12 @@ function fixtureLightFace(plan,item){
   })
   return {points,color:'#f9edb4',light:item.id}
 }
+// Zoom is a view-only operation around the centre of the fitted projection.
+function previewZoomBox(box,percent){
+  const n=Number(percent),zoom=Number.isFinite(n)?Math.min(300,Math.max(50,n))/100:1
+  const [x,y,w,h]=box, width=w/zoom,height=h/zoom
+  return [x+(w-width)/2,y+(h-height)/2,width,height]
+}
 function drawSheet3D(stage,plan,roomId,editable=false){
   const room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
@@ -222,6 +228,12 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   viewLabel.textContent='Камера';view.add(new Option('Сверху со снятыми стенами','overview'));view.add(new Option('Изнутри помещения','inside'))
   if(plan.rooms.filter(entry=>entry.closed).length>1)view.add(new Option('Вся квартира без стен','apartment'))
   viewLabel.append(view);stage.append(viewLabel)
+  const zoomLabel=document.createElement('label'),zoom=document.createElement('input'),zoomValue=document.createElement('output')
+  zoomLabel.textContent='Масштаб вида';zoom.type='range';zoom.min='50';zoom.max='300';zoom.step='10';zoom.value='100'
+  zoom.setAttribute('aria-label','Масштаб вида')
+  zoomLabel.append(zoom,zoomValue);stage.append(zoomLabel)
+  const reset=document.createElement('button')
+  reset.type='button';reset.className='button';reset.textContent='Сбросить поворот и масштаб';stage.append(reset)
   const lightLabel=document.createElement('label'),lights=document.createElement('input')
   lights.type='checkbox';lights.checked=true;lightLabel.append(lights,document.createTextNode('Показать светильники'));stage.append(lightLabel)
   const lightNote=document.createElement('p');stage.append(lightNote)
@@ -244,6 +256,12 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   }
   const note=document.createElement('p');note.textContent='Для окон без обмера высота подоконника условная.';stage.append(note)
   const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':'Объёмный вид · '+room.name})
+  let fittedBox=null
+  function applyZoom(){
+    zoomValue.textContent=zoom.value+' %'
+    zoom.setAttribute('aria-valuetext',zoom.value+' %')
+    if(fittedBox)svg.setAttribute('viewBox',previewZoomBox(fittedBox,zoom.value).join(' '))
+  }
   const {ring,panels,doors}=room3DGeometry(plan,room)
   const winding=plannerWinding(ring)
   const zones=sheetFinishZones(plan,room)
@@ -351,14 +369,15 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       for(const model of modelsInRoom(scene.room.id))face(model.points,model.color,{fixture:model.fixture},scene.room)
       if(lights.checked)for(const light of lightsByRoom.get(scene.room.id)||[])face(light.points,light.color,{light:light.light},scene.room)
     }
-    if(interior)svg.setAttribute('viewBox','-1.2 -0.75 2.4 1.5')
+    if(interior)fittedBox=[-1.2,-.75,2.4,1.5]
     else {
       let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity
       for(const f of faces)for(const [x,y] of f.projected){
         left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y)
       }
-      svg.setAttribute('viewBox',[left-.3,top-.3,right-left+.6,bottom-top+.6].join(' '))
+      fittedBox=[left-.3,top-.3,right-left+.6,bottom-top+.6]
     }
+    applyZoom()
     const backgrounds=faces.splice(0,surfaceCount)
     const ordered=backgrounds.concat(faces.sort((a,b)=>a.depth-b.depth))
     for(const [index,f] of ordered.entries()){
@@ -386,5 +405,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       if(svg.isConnected)draw()
     })
   }
+  zoom.oninput=applyZoom
+  reset.onclick=()=>{angle.value='35';zoom.value='100';draw()}
   view.onchange=draw;lights.onchange=draw;draw()
 }
