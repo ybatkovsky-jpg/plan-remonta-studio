@@ -190,7 +190,7 @@ function sheetFixtureCollisions(plan){
 function sheetCollisionIds(pairs){
   return new Set(pairs.flatMap(pair=>[pair.a,pair.b]))
 }
-function renderFixtureCollisionList(parent,plan,pairs){
+function renderFixtureCollisionList(parent,plan,pairs,openFixture=null){
   const section=document.createElement('section')
   section.setAttribute('aria-label','Пересечения габаритов мебели и сантехники')
   const heading=document.createElement('h3')
@@ -204,6 +204,7 @@ function renderFixtureCollisionList(parent,plan,pairs){
     for(const pair of pairs){
       const row=document.createElement('li')
       row.textContent=(names.get(pair.room)||'Помещение')+' · №'+pair.aIndex+' '+pair.aName+' ↔ №'+pair.bIndex+' '+pair.bName
+      if(openFixture){openFixture(row,pair.a,'№'+pair.aIndex+' '+pair.aName);openFixture(row,pair.b,'№'+pair.bIndex+' '+pair.bName)}
       list.append(row)
     }
     section.append(list)
@@ -258,7 +259,7 @@ function sheetFixtureBoundaryIssues(plan){
   }
   return issues
 }
-function renderFixtureBoundaryList(parent,plan,issues){
+function renderFixtureBoundaryList(parent,plan,issues,openFixture=null){
   const section=document.createElement('section')
   section.setAttribute('aria-label','Выход габаритов за границы помещения')
   const heading=document.createElement('h3')
@@ -271,6 +272,7 @@ function renderFixtureBoundaryList(parent,plan,issues){
     for(const issue of issues){
       const row=document.createElement('li')
       row.textContent=(names.get(issue.room)||'Помещение')+' · №'+issue.index+' '+issue.name+(issue.unplaced?' · центр вне помещения':' · габариты за внутренней гранью')
+      if(openFixture)openFixture(row,issue.id,'№'+issue.index+' '+issue.name)
       list.append(row)
     }
     section.append(list)

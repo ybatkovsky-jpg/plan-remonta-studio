@@ -10,7 +10,7 @@ function svgNode(){
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
-  '\n;({sheetFootprintInside,sheetFixtureBoundaryIssues,sheetFixtureCollisions,sheetCollisionIds,previewDoorFixtureHit,previewDoorFixtureConflict,previewDoorLeafObstacle,previewDoorSweepHit,previewSceneLeaves,previewPortalClip,previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({sheetLayoutDiagnostics,layoutDiagnosticTarget,sheetDoorConflicts,sheetFootprintInside,sheetFixtureBoundaryIssues,sheetFixtureCollisions,sheetCollisionIds,previewDoorFixtureHit,previewDoorFixtureConflict,previewDoorLeafObstacle,previewDoorSweepHit,previewSceneLeaves,previewPortalClip,previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -1556,4 +1556,85 @@ test('3D отмечает выход за границы, показывает �
     assert.ok(marked().length>0)
     assert.equal(JSON.stringify(plan),before)
   }
+})
+
+test('единая диагностика объединяет привязки, пары, границы и блокировку двери без изменения исходных данных',()=>{
+  const plan=twoRoomDoorPlan()
+  plan.fixtures=[collisionFixture({dx:1.9,dy:.5,w:.12,d:.12,angle:30,name:'Тумба'}),
+    collisionFixture({id:'b',sheet:'water',name:'Ванна',dx:1.9,dy:.5,w:.12,d:.12}),
+    collisionFixture({id:'edge',dx:.4,dy:2}),
+    collisionFixture({id:'lost',from:'removed'})]
+  const before=JSON.stringify(plan),data=model.sheetLayoutDiagnostics(plan)
+  assert.deepEqual(Array.from(data.placement,x=>x.id),['lost'])
+  assert.deepEqual(Array.from(data.collisions,x=>[x.a,x.b]),[['a','b']])
+  assert.deepEqual(Array.from(data.boundary,x=>x.id),['edge'])
+  assert.deepEqual(Array.from(data.doors,x=>[x.door,x.number,x.fixture.id]),[['window',1,'a']])
+  assert.equal(JSON.stringify(plan),before)
+  plan.fixtures=[]
+  const clear=model.sheetLayoutDiagnostics(plan)
+  assert.ok(Object.values(clear).every(items=>items.length===0))
+})
+test('панель диагностики направляет к обоим предметам, препятствию двери и потерянной привязке; архив только просматривается',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',disabled:false,
+      setAttribute(k,v){this.attrs[k]=String(v)},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)}}
+  }
+  const doc={createElement:element,addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const api=runInNewContext(modelSource+'\n;({renderLayoutDiagnostics,sheetLayoutDiagnostics,layoutDiagnosticTarget})',{document:doc,Option,structuredClone})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  const plan=twoRoomDoorPlan()
+  plan.fixtures=[collisionFixture({dx:1.9,dy:.5,w:.12,d:.12,name:'Тумба'}),
+    collisionFixture({id:'b',sheet:'water',name:'Ванна',dx:1.9,dy:.5,w:.12,d:.12}),
+    collisionFixture({id:'edge',dx:.4,dy:2}),
+    collisionFixture({id:'lost',room:'removed'})]
+  const original=JSON.stringify(plan)
+  for(const archive of [false,true]){
+    const region=element('div'),targets=[]
+    api.renderLayoutDiagnostics(region,plan,api.sheetLayoutDiagnostics(plan),archive,x=>targets.push(x),true)
+    const nodes=descendants(region)
+    assert.equal(region.children[0].open,true)
+    assert.ok(nodes.some(n=>n.textContent==='Диагностика планировки · 4'))
+    const prefix=archive?'Просмотр: ':'Исправить: '
+    const pick=text=>nodes.find(n=>n.tag==='button'&&n.textContent===text)
+    pick(prefix+'№1 Тумба').onclick();pick(prefix+'№2 Ванна').onclick()
+    pick(prefix+'№3 Стол').onclick();pick(prefix+'Тумба').onclick()
+    assert.deepEqual(targets.map(x=>[x.sheet,x.room,x.id]),[['furniture','room','a'],['water','room','b'],['furniture','room','edge'],['furniture','room','a']])
+    const move=pick('Открыть для переноса')
+    if(archive)assert.equal(move,undefined)
+    else{
+      assert.ok(move.disabled)
+      const select=nodes.find(n=>n.tag==='select')
+      select.value='hall';select.onchange();assert.equal(move.disabled,false);move.onclick()
+      assert.deepEqual([targets.at(-1).room,targets.at(-1).id],['hall','lost'])
+    }
+    assert.equal(api.layoutDiagnosticTarget(plan,'water','a','room',archive),null)
+    assert.equal(api.layoutDiagnosticTarget(plan,'furniture','a','removed',archive),null)
+    assert.equal(api.layoutDiagnosticTarget(plan,'furniture','lost','hall',true),null)
+    assert.equal(JSON.stringify(plan),original)
+  }
+})
+test('3D в рабочих листах использует общую диагностику и не дублирует панели',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},get lastElementChild(){return {remove:()=>this.children.pop()}}}
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const api=runInNewContext(modelSource+'\n;({drawSheet3D,sheetLayoutDiagnostics})',{document:doc,Option,structuredClone})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  const plan=twoRoomDoorPlan(),stage=element('section')
+  plan.fixtures=[collisionFixture({dx:1.9,dy:.5,w:.12,d:.12,name:'Тумба'}),
+    collisionFixture({id:'b',sheet:'water',name:'Ванна',dx:1.9,dy:.5,w:.12,d:.12})]
+  const data=api.sheetLayoutDiagnostics(plan)
+  api.drawSheet3D(stage,plan,'room',false,()=>{},data)
+  const nodes=descendants(stage)
+  assert.ok(!nodes.some(n=>n.attrs?.['aria-label']==='Пересечения габаритов мебели и сантехники'))
+  assert.ok(!nodes.some(n=>n.attrs?.['aria-label']==='Выход габаритов за границы помещения'))
+  assert.ok(nodes.some(n=>n.attrs?.['data-3d-conflict']==='a'))
+  assert.equal(nodes.find(n=>n.attrs?.['data-door-toggle']==='window').attrs['aria-pressed'],'true')
 })

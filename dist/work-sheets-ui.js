@@ -552,48 +552,21 @@ function openWorkSheets() {
       })
     }
   }
-  function renderPlacementIssues(){
+  function renderDiagnostics(diagnostics){
     const region=get('[data-placement-issues]')
     const old=region.querySelector('details')
-    const issues=sheetPlacementIssues(source())
-    region.replaceChildren()
-    if(!issues.length)return
-    const details=document.createElement('details'), summary=document.createElement('summary')
-    details.open=old?.open ?? false
-    summary.textContent='Требуется привязка · '+issues.length
-    details.append(summary)
-    const list=document.createElement('ul')
-    for(const entry of issues){
-      const row=document.createElement('li')
-      const label=[sheetNames[entry.sheet],entry.roomName,entry.label,entry.issue].join(' · ')
-      function openIssue(destination){
-        sheet=entry.sheet
-        get('[data-sheet]').value=sheet
-        roomId=destination
-        selected=entry.id
-        report('')
-        render()
-        tools.scrollIntoView({block:'nearest'})
-      }
-      if(archive)row.textContent=label
-      else if(rooms().some(room=>room.id===entry.room)){
-        action(label,()=>openIssue(entry.room),row)
-      }else{
-        const description=document.createElement('p')
-        description.textContent=label
-        const destination=document.createElement('select')
-        const picker=document.createElement('label')
-        picker.textContent='Перенести в помещение'
-        selectOptions(destination,[['','Выберите помещение'],...rooms().map(room=>[room.id,room.name])],'')
-        picker.append(destination)
-        row.append(description,picker)
-        const move=action('Открыть для переноса',()=>openIssue(destination.value),row)
-        move.disabled=true
-        destination.onchange=()=>{move.disabled=!destination.value}
-      }
-      list.append(row)
-    }
-    details.append(list);region.append(details)
+    renderLayoutDiagnostics(region,source(),diagnostics,Boolean(archive),target=>{
+      // Resolve against the currently viewed snapshot, never the editable plan
+      // when the user is inspecting an archived revision.
+      sheet=target.sheet;roomId=target.room;selected=target.id;surveyTarget=null
+      get('[data-sheet]').value=sheet
+      render()
+      report((archive?'Просмотр: ':'Выбран предмет: ')+target.label)
+      const focusTarget=archive?stage:tools
+      focusTarget.setAttribute('tabindex','-1')
+      focusTarget.focus()
+      focusTarget.scrollIntoView({block:'nearest'})
+    },old?.open??false)
   }
   // Publication is explicit and always uses a previously saved revision, never the editable draft.
   function renderProcurementActions(){
@@ -642,7 +615,8 @@ function openWorkSheets() {
     selectOptions(get('[data-sheet-room]'),rooms().map(r=>[r.id,r.name]),roomId)
     selectOptions(get('[data-archive]'),[['','Текущий черновик'],...archives.map(a=>[a.id,a.title])],archive?.id||'')
     get('[data-issue]').hidden=Boolean(archive)
-    renderPlacementIssues()
+    const diagnostics=sheetLayoutDiagnostics(source())
+    renderDiagnostics(diagnostics)
     if(sheet==='quantities'){
       const tables=workDataTables(source(),workRows(),rateVersion())
       renderProcurementActions()
@@ -682,17 +656,11 @@ function openWorkSheets() {
       }
       return
     }
-    if(sheet==='3d'){ drawSheet3D(stage,source(),roomId,!archive,id=>{roomId=id;selected='';get('[data-sheet-room]').value=id});return }
+    if(sheet==='3d'){ drawSheet3D(stage,source(),roomId,!archive,id=>{roomId=id;selected='';get('[data-sheet-room]').value=id},diagnostics);return }
     if(sheet==='elevation'){ drawElevations(stage,source(),room());return }
     const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':sheetNames[sheet]})
     const showConflicts=['layout','furniture','water'].includes(sheet)
-    const collisionPairs=showConflicts?sheetFixtureCollisions(source()):[]
-    const boundaryIssues=showConflicts?sheetFixtureBoundaryIssues(source()):[]
-    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0],showConflicts,collisionPairs,boundaryIssues})
-    if(showConflicts){
-      renderFixtureCollisionList(stage,source(),collisionPairs)
-      renderFixtureBoundaryList(stage,source(),boundaryIssues)
-    }
+    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0],showConflicts,collisionPairs:diagnostics.collisions,boundaryIssues:diagnostics.boundary})
     if(sheet==='layout' && surveyTarget){
       svg.setAttribute('tabindex','-1')
       svg.setAttribute('aria-label',sheetNames[sheet]+' · '+surveyTarget.element+' · '+surveyTarget.instruction)
@@ -732,7 +700,7 @@ function openWorkSheets() {
       const {issue}=sheetFixturePlacement(source(),item)
       const position=issue?'требуется привязка · '+issue:item.w+' × '+item.d+' м'
       const label=((source().fixtures.indexOf(item))+1)+'. '+item.name+' · '+position+(item.group?' · '+item.group:'')
-      if(archive){const row=document.createElement('p');row.textContent=label;stage.append(row)}
+      if(archive){const row=document.createElement('p');row.textContent=(item.id===selected?'Выбрано: ':'')+label;stage.append(row)}
       else action(label,()=>{selected=item.id;roomId=rooms().some(r=>r.id===item.room)?item.room:roomId;render()},stage)
     }
   }
@@ -830,3 +798,82 @@ function openWorkSheets() {
   render()
 }
 document.addEventListener('click',e=>{if(e.target.closest('[data-work-sheets]'))openWorkSheets()})
+
+// One diagnostic panel for all working sheets. Navigation passes only a
+// validated identity and destination; it never edits the plan.
+function layoutDiagnosticTarget(plan,sheet,id,roomId,archive=false){
+  const collection=sheet==='finish'?plan.materials:plan.fixtures
+  if(sheet!=='finish'&&!Object.hasOwn(sheetCatalog,sheet))return null
+  const item=(collection||[]).find(v=>v.id===id&&(sheet==='finish'||v.sheet===sheet))
+  if(!item||!plan.rooms.some(r=>r.closed&&r.id===roomId)||archive&&item.room!==roomId)return null
+  return {sheet,id,room:roomId,label:item.name}
+}
+function renderLayoutDiagnostics(region,plan,data,archive,onNavigate,open=false){
+  region.replaceChildren()
+  const details=document.createElement('details'),summary=document.createElement('summary')
+  details.open=open
+  const total=data.placement.length+data.collisions.length+data.boundary.length+data.doors.length
+  summary.textContent='Диагностика планировки · '+total
+  details.append(summary)
+  const mode=document.createElement('p')
+  mode.textContent=archive?'Архивная ревизия: только просмотр.':'Черновик: выберите предмет, чтобы исправить его свойства или положение.'
+  details.append(mode)
+  const counts=document.createElement('p')
+  counts.textContent=total?'Количество замечаний по категориям; один предмет может встречаться несколько раз.':'Проверяемых замечаний не найдено.'
+  details.append(counts)
+  const rooms=plan.rooms.filter(r=>r.closed)
+  const fixtures=new Map((plan.fixtures||[]).map(item=>[item.id,item]))
+  function button(parent,label,sheet,id,roomId){
+    const el=document.createElement('button');el.type='button';el.className='button';el.textContent=label
+    el.onclick=()=>{
+      const target=layoutDiagnosticTarget(plan,sheet,id,typeof roomId==='function'?roomId():roomId,archive)
+      if(target)onNavigate(target)
+    }
+    parent.append(el);return el
+  }
+  function fixtureLink(row,id,label){
+    const item=fixtures.get(id)
+    if(item&&rooms.some(r=>r.id===item.room))
+      button(row,(archive?'Просмотр: ':'Исправить: ')+label,item.sheet,id,item.room)
+  }
+  if(data.placement.length){
+    const placement=document.createElement('details'),heading=document.createElement('summary'),list=document.createElement('ul')
+    placement.open=true;heading.textContent='Требуется привязка · '+data.placement.length
+    placement.append(heading,list)
+    for(const entry of data.placement){
+      const row=document.createElement('li')
+      const label=[sheetNames[entry.sheet],entry.roomName,entry.label,entry.issue].join(' · ')
+      if(rooms.some(r=>r.id===entry.room)){
+        button(row,label,entry.sheet,entry.id,entry.room)
+      }else{
+        const description=document.createElement('p');description.textContent=label;row.append(description)
+        if(!archive&&rooms.length){
+          const picker=document.createElement('label'),destination=document.createElement('select')
+          picker.textContent='Перенести в помещение'
+          destination.add(new Option('Выберите помещение',''))
+          for(const room of rooms)destination.add(new Option(room.name,room.id))
+          picker.append(destination);row.append(picker)
+          const move=button(row,'Открыть для переноса',entry.sheet,entry.id,()=>destination.value)
+          move.disabled=true;destination.onchange=()=>{move.disabled=!destination.value}
+        }
+      }
+      list.append(row)
+    }
+    details.append(placement)
+  }
+  renderFixtureCollisionList(details,plan,data.collisions,fixtureLink)
+  renderFixtureBoundaryList(details,plan,data.boundary,fixtureLink)
+  const doors=document.createElement('section'),heading=document.createElement('h3')
+  doors.setAttribute('aria-label','Заблокированные двери')
+  heading.textContent='Заблокированные двери: '+data.doors.length;doors.append(heading)
+  if(data.doors.length){
+    const list=document.createElement('ul')
+    for(const issue of data.doors){
+      const row=document.createElement('li')
+      row.textContent='П'+issue.number+' · '+issue.rooms.join(' / ')+' · мешает '+issue.fixture.name
+      fixtureLink(row,issue.fixture.id,issue.fixture.name);list.append(row)
+    }
+    doors.append(list)
+  }
+  details.append(doors);region.append(details)
+}

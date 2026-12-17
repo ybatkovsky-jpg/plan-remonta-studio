@@ -491,6 +491,30 @@ function previewDoorFixtureConflict(plan,leaf,roomIds){
     return previewDoorFixtureHit(leaf,item,sheetPosition(plan,item))
   })||null
 }
+// Share the exact door eligibility and first obstruction with the 3D viewer.
+function sheetDoorConflicts(plan,geometryFor){
+  const cache=new Map()
+  const geometry=geometryFor|| (id=>{
+    if(!cache.has(id))cache.set(id,room3DGeometry(plan,plan.rooms.find(r=>r.id===id)))
+    return cache.get(id)
+  })
+  const conflicts=[]
+  for(const [index,door] of plan.openings.entries()){
+    if(door.kind!=='door')continue
+    const attached=plannerWallRooms(plan.rooms,door)
+    if(attached.length!==2)continue
+    const geometries=attached.map(r=>geometry(r.id))
+    if(!geometries.every(g=>g.closedDoors.some(d=>d.id===door.id)))continue
+    const leaf=geometries.flatMap(g=>g.doors).find(d=>d.id===door.id)
+    const fixture=previewDoorFixtureConflict(plan,leaf,attached.map(r=>r.id))
+    if(fixture)conflicts.push({door:door.id,number:index+1,rooms:attached.map(r=>r.name),fixture})
+  }
+  return conflicts
+}
+function sheetLayoutDiagnostics(plan){
+  return {placement:sheetPlacementIssues(plan),collisions:sheetFixtureCollisions(plan),
+    boundary:sheetFixtureBoundaryIssues(plan),doors:sheetDoorConflicts(plan)}
+}
 // Positive pitch looks upwards; rotate in camera space before near-plane clipping.
 function previewEyeBounds(height){
   return {min:Math.min(.5,height*.25),max:Math.min(2,height*.9),initial:Math.min(1.6,height*.65)}
@@ -505,7 +529,7 @@ function previewCameraLocal([x,y,z],camera,eye,cos,sin,pitchCos,pitchSin){
   const down=eye-z
   return [side,down*pitchCos+depth*pitchSin,depth*pitchCos-down*pitchSin]
 }
-function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
+function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{},diagnostics=null){
   let room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
   angle.type='range';angle.min='-180';angle.max='180';angle.value='35'
@@ -573,15 +597,8 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
   // Do not start a walk-through with a leaf already intersecting furniture.
   // Compute once per shared door, including doors reached later in this session.
   const doorConflicts=new Map()
-  for(const door of plan.openings){
-    if(door.kind!=='door')continue
-    const attached=plannerWallRooms(plan.rooms,door)
-    if(attached.length!==2)continue
-    const geometries=attached.map(r=>geometryFor(r.id))
-    if(!geometries.every(g=>g.closedDoors.some(d=>d.id===door.id)))continue
-    const leaf=geometries.flatMap(g=>g.doors).find(d=>d.id===door.id)
-    const conflict=previewDoorFixtureConflict(plan,leaf,attached.map(r=>r.id))
-    if(conflict){doorConflicts.set(door.id,conflict);closedDoorIds.add(door.id)}
+  for(const conflict of (diagnostics?.doors||sheetDoorConflicts(plan,geometryFor))){
+    doorConflicts.set(conflict.door,conflict.fixture);closedDoorIds.add(conflict.door)
   }
   function obstaclesFor(id){
     return [...previewCameraObstacles(plan,id),...previewSceneLeaves(geometryFor(id),closedDoorIds).map(previewDoorLeafObstacle).filter(Boolean)]
@@ -725,10 +742,14 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
   const legend=document.createElement('ul')
   legend.setAttribute('aria-label','Зоны отделки')
   stage.append(legend)
-  const collisionPairs=sheetFixtureCollisions(plan),collisionIds=sheetCollisionIds(collisionPairs)
-  renderFixtureCollisionList(stage,plan,collisionPairs)
-  const boundaryIssues=sheetFixtureBoundaryIssues(plan),boundaryIds=new Set(boundaryIssues.map(issue=>issue.id))
-  renderFixtureBoundaryList(stage,plan,boundaryIssues)
+  const collisionPairs=diagnostics?.collisions||sheetFixtureCollisions(plan),collisionIds=sheetCollisionIds(collisionPairs)
+  const boundaryIssues=diagnostics?.boundary||sheetFixtureBoundaryIssues(plan),boundaryIds=new Set(boundaryIssues.map(issue=>issue.id))
+  // The working-sheet shell owns the unified panel. Keep standalone rendering
+  // compatible with callers which have no shell or navigation callback.
+  if(!diagnostics){
+    renderFixtureCollisionList(stage,plan,collisionPairs)
+    renderFixtureBoundaryList(stage,plan,boundaryIssues)
+  }
   function draw(){
     const rad=angle.value*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
     const faces=[],interior=view.value==='inside',whole=view.value==='apartment'
