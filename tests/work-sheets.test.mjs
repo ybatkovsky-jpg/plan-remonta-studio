@@ -10,7 +10,7 @@ function svgNode(){
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
-  '\n;({previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -808,4 +808,69 @@ test('масштаб и сброс 3D работают в черновике и 
     assert.deepEqual(svg.getAttribute('viewBox').split(' ').map(Number),[-1.2,-.75,2.4,1.5])
     assert.equal(JSON.stringify(plan),original)
   }
+})
+
+test('текстуры имеют безопасный однотонный fallback и сохраняются в резервной копии и ревизии',()=>{
+  const plan=survey(),room=plan.rooms[0]
+  assert.equal(model.roomPreviewTexture(room,'floor'),'solid')
+  room.finishTextures={floor:'wood',walls:'tile',ceiling:'concrete'}
+  const before=JSON.stringify(model.workDataTables(plan,[])),snapshot=model.compactSheetPlan(plan)
+  room.finishTextures.floor='solid'
+  assert.equal(model.roomPreviewTexture(snapshot.rooms[0],'floor'),'wood')
+  assert.equal(JSON.stringify(model.workDataTables(plan,[])),before)
+  const backup=JSON.parse(JSON.stringify(model.makePlanBackup({name:'Контроль',apartmentPlan:snapshot})))
+  assert.deepEqual(model.checkPlanBackup(backup).active.plan.rooms[0].finishTextures,{floor:'wood',walls:'tile',ceiling:'concrete'})
+  backup.active.plan.rooms[0].finishTextures.floor='url(https://example.test/x)'
+  assert.throws(()=>model.checkPlanBackup(backup))
+  assert.equal(model.roomPreviewTexture(backup.active.plan.rooms[0],'floor'),'solid')
+  backup.active.plan.rooms[0].finishTextures={other:'wood'}
+  assert.throws(()=>model.checkPlanBackup(backup))
+})
+test('3D рисует встроенные текстуры поверхностей, сохраняет геометрию и не копит SVG определения',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},
+      get lastElementChild(){return {remove:()=>this.children.pop()}}
+    }
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const camera=runInNewContext(modelSource+'\n;({drawSheet3D})',{document:doc,Option,structuredClone})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  const plan=survey(),stage=element('section')
+  camera.drawSheet3D(stage,plan,'room',true)
+  const nodes=descendants(stage),svg=nodes.find(n=>n.tag==='svg'),select=nodes.find(n=>n.attrs?.['aria-label']==='Текстура: Пол')
+  const view=nodes.find(n=>n.tag==='select')
+  const points=()=>svg.children.filter(n=>n.tag==='polygon').map(n=>n.attrs.points)
+  const original=points(),box=svg.attrs.viewBox
+  assert.equal(svg.children.filter(n=>n.tag==='defs').length,0)
+  select.value='wood';select.onchange()
+  assert.equal(plan.rooms[0].finishTextures.floor,'wood')
+  assert.deepEqual(points(),original);assert.equal(svg.attrs.viewBox,box)
+  const floor=()=>svg.children.find(n=>n.attrs['data-3d-surface']==='floor')
+  assert.equal(floor().attrs['data-3d-texture'],'wood')
+  assert.match(floor().attrs.fill,/^url\(#preview-texture-\d+-\d+\)$/)
+  const defs=()=>svg.children.filter(n=>n.tag==='defs')
+  assert.equal(defs().length,1)
+  assert.equal(floor().attrs.fill,'url(#'+defs()[0].children[0].attrs.id+')')
+  select.value='tile';select.onchange();assert.equal(defs().length,1)
+  select.value='solid';select.onchange();assert.equal(defs().length,0)
+  assert.equal(floor().attrs['data-3d-texture'],undefined)
+  assert.equal(floor().attrs.fill,'#d5c6a9')
+  plan.rooms[0].finishTextures={floor:'wood',walls:'tile',ceiling:'concrete'}
+  view.value='inside';view.onchange()
+  const polygons=svg.children.filter(n=>n.tag==='polygon')
+  for(const [surface,texture] of Object.entries(plan.rooms[0].finishTextures))
+    assert.ok(polygons.some(n=>n.attrs['data-3d-surface']===surface && n.attrs['data-3d-texture']===texture))
+  const archived=element('section'),before=JSON.stringify(plan)
+  camera.drawSheet3D(archived,plan,'room',false)
+  const archiveNodes=descendants(archived)
+  assert.ok(!archiveNodes.some(n=>n.attrs?.['aria-label']==='Текстура: Пол'))
+  assert.ok(archiveNodes.some(n=>n.attrs?.['data-3d-texture']==='wood'))
+  const archiveIds=archiveNodes.filter(n=>n.tag==='pattern').map(n=>n.attrs.id)
+  assert.ok(!descendants(stage).some(n=>n.tag==='pattern'&&archiveIds.includes(n.attrs.id)))
+  assert.equal(JSON.stringify(plan),before)
 })

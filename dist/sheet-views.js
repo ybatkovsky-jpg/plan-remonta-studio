@@ -213,6 +213,29 @@ function fixtureLightFace(plan,item){
   })
   return {points,color:'#f9edb4',light:item.id}
 }
+// Original procedural preview patterns; no downloaded assets or external requests.
+const previewTextures=Object.freeze({solid:'Однотонная',wood:'Дерево',tile:'Плитка',concrete:'Бетон'})
+let previewTextureScene=0
+function roomPreviewTexture(room,surface){
+  const value=room?.finishTextures?.[surface]
+  return Object.hasOwn(roomColorDefaults,surface) && typeof value==='string' && Object.hasOwn(previewTextures,value)?value:'solid'
+}
+// Deliberately schematic screen-plane patterns, not perspective UV or measured laying plans.
+function previewTextureFill(defs,id,texture,color,interior){
+  const size=interior?.16:.36
+  const pattern=plannerSvg(defs,'pattern',{id,patternUnits:'userSpaceOnUse',width:size,height:size,viewBox:'0 0 100 100'})
+  plannerSvg(pattern,'rect',{width:100,height:100,fill:color})
+  if(texture==='wood'){
+    plannerSvg(pattern,'path',{d:'M0 0H100 M0 50H100 M30 0V50 M75 50V100',fill:'none',stroke:'#34251b','stroke-width':2,'stroke-opacity':.38})
+    plannerSvg(pattern,'path',{d:'M0 18Q25 12 50 18T100 18 M0 74Q25 80 50 74T100 74',fill:'none',stroke:'#34251b','stroke-width':1.4,'stroke-opacity':.23})
+  }else if(texture==='tile'){
+    plannerSvg(pattern,'path',{d:'M0 0H100 M0 0V100 M0 100H100 M100 0V100',fill:'none',stroke:'#404040','stroke-width':4,'stroke-opacity':.38})
+  }else if(texture==='concrete'){
+    for(const [cx,cy,r] of [[11,18,2],[36,68,3],[57,27,1.8],[84,84,2.4],[91,9,1.6],[15,92,1.5]])
+      plannerSvg(pattern,'circle',{cx,cy,r,fill:'#434343','fill-opacity':.25})
+  }
+  return 'url(#'+id+')'
+}
 // Zoom is a view-only operation around the centre of the fitted projection.
 function previewZoomBox(box,percent){
   const n=Number(percent),zoom=Number.isFinite(n)?Math.min(300,Math.max(50,n))/100:1
@@ -251,11 +274,23 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       label.textContent=sheetSurfaces[surface];input.type='color';input.value=roomSurfaceColor(room,surface)
       input.oninput=()=>{room.finishColors={...room.finishColors,[surface]:input.value};draw()}
       label.append(input);settings.append(label)
+      const textureLabel=document.createElement('label'),texture=document.createElement('select')
+      textureLabel.textContent='Текстура: '+sheetSurfaces[surface]
+      texture.setAttribute('aria-label',textureLabel.textContent)
+      for(const [key,name] of Object.entries(previewTextures))texture.add(new Option(name,key))
+      texture.value=roomPreviewTexture(room,surface)
+      texture.onchange=()=>{
+        if(!Object.hasOwn(previewTextures,texture.value))return
+        room.finishTextures={...room.finishTextures,[surface]:texture.value};draw()
+      }
+      textureLabel.append(texture);settings.append(textureLabel)
     }
     stage.append(settings)
   }
   const note=document.createElement('p');note.textContent='Для окон без обмера высота подоконника условная.';stage.append(note)
   const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':'Объёмный вид · '+room.name})
+  const texturePrefix='preview-texture-'+(++previewTextureScene)+'-'
+  let textureDefs=null
   let fittedBox=null
   function applyZoom(){
     zoomValue.textContent=zoom.value+' %'
@@ -297,7 +332,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     svg.setAttribute('aria-label',whole?'Объёмный вид всей квартиры':'Объёмный вид · '+room.name)
     note.hidden=whole
     lightNote.textContent=(whole?'Для каждой комнаты используется её сохранённый режим.':'Освещение: '+previewLightModes[roomPreviewLight(room)].label+'.')+
-      ' Цветовой предпросмотр, не светотехнический расчёт. Маркеры светильников показывают монтажные отметки.'
+      ' Цветовой предпросмотр, не светотехнический расчёт. Маркеры светильников показывают монтажные отметки. Текстуры условные, без масштаба укладки.'
     let camera=ring.reduce((p,a)=>({x:p.x+a.x/ring.length,y:p.y+a.y/ring.length}),{x:0,y:0})
     if(!sheetPointInside(camera,ring)){
       // Midpoint of an interior scan-line interval also works for concave rooms.
@@ -309,6 +344,8 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     const eye=Math.min(1.6,room.height*.65)
     function face(points,fill,detail={},sceneRoom=room){
       if(!detail.light)fill=previewLightColor(fill,roomPreviewLight(sceneRoom))
+      const texture=detail.surface?roomPreviewTexture(sceneRoom,detail.surface):'solid'
+      detail={...detail,texture}
       if(interior){
         const local=points.map(([x,y,z])=>[(x-camera.x)*cos-(y-camera.y)*sin,eye-z,(x-camera.x)*sin+(y-camera.y)*cos])
         const clipped=[]
@@ -330,7 +367,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       for(const surface of surfaces){
         const z=surface==='floor'?0:scene.room.height
         face(scene.ring.map(p=>[p.x,p.y,z]),roomSurfaceColor(scene.room,surface),
-          surface==='floor'?{floor:scene.room.id}:{},scene.room)
+          {surface,...(surface==='floor'?{floor:scene.room.id}:{})},scene.room)
         for(const {x,y,w,d,color,id} of scene.zones.filter(zone=>zone.surface===surface)){
           face([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],color,{zone:id},scene.room)
         }
@@ -354,7 +391,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       if(!interior&&((b.y-a.y)*sin-(b.x-a.x)*cos)*winding>0)return
       const len=length2d(a,b)
       const pt=(d,z)=>[a.x+(b.x-a.x)*d/len,a.y+(b.y-a.y)*d/len,z]
-      const panel=(start,end,bot,top)=>{if(end>start&&top>bot)face([pt(start,bot),pt(end,bot),pt(end,top),pt(start,top)],roomSurfaceColor(room,'walls'))}
+      const panel=(start,end,bot,top)=>{if(end>start&&top>bot)face([pt(start,bot),pt(end,bot),pt(end,top),pt(start,top)],roomSurfaceColor(room,'walls'),{surface:'walls'})}
       let start=0
       for(const o of cuts){
         const left=Math.max(0,o.start),right=Math.min(len,o.end)
@@ -380,10 +417,24 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     applyZoom()
     const backgrounds=faces.splice(0,surfaceCount)
     const ordered=backgrounds.concat(faces.sort((a,b)=>a.depth-b.depth))
+    // Keep polygon indices stable and remove old definitions before reusing them.
+    if(textureDefs){svg.lastElementChild.remove();textureDefs=null}
+    const fills=new Map()
     for(const [index,f] of ordered.entries()){
       const polygon=svg.children[index]||plannerSvg(svg,'polygon',{stroke:'#58675c','stroke-width':.016})
       polygon.setAttribute('points',f.projected.map(([x,y])=>x+','+y).join(' '))
-      if(polygon.getAttribute('fill')!==f.fill)polygon.setAttribute('fill',f.fill)
+      let fill=f.fill
+      if(f.texture!=='solid'){
+        const key=JSON.stringify([f.texture,f.fill])
+        if(!fills.has(key)){
+          if(!textureDefs)textureDefs=document.createElementNS('http://www.w3.org/2000/svg','defs')
+          fills.set(key,previewTextureFill(textureDefs,texturePrefix+fills.size,f.texture,f.fill,interior))
+        }
+        fill=fills.get(key)
+      }
+      if(polygon.getAttribute('fill')!==fill)polygon.setAttribute('fill',fill)
+      setMarker(polygon,'data-3d-texture',f.texture==='solid'?null:f.texture)
+      setMarker(polygon,'data-3d-surface',f.surface)
       setMarker(polygon,'data-finish-zone',f.zone)
       setMarker(polygon,'data-3d-fixture',f.fixture)
       setMarker(polygon,'data-3d-door',f.door)
@@ -391,6 +442,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       setMarker(polygon,'data-3d-light',f.light)
     }
     while(svg.childElementCount>ordered.length)svg.lastElementChild.remove()
+    if(textureDefs)svg.append(textureDefs)
   }
   function setMarker(polygon,name,value){
     const previous=polygon.getAttribute(name)

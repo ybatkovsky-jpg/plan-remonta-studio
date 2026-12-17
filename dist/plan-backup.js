@@ -21,6 +21,9 @@ function checkPlanBackup(data) {
       if(r.finishColors!=null)ensure(typeof r.finishColors==='object' && !Array.isArray(r.finishColors) &&
         Object.entries(r.finishColors).every(([surface,color])=>Object.hasOwn(roomColorDefaults,surface) &&
           typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)))
+      if(r.finishTextures!=null)ensure(typeof r.finishTextures==='object' && !Array.isArray(r.finishTextures) &&
+        Object.entries(r.finishTextures).every(([surface,texture])=>Object.hasOwn(roomColorDefaults,surface) &&
+          typeof texture==='string' && Object.hasOwn(previewTextures,texture)))
       ensure(r.previewLight==null || typeof r.previewLight==='string' && Object.hasOwn(previewLightModes,r.previewLight))
       ensure(r.surveyNote==null || text(r.surveyNote,250))
       for(const p of r.points){
