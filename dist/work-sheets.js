@@ -196,7 +196,7 @@ function renderFixtureCollisionList(parent,plan,pairs){
   const heading=document.createElement('h3')
   heading.textContent='Пересечения габаритов по объекту: '+pairs.length
   const note=document.createElement('p')
-  note.textContent='Красный контур — пересечение предметов; пунктир — предмет с другого листа или обзорный контур. Проверка по габаритам, без учёта свободного места под мебелью.'
+  note.textContent='Красный контур — пересечение предметов; оранжевый имеет приоритет при выходе за границы. Пунктир — предмет с другого листа или обзорный контур. Проверка по габаритам, без учёта свободного места под мебелью.'
   section.append(heading,note)
   if(pairs.length){
     const names=new Map(plan.rooms.map(r=>[r.id,r.name]))
@@ -204,6 +204,73 @@ function renderFixtureCollisionList(parent,plan,pairs){
     for(const pair of pairs){
       const row=document.createElement('li')
       row.textContent=(names.get(pair.room)||'Помещение')+' · №'+pair.aIndex+' '+pair.aName+' ↔ №'+pair.bIndex+' '+pair.bName
+      list.append(row)
+    }
+    section.append(list)
+  }
+  parent.append(section)
+}
+// A footprint is inside a simple room if its centre is inside and no room
+// boundary penetrates the open rectangle. Transform the wall edges into the
+// fixture's coordinates and clip against its interior, not just its corners.
+// Tangency is allowed, including collinear contact with an inner wall face.
+function sheetFootprintInside(ring,center,item){
+  if(!sheetPointInside(center,ring))return false
+  const rad=item.angle*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
+  const local=ring.map(p=>{
+    const x=p.x-center.x,y=p.y-center.y
+    return [x*cos+y*sin,-x*sin+y*cos]
+  })
+  const limits=[item.w/2-1e-8,item.d/2-1e-8]
+  if(limits.some(n=>n<=0))return true
+  return !local.some((a,i)=>{
+    const b=local[(i+1)%local.length]
+    let low=0,high=1
+    for(let axis=0;axis<2;axis++){
+      const delta=b[axis]-a[axis],limit=limits[axis]
+      if(Math.abs(delta)<1e-12){if(Math.abs(a[axis])>=limit)return false;continue}
+      const first=(-limit-a[axis])/delta,last=(limit-a[axis])/delta
+      low=Math.max(low,Math.min(first,last));high=Math.min(high,Math.max(first,last))
+      if(low>=high)return false
+    }
+    return low<high
+  })
+}
+function sheetFixtureBoundaryIssues(plan){
+  const rooms=new Map(plan.rooms.filter(r=>r.closed).map(r=>[r.id,r])),rings=new Map(),issues=[]
+  for(const [index,item] of (plan.fixtures||[]).entries()){
+    if(item.sheet!=='furniture'&&!(item.sheet==='water'&&plumbingModels.has(item.name)))continue
+    if(![item.w,item.d,item.height,item.angle].every(Number.isFinite)||item.w<=0||item.d<=0||item.height<=0)continue
+    const room=rooms.get(item.room)
+    if(!room)continue
+    const placement=sheetFixturePlacement(plan,item)
+    let center=placement.point
+    // A known centre outside its room is already a placement issue; include
+    // it in this report as well, without making it a valid 3D placement.
+    if(!center&&placement.issue==='центр за внутренним контуром помещения'){
+      const origin=room.points.find(p=>p.node===item.from)
+      if(origin)center={x:origin.x+item.dx,y:origin.y+item.dy}
+    }
+    if(!center||![center.x,center.y].every(Number.isFinite))continue
+    if(!rings.has(room.id))rings.set(room.id,plannerInsidePoints(room,plan.wallWidths,plan.wallSides))
+    if(!sheetFootprintInside(rings.get(room.id),center,item))
+      issues.push({id:item.id,room:room.id,index:index+1,name:item.name,center,unplaced:!placement.point})
+  }
+  return issues
+}
+function renderFixtureBoundaryList(parent,plan,issues){
+  const section=document.createElement('section')
+  section.setAttribute('aria-label','Выход габаритов за границы помещения')
+  const heading=document.createElement('h3')
+  heading.textContent='Выход за границы помещения: '+issues.length
+  const note=document.createElement('p')
+  note.textContent='Оранжевый контур — выход габаритов за внутренние грани стен; касание разрешено. Предмет с центром вне комнаты показан на 2D как пунктир и не строится в 3D.'
+  section.append(heading,note)
+  if(issues.length){
+    const names=new Map(plan.rooms.map(r=>[r.id,r.name])),list=document.createElement('ul')
+    for(const issue of issues){
+      const row=document.createElement('li')
+      row.textContent=(names.get(issue.room)||'Помещение')+' · №'+issue.index+' '+issue.name+(issue.unplaced?' · центр вне помещения':' · габариты за внутренней гранью')
       list.append(row)
     }
     section.append(list)
@@ -482,15 +549,21 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
   plannerSvg(svg,'path',{d:'M'+sx+' '+(sy-font*.35)+'v'+font*.35+'h'+scaleLength+'v'+(-font*.35),fill:'none',stroke:'#32463c','stroke-width':font*.12})
   label(sx+scaleLength/2,sy-font*.45,scaleLength+' м',font*.85)
   const markedCorners=new Set(), fixtureFaces=new Map()
-  const conflicts=options.showConflicts&&['layout','furniture','water'].includes(sheet)?sheetCollisionIds(options.collisionPairs||sheetFixtureCollisions(plan)):new Set()
-  // Other-sheet items are non-interactive outlines: selection still uses only the current sheet.
+  const checkConflicts=options.showConflicts&&['layout','furniture','water'].includes(sheet)
+  const conflicts=checkConflicts?sheetCollisionIds(options.collisionPairs||sheetFixtureCollisions(plan)):new Set()
+  const boundary=new Map((checkConflicts?(options.boundaryIssues||sheetFixtureBoundaryIssues(plan)):[]).map(issue=>[issue.id,issue]))
+  // Other-sheet and unplaced items are non-interactive outlines.
   for(const [index,item] of (plan.fixtures||[]).entries()){
-    if(!conflicts.has(item.id)||item.sheet===sheet)continue
-    const p=sheetPosition(plan,item)
+    const issue=boundary.get(item.id),conflict=conflicts.has(item.id)
+    if((!conflict&&!issue)||(item.sheet===sheet&&!issue?.unplaced))continue
+    const p=issue?.center||sheetPosition(plan,item)
     if(!p)continue
-    const g=plannerSvg(svg,'g',{transform:'translate('+p.x+' '+p.y+') rotate('+item.angle+')','data-fixture-conflict':item.id,'pointer-events':'none'})
-    plannerSvg(g,'rect',{x:-item.w/2,y:-item.d/2,width:item.w,height:item.d,fill:'none',stroke:'#b42318','stroke-width':font*.2,'stroke-dasharray':font*.6+' '+font*.3})
-    label(p.x,p.y+font*.7,'№'+(index+1),font*.8,'#b42318')
+    const color=issue?'#a34e00':'#b42318'
+    const g=plannerSvg(svg,'g',{transform:'translate('+p.x+' '+p.y+') rotate('+item.angle+')','pointer-events':'none'})
+    if(conflict)g.setAttribute('data-fixture-conflict',item.id)
+    if(issue)g.setAttribute('data-fixture-boundary',item.id)
+    plannerSvg(g,'rect',{x:-item.w/2,y:-item.d/2,width:item.w,height:item.d,fill:'none',stroke:color,'stroke-width':font*.2,'stroke-dasharray':font*.6+' '+font*.3})
+    label(p.x,p.y+font*.7,'№'+(index+1),font*.8,color)
   }
   for(const [index,item] of (plan.fixtures||[]).entries()){
     if(item.sheet!==sheet)continue
@@ -506,9 +579,10 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
       markedCorners.add(cornerKey)
     }
     const g=plannerSvg(svg,'g',{transform:'translate('+p.x+' '+p.y+') rotate('+item.angle+')','data-fixture':item.id})
-    const conflict=conflicts.has(item.id)
+    const conflict=conflicts.has(item.id),outside=boundary.has(item.id)
     if(conflict)g.setAttribute('data-fixture-conflict',item.id)
-    plannerSvg(g,'rect',{x:-item.w/2,y:-item.d/2,width:item.w,height:item.d,rx:Math.min(.05,item.w/6),fill:item.id===options.selected?'#f2cd96':conflict?'#fbd5cf':'#d7e9e1',stroke:conflict?'#b42318':'#2d6654','stroke-width':font*(conflict?.25:.17)})
+    if(outside)g.setAttribute('data-fixture-boundary',item.id)
+    plannerSvg(g,'rect',{x:-item.w/2,y:-item.d/2,width:item.w,height:item.d,rx:Math.min(.05,item.w/6),fill:item.id===options.selected?'#f2cd96':conflict?'#fbd5cf':outside?'#ffebc9':'#d7e9e1',stroke:outside?'#a34e00':conflict?'#b42318':'#2d6654','stroke-width':font*((conflict||outside)?.25:.17)})
     label(p.x,p.y-font*.35,String(index+1),font,'#78451a')
   }
 }

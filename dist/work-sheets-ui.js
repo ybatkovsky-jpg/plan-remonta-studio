@@ -687,8 +687,12 @@ function openWorkSheets() {
     const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':sheetNames[sheet]})
     const showConflicts=['layout','furniture','water'].includes(sheet)
     const collisionPairs=showConflicts?sheetFixtureCollisions(source()):[]
-    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0],showConflicts,collisionPairs})
-    if(showConflicts)renderFixtureCollisionList(stage,source(),collisionPairs)
+    const boundaryIssues=showConflicts?sheetFixtureBoundaryIssues(source()):[]
+    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0],showConflicts,collisionPairs,boundaryIssues})
+    if(showConflicts){
+      renderFixtureCollisionList(stage,source(),collisionPairs)
+      renderFixtureBoundaryList(stage,source(),boundaryIssues)
+    }
     if(sheet==='layout' && surveyTarget){
       svg.setAttribute('tabindex','-1')
       svg.setAttribute('aria-label',sheetNames[sheet]+' · '+surveyTarget.element+' · '+surveyTarget.instruction)
