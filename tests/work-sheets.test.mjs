@@ -9,7 +9,7 @@ function svgNode(){
 }
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const model=runInNewContext(scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')+
-  '\n;({procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -715,4 +715,47 @@ test('сводная смета не выдаёт частичный расчё�
   assert.throws(()=>model.supplierSpecification(model.materialLines(plan)),/Уточните/)
   const tiny={...common,qty:0.001,required:0.001,pack:1e8,packs:0,purchased:0}
   assert.equal(model.procurementGroups([tiny]).blocked.length,1)
+})
+
+test('этап 6: оригинальные модели нового каталога сохраняют габариты, поворот и копию',()=>{
+  const plan=survey()
+  const items=['Стул','Комод','Тумба','Кухонный модуль']
+  const all=items.map((name,i)=>{
+    const item={id:'new'+i,room:'room',from:'n0',to:null,dx:2,dy:1.5,sheet:'furniture',name,w:.8,d:.6,height:.9,angle:90,group:''}
+    const faces=model.fixtureModelFaces(item,{x:2,y:1.5})
+    const points=faces.flatMap(f=>f.points)
+    assert.ok(faces.length>5)
+    assert.deepEqual([0,1,2].map(axis=>[Math.round(Math.min(...points.map(p=>p[axis]))*1000),Math.round(Math.max(...points.map(p=>p[axis]))*1000)]),[[1700,2300],[1100,1900],[0,900]])
+    return {item,faces}
+  })
+  assert.equal(new Set(all.map(({faces})=>JSON.stringify(faces))).size,items.length)
+  plan.fixtures=all.map(({item})=>item)
+  const restored=model.checkPlanBackup(JSON.parse(JSON.stringify(model.makePlanBackup({name:'Контроль',apartmentPlan:plan})))).active.plan
+  assert.deepEqual(Array.from(restored.fixtures,f=>f.name),items)
+})
+test('этап 6: визуальный свет совместим со старыми планами и сохраняется в ревизии независимо от черновика',()=>{
+  const plan=survey(),room=plan.rooms[0]
+  assert.equal(model.roomPreviewLight(room),'neutral')
+  assert.equal(model.previewLightColor('#aabbcc','neutral'),'#aabbcc')
+  assert.equal(model.previewLightColor('#ffffff','warm'),'#fff0c2')
+  assert.equal(model.previewLightColor('#ffffff','evening'),'#a8b8d4')
+  assert.equal(model.previewLightColor('#123456','invalid'),'#123456')
+  room.previewLight='warm'
+  const snapshot=model.compactSheetPlan(plan)
+  room.previewLight='evening'
+  assert.equal(model.roomPreviewLight(snapshot.rooms[0]),'warm')
+  const backup=JSON.parse(JSON.stringify(model.makePlanBackup({name:'Контроль',apartmentPlan:snapshot})))
+  assert.equal(model.checkPlanBackup(backup).active.plan.rooms[0].previewLight,'warm')
+  backup.active.plan.rooms[0].previewLight='invalid'
+  assert.throws(()=>model.checkPlanBackup(backup))
+})
+test('этап 6: светильник использует привязку, отметку и поворот 2D, потерянная точка не рисуется',()=>{
+  const plan=survey()
+  const fixture={id:'light',room:'room',from:'n0',to:null,dx:2,dy:1.5,sheet:'power',name:'Светильник',w:.4,d:.2,angle:90,height:2.5,group:''}
+  const face=model.fixtureLightFace(plan,fixture)
+  assert.equal(face.light,'light')
+  assert.deepEqual([0,1,2].map(axis=>[Math.round(Math.min(...face.points.map(p=>p[axis]))*1000),Math.round(Math.max(...face.points.map(p=>p[axis]))*1000)]),[[1900,2100],[1300,1700],[2500,2500]])
+  assert.equal(model.fixtureLightFace(plan,{...fixture,height:3}),null)
+  assert.equal(model.fixtureLightFace(plan,{...fixture,from:'lost'}),null)
+  assert.equal(model.fixtureLightFace(plan,{...fixture,name:'Розетка'}),null)
 })

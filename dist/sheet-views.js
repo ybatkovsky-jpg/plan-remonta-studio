@@ -139,6 +139,19 @@ function fixtureModelParts(name) {
         part(.015,.95,.07,.49,1,.975,'#c7a781'),part(.51,.95,.07,.985,1,.975,'#c7a781'),
         part(.43,.98,.44,.465,1,.59,dark),part(.535,.98,.44,.57,1,.59,dark),
       ]
+    case 'Стул':
+      return [part(0,0,.47,1,1,.56,wood),part(.06,.02,.56,.94,.13,1,wood),
+        ...[.07,.8].flatMap(x=>[.07,.8].map(y=>part(x,y,0,x+.13,y+.13,.47,dark)))]
+    case 'Комод':
+      return [part(0,0,0,1,.94,1,wood),...[[.05,.34],[.36,.65],[.67,.96]].flatMap(([z1,z2])=>[
+        part(.03,.94,z1,.97,1,z2,'#c7a781'),part(.4,.985,(z1+z2)/2-.025,.6,1,(z1+z2)/2+.025,dark)])]
+    case 'Тумба':
+      return [part(0,0,0,1,.94,1,wood),part(.035,.94,.07,.965,1,.64,'#c7a781'),
+        part(.035,.94,.68,.965,1,.95,'#c7a781'),part(.43,.98,.8,.57,1,.85,dark)]
+    case 'Кухонный модуль':
+      return [part(0,.02,0,1,.94,.94,wood),part(0,0,.94,1,1,1,'#d7d4cb'),
+        part(.02,.94,.08,.49,1,.91,'#b8cec5'),part(.51,.94,.08,.98,1,.91,'#b8cec5'),
+        part(.42,.98,.76,.48,1,.88,dark),part(.52,.98,.76,.58,1,.88,dark)]
     case 'Ванна':
       return [part(0,0,0,1,1,.43,basin),...rim(.43,1,.12)]
     case 'Душевой поддон':
@@ -173,6 +186,33 @@ function fixtureModelFaces(item, center) {
     return [...sides,{points:top,color}]
   })
 }
+// Visual-only presets; neutral preserves the existing palette. These are not a lighting calculation.
+const previewLightModes=Object.freeze({
+  neutral:{label:'Нейтральный',rgb:[1,1,1]},
+  warm:{label:'Тёплый',rgb:[1.08,.94,.76]},
+  evening:{label:'Приглушённый',rgb:[.66,.72,.83]},
+})
+function roomPreviewLight(room){
+  return Object.hasOwn(previewLightModes,room?.previewLight)?room.previewLight:'neutral'
+}
+function previewLightColor(color,mode){
+  if(mode==='neutral'||!/^#[0-9a-f]{6}$/i.test(color)||!Object.hasOwn(previewLightModes,mode))return color
+  const rgb=previewLightModes[mode].rgb
+  return '#'+rgb.map((factor,i)=>Math.min(255,Math.round(parseInt(color.slice(1+i*2,3+i*2),16)*factor)).toString(16).padStart(2,'0')).join('')
+}
+// A luminaire is shown as a mounting-plane marker at its exact plan position and height, not a photometric source.
+function fixtureLightFace(plan,item){
+  if(item.sheet!=='power'||item.name!=='Светильник'||!Number.isFinite(item.w)||item.w<=0||
+    !Number.isFinite(item.d)||item.d<=0||!Number.isFinite(item.angle)||!Number.isFinite(item.height)||item.height<0)return null
+  const center=sheetPosition(plan,item)
+  if(!center)return null
+  const rad=item.angle*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
+  const points=[[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]].map(([u,v])=>{
+    const x=u*item.w,y=v*item.d
+    return [center.x+x*cos-y*sin,center.y+x*sin+y*cos,item.height]
+  })
+  return {points,color:'#f9edb4',light:item.id}
+}
 function drawSheet3D(stage,plan,roomId,editable=false){
   const room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
@@ -182,9 +222,18 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   viewLabel.textContent='Камера';view.add(new Option('Сверху со снятыми стенами','overview'));view.add(new Option('Изнутри помещения','inside'))
   if(plan.rooms.filter(entry=>entry.closed).length>1)view.add(new Option('Вся квартира без стен','apartment'))
   viewLabel.append(view);stage.append(viewLabel)
+  const lightLabel=document.createElement('label'),lights=document.createElement('input')
+  lights.type='checkbox';lights.checked=true;lightLabel.append(lights,document.createTextNode('Показать светильники'));stage.append(lightLabel)
+  const lightNote=document.createElement('p');stage.append(lightNote)
   if(editable){
     const settings=document.createElement('details'),summary=document.createElement('summary')
     summary.textContent='Цвет отделки комнаты';settings.append(summary)
+    const lightingLabel=document.createElement('label'),lighting=document.createElement('select')
+    lightingLabel.textContent='Освещение (визуальный режим)'
+    for(const [key,preset] of Object.entries(previewLightModes))lighting.add(new Option(preset.label,key))
+    lighting.value=roomPreviewLight(room)
+    lighting.onchange=()=>{room.previewLight=lighting.value;draw()}
+    lightingLabel.append(lighting);settings.append(lightingLabel)
     for(const surface of Object.keys(roomColorDefaults)){
       const label=document.createElement('label'),input=document.createElement('input')
       label.textContent=sheetSurfaces[surface];input.type='color';input.value=roomSurfaceColor(room,surface)
@@ -200,8 +249,10 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   const zones=sheetFinishZones(plan,room)
   const activeScene={room,ring,doors,zones}
   let apartment
-  const fixturesByRoom=new Map(), fixtureFacesByRoom=new Map()
+  const fixturesByRoom=new Map(), fixtureFacesByRoom=new Map(), lightsByRoom=new Map()
   for(const item of plan.fixtures||[]){
+    const light=fixtureLightFace(plan,item)
+    if(light){if(!lightsByRoom.has(item.room))lightsByRoom.set(item.room,[]);lightsByRoom.get(item.room).push(light)}
     if(item.sheet!=='furniture' && !(item.sheet==='water' && plumbingModels.has(item.name)))continue
     if(!fixturesByRoom.has(item.room))fixturesByRoom.set(item.room,[])
     fixturesByRoom.get(item.room).push(item)
@@ -227,6 +278,8 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     const scenes=whole?apartment:[activeScene]
     svg.setAttribute('aria-label',whole?'Объёмный вид всей квартиры':'Объёмный вид · '+room.name)
     note.hidden=whole
+    lightNote.textContent=(whole?'Для каждой комнаты используется её сохранённый режим.':'Освещение: '+previewLightModes[roomPreviewLight(room)].label+'.')+
+      ' Цветовой предпросмотр, не светотехнический расчёт. Маркеры светильников показывают монтажные отметки.'
     let camera=ring.reduce((p,a)=>({x:p.x+a.x/ring.length,y:p.y+a.y/ring.length}),{x:0,y:0})
     if(!sheetPointInside(camera,ring)){
       // Midpoint of an interior scan-line interval also works for concave rooms.
@@ -236,7 +289,8 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       camera={x:(hits[0]+hits[1])/2,y}
     }
     const eye=Math.min(1.6,room.height*.65)
-    function face(points,fill,detail={}){
+    function face(points,fill,detail={},sceneRoom=room){
+      if(!detail.light)fill=previewLightColor(fill,roomPreviewLight(sceneRoom))
       if(interior){
         const local=points.map(([x,y,z])=>[(x-camera.x)*cos-(y-camera.y)*sin,eye-z,(x-camera.x)*sin+(y-camera.y)*cos])
         const clipped=[]
@@ -258,9 +312,9 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       for(const surface of surfaces){
         const z=surface==='floor'?0:scene.room.height
         face(scene.ring.map(p=>[p.x,p.y,z]),roomSurfaceColor(scene.room,surface),
-          surface==='floor'?{floor:scene.room.id}:{})
+          surface==='floor'?{floor:scene.room.id}:{},scene.room)
         for(const {x,y,w,d,color,id} of scene.zones.filter(zone=>zone.surface===surface)){
-          face([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],color,{zone:id})
+          face([[x,y,z],[x+w,y,z],[x+w,y+d,z],[x,y+d,z]],color,{zone:id},scene.room)
         }
       }
     }
@@ -273,7 +327,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
         const item=document.createElement('li'), swatch=document.createElement('span')
         swatch.setAttribute('aria-hidden','true')
         swatch.style.cssText='display:inline-block;width:.8em;height:.8em;margin-inline-end:.4em;border:1px solid currentColor'
-        swatch.style.backgroundColor=zone.color
+        swatch.style.backgroundColor=previewLightColor(zone.color,roomPreviewLight(scene.room))
         item.append(swatch, (whole?scene.room.name+' · ':'')+sheetSurfaces[zone.surface]+' · '+zone.name+' · '+rnd(zone.w*zone.d)+' м²')
         legend.append(item)
       }
@@ -292,9 +346,10 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       panel(start,len,0,room.height)
     }
     if(!whole)for(const panel of panels)wallPanels(panel.start,panel.end,panel.cuts)
-    for(const scene of scenes)for(const door of scene.doors)face(door.points,'#b68b65',{door:door.id})
+    for(const scene of scenes)for(const door of scene.doors)face(door.points,'#b68b65',{door:door.id},scene.room)
     for(const scene of scenes){
-      for(const model of modelsInRoom(scene.room.id))face(model.points,model.color,{fixture:model.fixture})
+      for(const model of modelsInRoom(scene.room.id))face(model.points,model.color,{fixture:model.fixture},scene.room)
+      if(lights.checked)for(const light of lightsByRoom.get(scene.room.id)||[])face(light.points,light.color,{light:light.light},scene.room)
     }
     if(interior)svg.setAttribute('viewBox','-1.2 -0.75 2.4 1.5')
     else {
@@ -314,6 +369,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       setMarker(polygon,'data-3d-fixture',f.fixture)
       setMarker(polygon,'data-3d-door',f.door)
       setMarker(polygon,'data-3d-floor',f.floor)
+      setMarker(polygon,'data-3d-light',f.light)
     }
     while(svg.childElementCount>ordered.length)svg.lastElementChild.remove()
   }
@@ -330,5 +386,5 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       if(svg.isConnected)draw()
     })
   }
-  view.onchange=draw;draw()
+  view.onchange=draw;lights.onchange=draw;draw()
 }
