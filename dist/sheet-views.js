@@ -725,6 +725,8 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
   const legend=document.createElement('ul')
   legend.setAttribute('aria-label','Зоны отделки')
   stage.append(legend)
+  const collisionPairs=sheetFixtureCollisions(plan),collisionIds=sheetCollisionIds(collisionPairs)
+  renderFixtureCollisionList(stage,plan,collisionPairs)
   function draw(){
     const rad=angle.value*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
     const faces=[],interior=view.value==='inside',whole=view.value==='apartment'
@@ -864,6 +866,10 @@ function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
         fill=fills.get(key)
       }
       if(polygon.getAttribute('fill')!==fill)polygon.setAttribute('fill',fill)
+      const conflict=collisionIds.has(f.fixture)
+      polygon.setAttribute('stroke',conflict?'#b42318':'#58675c')
+      polygon.setAttribute('stroke-width',conflict?.035:.016)
+      setMarker(polygon,'data-3d-conflict',conflict?f.fixture:null)
       setMarker(polygon,'data-3d-texture',f.texture==='solid'?null:f.texture)
       setMarker(polygon,'data-3d-surface',f.surface)
       setMarker(polygon,'data-finish-zone',f.zone)

@@ -154,6 +154,62 @@ function sheetFixturePlacement(plan,item) {
 function sheetPosition(plan,item) {
   return sheetFixturePlacement(plan,item).point || null
 }
+// All currently rendered furniture and plumbing models stand on the floor.
+// Positive overlap of rotated footprints is a conservative layout warning,
+// not mesh-level collision or a clearance/ergonomics calculation.
+function sheetFixtureCollisions(plan){
+  const groups=new Map()
+  for(const [index,item] of (plan.fixtures||[]).entries()){
+    if(item.sheet!=='furniture'&&!(item.sheet==='water'&&plumbingModels.has(item.name)))continue
+    if(![item.w,item.d,item.height,item.angle].every(Number.isFinite)||item.w<=0||item.d<=0||item.height<=0)continue
+    const center=sheetPosition(plan,item)
+    if(!center||![center.x,center.y].every(Number.isFinite))continue
+    const rad=item.angle*Math.PI/180,u={x:Math.cos(rad),y:Math.sin(rad)},v={x:-u.y,y:u.x}
+    const hw=item.w/2,hd=item.d/2,extent=Math.abs(u.x)*hw+Math.abs(v.x)*hd
+    const box={item,index,center,u,v,hw,hd,minX:center.x-extent,maxX:center.x+extent}
+    if(!groups.has(item.room))groups.set(item.room,[])
+    groups.get(item.room).push(box)
+  }
+  const dot=(a,b)=>a.x*b.x+a.y*b.y
+  const radius=(b,axis)=>Math.abs(dot(b.u,axis))*b.hw+Math.abs(dot(b.v,axis))*b.hd
+  const pairs=[]
+  for(const [room,boxes] of groups){
+    boxes.sort((a,b)=>a.minX-b.minX||a.index-b.index)
+    for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){
+      const a=boxes[i],b=boxes[j]
+      if(b.minX>=a.maxX-1e-8)break
+      const delta={x:b.center.x-a.center.x,y:b.center.y-a.center.y}
+      if(![a.u,a.v,b.u,b.v].every(axis=>radius(a,axis)+radius(b,axis)-Math.abs(dot(delta,axis))>1e-8))continue
+      const [first,second]=a.index<b.index?[a,b]:[b,a]
+      pairs.push({room,a:first.item.id,b:second.item.id,aIndex:first.index+1,bIndex:second.index+1,
+        aName:first.item.name,bName:second.item.name})
+    }
+  }
+  return pairs.sort((a,b)=>a.aIndex-b.aIndex||a.bIndex-b.bIndex)
+}
+function sheetCollisionIds(pairs){
+  return new Set(pairs.flatMap(pair=>[pair.a,pair.b]))
+}
+function renderFixtureCollisionList(parent,plan,pairs){
+  const section=document.createElement('section')
+  section.setAttribute('aria-label','Пересечения габаритов мебели и сантехники')
+  const heading=document.createElement('h3')
+  heading.textContent='Пересечения габаритов по объекту: '+pairs.length
+  const note=document.createElement('p')
+  note.textContent='Красный контур — пересечение предметов; пунктир — предмет с другого листа или обзорный контур. Проверка по габаритам, без учёта свободного места под мебелью.'
+  section.append(heading,note)
+  if(pairs.length){
+    const names=new Map(plan.rooms.map(r=>[r.id,r.name]))
+    const list=document.createElement('ul')
+    for(const pair of pairs){
+      const row=document.createElement('li')
+      row.textContent=(names.get(pair.room)||'Помещение')+' · №'+pair.aIndex+' '+pair.aName+' ↔ №'+pair.bIndex+' '+pair.bName
+      list.append(row)
+    }
+    section.append(list)
+  }
+  parent.append(section)
+}
 function locateSheetItem(room, point, wallBound) {
   if (!wallBound) {
     if (!sheetPointInside(point, room.points)) throw Error('Выберите место внутри выбранной комнаты.')
@@ -426,6 +482,16 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
   plannerSvg(svg,'path',{d:'M'+sx+' '+(sy-font*.35)+'v'+font*.35+'h'+scaleLength+'v'+(-font*.35),fill:'none',stroke:'#32463c','stroke-width':font*.12})
   label(sx+scaleLength/2,sy-font*.45,scaleLength+' м',font*.85)
   const markedCorners=new Set(), fixtureFaces=new Map()
+  const conflicts=options.showConflicts&&['layout','furniture','water'].includes(sheet)?sheetCollisionIds(options.collisionPairs||sheetFixtureCollisions(plan)):new Set()
+  // Other-sheet items are non-interactive outlines: selection still uses only the current sheet.
+  for(const [index,item] of (plan.fixtures||[]).entries()){
+    if(!conflicts.has(item.id)||item.sheet===sheet)continue
+    const p=sheetPosition(plan,item)
+    if(!p)continue
+    const g=plannerSvg(svg,'g',{transform:'translate('+p.x+' '+p.y+') rotate('+item.angle+')','data-fixture-conflict':item.id,'pointer-events':'none'})
+    plannerSvg(g,'rect',{x:-item.w/2,y:-item.d/2,width:item.w,height:item.d,fill:'none',stroke:'#b42318','stroke-width':font*.2,'stroke-dasharray':font*.6+' '+font*.3})
+    label(p.x,p.y+font*.7,'№'+(index+1),font*.8,'#b42318')
+  }
   for(const [index,item] of (plan.fixtures||[]).entries()){
     if(item.sheet!==sheet)continue
     const p=sheetPosition(plan,item)
@@ -440,7 +506,9 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
       markedCorners.add(cornerKey)
     }
     const g=plannerSvg(svg,'g',{transform:'translate('+p.x+' '+p.y+') rotate('+item.angle+')','data-fixture':item.id})
-    plannerSvg(g,'rect',{x:-item.w/2,y:-item.d/2,width:item.w,height:item.d,rx:Math.min(.05,item.w/6),fill:item.id===options.selected?'#f2cd96':'#d7e9e1',stroke:'#2d6654','stroke-width':font*.17})
+    const conflict=conflicts.has(item.id)
+    if(conflict)g.setAttribute('data-fixture-conflict',item.id)
+    plannerSvg(g,'rect',{x:-item.w/2,y:-item.d/2,width:item.w,height:item.d,rx:Math.min(.05,item.w/6),fill:item.id===options.selected?'#f2cd96':conflict?'#fbd5cf':'#d7e9e1',stroke:conflict?'#b42318':'#2d6654','stroke-width':font*(conflict?.25:.17)})
     label(p.x,p.y-font*.35,String(index+1),font,'#78451a')
   }
 }

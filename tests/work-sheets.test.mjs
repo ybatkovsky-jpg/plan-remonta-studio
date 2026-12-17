@@ -10,7 +10,7 @@ function svgNode(){
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
-  '\n;({previewDoorFixtureHit,previewDoorFixtureConflict,previewDoorLeafObstacle,previewDoorSweepHit,previewSceneLeaves,previewPortalClip,previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({sheetFixtureCollisions,sheetCollisionIds,previewDoorFixtureHit,previewDoorFixtureConflict,previewDoorLeafObstacle,previewDoorSweepHit,previewSceneLeaves,previewPortalClip,previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -1371,5 +1371,93 @@ test('заблокированная мебелью дверь исходно з
     assert.match(status.textContent,/Дверь закрыта/)
     assert.deepEqual(visits,[])
     assert.equal(JSON.stringify(plan),original)
+  }
+})
+
+function collisionFixture(overrides={}){
+  return {id:'a',room:'room',from:'n0',to:null,dx:1.5,dy:1.5,sheet:'furniture',name:'Стол',w:1,d:1,height:.75,angle:0,group:'',...overrides}
+}
+test('пересечения габаритов: положительное перекрытие, касание, поворот, совпадение и разные помещения',()=>{
+  const plan=twoRoomDoorPlan(),a=collisionFixture()
+  const b=collisionFixture({id:'b',sheet:'water',name:'Ванна',dx:2.5})
+  const pairs=()=>model.sheetFixtureCollisions(plan)
+  plan.fixtures=[a,b]
+  assert.equal(pairs().length,0)
+  b.dx=2.49;assert.equal(pairs().length,1)
+  assert.deepEqual(Array.from(pairs(),p=>[p.a,p.b,p.aIndex,p.bIndex]),[['a','b',1,2]])
+  b.dx=2.5;b.angle=45;assert.equal(pairs().length,1)
+  b.dx=2.8;assert.equal(pairs().length,0)
+  b.dx=a.dx;b.angle=0;assert.equal(pairs().length,1)
+  b.height=.1;assert.equal(pairs().length,1)
+  b.room='hall';b.from='n0';b.dy=-1.5;assert.equal(pairs().length,0)
+  // Two parallel thin rotated objects with overlapping axis-aligned bounds.
+  a.angle=45;a.w=1.5;a.d=.1
+  Object.assign(b,{room:'room',dy:1.7,dx:1.3,angle:45,w:1.5,d:.1})
+  assert.equal(pairs().length,0)
+  b.dy=1.53;b.dx=1.47;assert.equal(pairs().length,1)
+  plan.fixtures.reverse();assert.deepEqual(Array.from(pairs(),p=>[p.a,p.b]),[['b','a']])
+})
+test('пересечения исключают потерянные привязки и инженерные точки, выводят уникальные пары и не меняют данные',()=>{
+  const plan=survey()
+  const a=collisionFixture(),b=collisionFixture({id:'b',sheet:'water',name:'Раковина'}),c=collisionFixture({id:'c',name:'Стул'})
+  plan.fixtures=[a,b,c,collisionFixture({id:'lost',from:'removed'}),collisionFixture({id:'socket',sheet:'power',name:'Розетка'}),
+    collisionFixture({id:'pipe',sheet:'water',name:'Холодная вода'}),collisionFixture({id:'zero',height:0})]
+  const before=JSON.stringify(plan),pairs=model.sheetFixtureCollisions(plan)
+  assert.deepEqual(Array.from(pairs,p=>[p.a,p.b]),[['a','b'],['a','c'],['b','c']])
+  assert.deepEqual(Array.from(model.sheetCollisionIds(pairs)).sort(),['a','b','c'])
+  assert.equal(JSON.stringify(plan),before)
+})
+test('2D выделяет оба предмета на мебельном и сантехническом листах и итоговом плане, печатный лист не меняется',()=>{
+  const plan=survey()
+  plan.fixtures=[collisionFixture(),collisionFixture({id:'b',sheet:'water',name:'Ванна',dx:1.8})]
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  for(const sheet of ['layout','furniture','water']){
+    const svg=svgNode()
+    model.drawWorkSheet(svg,plan,plan,sheet,{room:'room',showConflicts:true})
+    const nodes=descendants(svg)
+    assert.deepEqual(nodes.filter(n=>n.attrs?.['data-fixture-conflict']).map(n=>n.attrs['data-fixture-conflict']).sort(),['a','b'])
+    const ghost=nodes.filter(n=>n.attrs?.['data-fixture-conflict']&&!n.attrs['data-fixture'])
+    assert.equal(ghost.length,sheet==='layout'?2:1)
+    assert.ok(ghost.every(n=>n.attrs['pointer-events']==='none'))
+    model.drawWorkSheet(svg,plan,plan,sheet,{room:'room'})
+    assert.equal(descendants(svg).filter(n=>n.attrs?.['data-fixture-conflict']).length,0)
+    plan.fixtures[1].dx=3
+    model.drawWorkSheet(svg,plan,plan,sheet,{room:'room',showConflicts:true})
+    assert.equal(descendants(svg).filter(n=>n.attrs?.['data-fixture-conflict']).length,0)
+    plan.fixtures[1].dx=1.8
+  }
+})
+test('3D выделяет конфликтующие модели и показывает список для черновика и ревизии без изменения плана',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},
+      get lastElementChild(){return {remove:()=>this.children.pop()}}
+    }
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const camera=runInNewContext(modelSource+'\n;({drawSheet3D})',{document:doc,Option,structuredClone})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  for(const editable of [true,false]){
+    const plan=survey(),stage=element('section')
+    plan.fixtures=[collisionFixture(),collisionFixture({id:'b',sheet:'water',name:'Ванна',dx:1.8}),
+      collisionFixture({id:'c',name:'Стул',dx:3.3,w:.3,d:.3})]
+    const before=JSON.stringify(plan)
+    camera.drawSheet3D(stage,plan,'room',editable)
+    const nodes=descendants(stage),svg=nodes.find(n=>n.tag==='svg')
+    const marked=()=>svg.children.filter(n=>n.attrs['data-3d-conflict'])
+    assert.deepEqual([...new Set(marked().map(n=>n.attrs['data-3d-conflict']))].sort(),['a','b'])
+    assert.ok(marked().every(n=>n.attrs.stroke==='#b42318'))
+    assert.ok(svg.children.filter(n=>n.attrs['data-3d-fixture']==='c').every(n=>n.attrs.stroke==='#58675c'))
+    const report=nodes.find(n=>n.attrs?.['aria-label']==='Пересечения габаритов мебели и сантехники')
+    assert.ok(descendants(report).some(n=>n.textContent==='Пересечения габаритов по объекту: 1'))
+    assert.ok(descendants(report).some(n=>n.textContent==='Кухня · №1 Стол ↔ №2 Ванна'))
+    const view=nodes.find(n=>n.tag==='select')
+    view.value='inside';view.onchange();view.value='overview';view.onchange()
+    assert.deepEqual([...new Set(marked().map(n=>n.attrs['data-3d-conflict']))].sort(),['a','b'])
+    assert.equal(JSON.stringify(plan),before)
   }
 })

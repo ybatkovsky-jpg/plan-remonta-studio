@@ -685,7 +685,10 @@ function openWorkSheets() {
     if(sheet==='3d'){ drawSheet3D(stage,source(),roomId,!archive,id=>{roomId=id;selected='';get('[data-sheet-room]').value=id});return }
     if(sheet==='elevation'){ drawElevations(stage,source(),room());return }
     const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':sheetNames[sheet]})
-    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0]})
+    const showConflicts=['layout','furniture','water'].includes(sheet)
+    const collisionPairs=showConflicts?sheetFixtureCollisions(source()):[]
+    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0],showConflicts,collisionPairs})
+    if(showConflicts)renderFixtureCollisionList(stage,source(),collisionPairs)
     if(sheet==='layout' && surveyTarget){
       svg.setAttribute('tabindex','-1')
       svg.setAttribute('aria-label',sheetNames[sheet]+' · '+surveyTarget.element+' · '+surveyTarget.instruction)
