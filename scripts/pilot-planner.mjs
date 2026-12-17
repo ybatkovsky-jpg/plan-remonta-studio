@@ -515,6 +515,78 @@ await waitFor('dialog.querySelector("[data-album-preview] canvas:not([hidden])")
   'The cabinet did not render the second PDF page')
 assert.equal(await ev(pdfZoom),'100%')
 console.log('PASS the master can zoom, pan and turn pages of the PDF without downloading it')
+
+ // Exercise the real shared-plan and PDF dialogs at phone widths, not just
+ // the landing page. Keep all intentional overflow inside the viewports.
+const phoneSizes=[[320,640],[360,780],[390,844],[414,896],[780,360]]
+const setPhoneSize=async(width,height)=>{
+  await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true})
+  await ev('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+}
+const mobileLayout=()=>ev(`(()=>{
+  const plan=dialog.querySelector('.actual-plan')
+  const preview=dialog.querySelector('[data-album-preview]')
+  const canvas=preview.querySelector('canvas')
+  const planViewport=plan.parentElement,pdfViewport=canvas.parentElement
+  const controls=[...dialog.querySelectorAll('[data-plan-zoom] button,[data-album-preview] .shared-zoom button')]
+  const inside=el=>{
+    const rect=el.getBoundingClientRect(),outer=dialog.getBoundingClientRect()
+    return rect.width>0&&rect.left>=outer.left-1&&rect.right<=outer.right+1
+  }
+  return {
+    width:document.documentElement.clientWidth,
+    dialogFits:dialog.scrollWidth<=dialog.clientWidth+1,
+    planFits:inside(planViewport)&&planViewport.clientWidth>0,
+    pdfFits:inside(pdfViewport)&&pdfViewport.clientWidth>0,
+    controlsFit:controls.length===6&&controls.every(inside),
+    touchTargets:controls.every(el=>{const r=el.getBoundingClientRect();return r.width>=43&&r.height>=43}),
+    page:canvas.getAttribute('aria-label'),
+    visible:!canvas.hidden&&canvas.width>0&&canvas.height>0,
+    planZoom:dialog.querySelector('[data-plan-zoom] output').textContent,
+    pdfZoom:preview.querySelector('output').textContent,
+    planPan:planViewport.scrollWidth>planViewport.clientWidth+1,
+    pdfPan:pdfViewport.scrollWidth>pdfViewport.clientWidth+1,
+    revision:dialog.querySelector('[data-plan-history]').value
+  }
+})()`)
+try {
+  for(const [width,height] of phoneSizes){
+    await setPhoneSize(width,height)
+    await click('[data-plan-zoom] [data-zoom-reset]')
+    await click('[data-album-preview] [data-zoom-reset]')
+    const fitted=await mobileLayout()
+    assert.equal(fitted.width,width,'unexpected mobile viewport '+JSON.stringify(fitted))
+    assert.ok(fitted.dialogFits&&fitted.planFits&&fitted.pdfFits&&fitted.controlsFit&&fitted.touchTargets,
+      'mobile layout '+width+'x'+height+' '+JSON.stringify(fitted))
+    assert.ok(fitted.visible&&fitted.page?.startsWith('Страница 2 из '),JSON.stringify(fitted))
+    assert.equal(fitted.revision,current)
+    assert.equal(fitted.planZoom,'100%');assert.equal(fitted.pdfZoom,'100%')
+    await click('[data-plan-zoom] [data-zoom-in]')
+    await click('[data-album-preview] [data-zoom-in]')
+    const enlarged=await mobileLayout()
+    assert.equal(enlarged.planZoom,'150%');assert.equal(enlarged.pdfZoom,'150%')
+    assert.ok(enlarged.planPan&&enlarged.pdfPan&&enlarged.dialogFits,
+      'mobile zoom '+width+'x'+height+' '+JSON.stringify(enlarged))
+    await click('[data-plan-zoom] [data-zoom-reset]')
+    await click('[data-album-preview] [data-zoom-reset]')
+  }
+  // Closing a PDF and reopening it on the same revision must start at page
+  // one, fitted, rather than keep stale zoom or a previous canvas.
+  await click('[data-album-preview] [data-zoom-in]')
+  await click('[data-album-preview] summary')
+  await waitFor('!dialog.querySelector("[data-album-preview]").open','PDF preview did not close')
+  await click('[data-album-preview] summary')
+  await waitFor('dialog.querySelector("[data-album-preview] canvas:not([hidden])")?.getAttribute("aria-label")?.startsWith("Страница 1 из ")',
+    'PDF preview did not reopen on page one')
+  const reopened=await mobileLayout()
+  assert.equal(reopened.pdfZoom,'100%')
+  assert.equal(reopened.revision,current)
+  assert.ok(reopened.visible&&reopened.dialogFits)
+} finally {
+  await setPhoneSize(360,780)
+}
+console.log('PASS mobile viewport matrix 320/360/390/414 and landscape 780x360, PDF close/reopen')
+
 await choose('[data-plan-history]',uploaded.revisionKey)
 await waitFor('dialog.innerText.includes("Архивная версия")','The archived sheet did not open')
 assert.match(await ev('dialog.innerText'),/Архивная версия/)
