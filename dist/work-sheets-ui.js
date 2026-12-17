@@ -682,7 +682,7 @@ function openWorkSheets() {
       }
       return
     }
-    if(sheet==='3d'){ drawSheet3D(stage,source(),roomId,!archive);return }
+    if(sheet==='3d'){ drawSheet3D(stage,source(),roomId,!archive,id=>{roomId=id;selected='';get('[data-sheet-room]').value=id});return }
     if(sheet==='elevation'){ drawElevations(stage,source(),room());return }
     const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':sheetNames[sheet]})
     drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0]})

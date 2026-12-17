@@ -331,6 +331,63 @@ function previewCameraFreeStart(ring,obstacles){
   candidates.sort((a,b)=>a.d-b.d)
   return candidates.find(({p})=>free(p))?.p||null
 }
+// A portal exists only for a valid door on one shared wall between two closed rooms.
+// Use the actual inner wall faces (including asymmetric wall placement).
+function previewDoorPortals(plan,roomId){
+  const result=[]
+  for(const [index,door] of plan.openings.entries()){
+    if(door.kind!=='door'||![door.w,door.h,door.offset].every(Number.isFinite)||door.w<=.1||door.h<=.1||door.offset<0)continue
+    const attached=plannerWallRooms(plan.rooms,door)
+    if(attached.length!==2)continue
+    const source=attached.find(r=>r.id===roomId),target=attached.find(r=>r.id!==roomId)
+    if(!source||!target||door.h>Math.min(source.height,target.height)+1e-8)continue
+    const a=source.points.find(p=>p.node===door.from),b=source.points.find(p=>p.node===door.to)
+    const len=length2d(a,b)
+    if(!(len>0)||door.offset+door.w>len+1e-8)continue
+    if(attached.some(r=>[a,b].some(p=>{const q=r.points.find(n=>n.node===p.node);return !q||length2d(p,q)>1e-8})))continue
+    const bounds=plannerOpeningBounds(plan,attached,a,b)
+    if(door.offset<bounds.start-1e-8||door.offset+door.w>bounds.end+1e-8)continue
+    const dx=(b.x-a.x)/len,dy=(b.y-a.y)/len,key=plannerWallKey(a,b)
+    const mid={x:a.x+dx*(door.offset+door.w/2),y:a.y+dy*(door.offset+door.w/2)}
+    const side=r=>{
+      const face=plannerRoomFaces(r,plan.wallWidths,plan.wallSides).find(f=>f.key===key)
+      const normal={x:-dy*plannerOpeningRoomSide(r,r.points.findIndex(p=>p.node===a.node),r.points.findIndex(p=>p.node===b.node)),
+        y:dx*plannerOpeningRoomSide(r,r.points.findIndex(p=>p.node===a.node),r.points.findIndex(p=>p.node===b.node))}
+      const shift=(face.start.x-mid.x)*normal.x+(face.start.y-mid.y)*normal.y
+      const boundary={x:mid.x+normal.x*shift,y:mid.y+normal.y*shift}
+      return {ring:room3DGeometry(plan,r).ring,face,normal,boundary,point:{x:boundary.x+normal.x*.15,y:boundary.y+normal.y*.15}}
+    }
+    const from=side(source),to=side(target)
+    if(from.normal.x*to.normal.x+from.normal.y*to.normal.y>-.999999)continue
+    if((from.boundary.x-to.boundary.x)*from.normal.x+(from.boundary.y-to.boundary.y)*from.normal.y< -1e-8)continue
+    if(![from,to].every(s=>sheetPointInside(s.point,s.ring)&&cameraClearance(s.point,s.ring)>=.05-1e-8))continue
+    result.push({id:door.id,index:index+1,target:target.id,name:target.name,head:door.h,from,to})
+  }
+  return result
+}
+function previewPortalSegmentClear(a,b,side,skipFace=false){
+  const cross=(p,q,r)=>(q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x)
+  const same=(p,q)=>length2d(p,q)<1e-7
+  for(const [i,p] of side.ring.entries()){
+    const q=side.ring[(i+1)%side.ring.length]
+    if(skipFace&&((same(p,side.face.start)&&same(q,side.face.end))||(same(q,side.face.start)&&same(p,side.face.end))))continue
+    if(cross(a,b,p)*cross(a,b,q)<0&&cross(p,q,a)*cross(p,q,b)<0)return false
+    if(Math.min(cameraPointSegmentDistance(p,a,b),cameraPointSegmentDistance(q,a,b),
+      cameraPointSegmentDistance(a,p,q),cameraPointSegmentDistance(b,p,q))<.05-1e-8)return false
+  }
+  return true
+}
+function previewDoorPassage(portal,camera,eye,sourceObstacles,targetObstacles){
+  if(!camera||!sheetPointInside(camera,portal.from.ring)||length2d(camera,portal.from.point)>.6+1e-8)return {issue:'Подойдите к центру дверного проёма.'}
+  if(!Number.isFinite(eye)||eye+.05>portal.head+1e-8)return {issue:'Опустите камеру ниже дверного проёма.'}
+  const a=portal.from.point,b=portal.to.point
+  if(!previewPortalSegmentClear(camera,a,portal.from)||
+    !previewPortalSegmentClear(a,b,portal.from,true)||!previewPortalSegmentClear(a,b,portal.to,true))
+    return {issue:'Путь к дверному проёму перекрыт стеной.'}
+  const hit=[...sourceObstacles,...targetObstacles].find(o=>previewObstacleHit(o,camera,a)||previewObstacleHit(o,a,b))
+  if(hit)return {issue:'Препятствие: '+hit.name+'.'}
+  return {point:b}
+}
 // Positive pitch looks upwards; rotate in camera space before near-plane clipping.
 function previewEyeBounds(height){
   return {min:Math.min(.5,height*.25),max:Math.min(2,height*.9),initial:Math.min(1.6,height*.65)}
@@ -345,8 +402,8 @@ function previewCameraLocal([x,y,z],camera,eye,cos,sin,pitchCos,pitchSin){
   const down=eye-z
   return [side,down*pitchCos+depth*pitchSin,depth*pitchCos-down*pitchSin]
 }
-function drawSheet3D(stage,plan,roomId,editable=false){
-  const room=plan.rooms.find(r=>r.id===roomId)
+function drawSheet3D(stage,plan,roomId,editable=false,onRoomChange=()=>{}){
+  let room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
   angle.type='range';angle.min='-180';angle.max='180';angle.value='35'
   label.textContent='Поворот вида';label.append(angle);stage.append(label)
@@ -363,6 +420,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   const lightLabel=document.createElement('label'),lights=document.createElement('input')
   lights.type='checkbox';lights.checked=true;lightLabel.append(lights,document.createTextNode('Показать светильники'));stage.append(lightLabel)
   const lightNote=document.createElement('p');stage.append(lightNote)
+  const finishControls=[]
   if(editable){
     const settings=document.createElement('details'),summary=document.createElement('summary')
     summary.textContent='Цвет отделки комнаты';settings.append(summary)
@@ -370,11 +428,13 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     lightingLabel.textContent='Освещение (визуальный режим)'
     for(const [key,preset] of Object.entries(previewLightModes))lighting.add(new Option(preset.label,key))
     lighting.value=roomPreviewLight(room)
+    finishControls.push(()=>{lighting.value=roomPreviewLight(room)})
     lighting.onchange=()=>{room.previewLight=lighting.value;draw()}
     lightingLabel.append(lighting);settings.append(lightingLabel)
     for(const surface of Object.keys(roomColorDefaults)){
       const label=document.createElement('label'),input=document.createElement('input')
       label.textContent=sheetSurfaces[surface];input.type='color';input.value=roomSurfaceColor(room,surface)
+      finishControls.push(()=>{input.value=roomSurfaceColor(room,surface)})
       input.oninput=()=>{room.finishColors={...room.finishColors,[surface]:input.value};draw()}
       label.append(input);settings.append(label)
       const textureLabel=document.createElement('label'),texture=document.createElement('select')
@@ -382,6 +442,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       texture.setAttribute('aria-label',textureLabel.textContent)
       for(const [key,name] of Object.entries(previewTextures))texture.add(new Option(name,key))
       texture.value=roomPreviewTexture(room,surface)
+      finishControls.push(()=>{texture.value=roomPreviewTexture(room,surface)})
       texture.onchange=()=>{
         if(!Object.hasOwn(previewTextures,texture.value))return
         room.finishTextures={...room.finishTextures,[surface]:texture.value};draw()
@@ -400,9 +461,9 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     zoom.setAttribute('aria-valuetext',zoom.value+' %')
     if(fittedBox)svg.setAttribute('viewBox',previewZoomBox(fittedBox,zoom.value).join(' '))
   }
-  const {ring,panels,doors}=room3DGeometry(plan,room)
-  const cameraObstacles=previewCameraObstacles(plan,roomId)
-  const cameraStart=previewCameraFreeStart(ring,cameraObstacles)
+  let {ring,panels,doors}=room3DGeometry(plan,room)
+  let cameraObstacles=previewCameraObstacles(plan,roomId)
+  let cameraStart=previewCameraFreeStart(ring,cameraObstacles)
   let camera=cameraStart
   const movement=document.createElement('fieldset'),movementLegend=document.createElement('legend')
   movementLegend.textContent='Перемещение внутри комнаты';movement.append(movementLegend)
@@ -434,7 +495,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   for(const button of movementButtons)button.disabled=!cameraStart
   const vertical=document.createElement('fieldset'),verticalLegend=document.createElement('legend')
   verticalLegend.textContent='Высота и наклон камеры';vertical.append(verticalLegend)
-  const eyeBounds=previewEyeBounds(room.height)
+  let eyeBounds=previewEyeBounds(room.height)
   function verticalSlider(name,min,max,step,value){
     const label=document.createElement('label'),input=document.createElement('input'),output=document.createElement('output')
     label.textContent=name;input.type='range';input.min=String(min);input.max=String(max)
@@ -448,9 +509,41 @@ function drawSheet3D(stage,plan,roomId,editable=false){
   resetVertical.type='button';resetVertical.className='button';resetVertical.textContent='Сбросить высоту и наклон'
   vertical.append(resetVertical);stage.append(vertical)
   for(const control of [heightControl.input,pitchControl.input,resetVertical])control.disabled=!cameraStart
-  const winding=plannerWinding(ring)
-  const zones=sheetFinishZones(plan,room)
-  const activeScene={room,ring,doors,zones}
+  let winding=plannerWinding(ring)
+  let activeScene={room,ring,doors,zones:sheetFinishZones(plan,room)}
+  const passagePanel=document.createElement('fieldset'),passageLegend=document.createElement('legend'),passageList=document.createElement('div')
+  passageLegend.textContent='Переход через дверь';passagePanel.append(passageLegend,passageList);stage.append(passagePanel)
+  let portals=[]
+  function refreshPortals(){
+    portals=previewDoorPortals(plan,roomId)
+    passageList.replaceChildren()
+    const hint=document.createElement('p');hint.textContent=portals.length?'Подойдите к проёму (не далее 60 см от точки входа), затем выберите дверь.':'Нет подходящих дверей в смежные помещения.'
+    passageList.append(hint)
+    for(const portal of portals){
+      const button=document.createElement('button');button.type='button';button.className='button'
+      button.textContent='Через П'+portal.index+' в '+portal.name
+      button.onclick=()=>{
+        if(view.value!=='inside'||!camera)return
+        const destination=plan.rooms.find(r=>r.id===portal.target)
+        const obstacles=previewCameraObstacles(plan,destination.id)
+        const eye=previewCameraValue(heightControl.input.value,eyeBounds.min,eyeBounds.max,eyeBounds.initial)
+        const passage=previewDoorPassage(portal,camera,eye,cameraObstacles,obstacles)
+        if(passage.issue){movementStatus.textContent=passage.issue+' '+positionText();return}
+        room=destination;roomId=room.id
+        ;({ring,panels,doors}=room3DGeometry(plan,room))
+        cameraObstacles=obstacles;cameraStart=passage.point;camera=cameraStart
+        winding=plannerWinding(ring);activeScene={room,ring,doors,zones:sheetFinishZones(plan,room)}
+        eyeBounds=previewEyeBounds(room.height)
+        heightControl.input.min=String(eyeBounds.min);heightControl.input.max=String(eyeBounds.max)
+        heightControl.input.value=String(previewCameraValue(eye,eyeBounds.min,eyeBounds.max,eyeBounds.initial))
+        for(const sync of finishControls)sync()
+        refreshPortals();onRoomChange(roomId)
+        movementStatus.textContent='Переход выполнен: '+room.name+'. '+positionText();draw()
+      }
+      passageList.append(button)
+    }
+  }
+  refreshPortals()
   let apartment
   const fixturesByRoom=new Map(), fixtureFacesByRoom=new Map(), lightsByRoom=new Map()
   for(const item of plan.fixtures||[]){
@@ -485,6 +578,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       ' Цветовой предпросмотр, не светотехнический расчёт. Маркеры светильников показывают монтажные отметки. Текстуры условные, без масштаба укладки.'
     movement.hidden=!interior
     vertical.hidden=!interior
+    passagePanel.hidden=!interior
     const eye=previewCameraValue(heightControl.input.value,eyeBounds.min,eyeBounds.max,eyeBounds.initial)
     const pitch=previewCameraValue(pitchControl.input.value,-45,45,0)
     const pitchRad=pitch*Math.PI/180,pitchCos=Math.cos(pitchRad),pitchSin=Math.sin(pitchRad)

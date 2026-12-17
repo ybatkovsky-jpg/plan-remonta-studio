@@ -10,7 +10,7 @@ function svgNode(){
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
-  '\n;({previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -1086,5 +1086,84 @@ test('камера останавливается перед мебелью и �
     blockedView.value='inside';blockedView.onchange()
     assert.equal(blockedNodes.find(n=>n.textContent==='Вперёд').disabled,true)
     assert.match(blockedNodes.find(n=>n.attrs?.role==='status').textContent,/Не найдена свободная/)
+  }
+})
+
+function twoRoomDoorPlan(){
+  const plan=survey(),[a,b]=plan.rooms[0].points
+  plan.rooms.push({id:'hall',name:'Холл',height:2.4,closed:true,points:[b,a,{x:0,y:-3,node:'ha'},{x:4,y:-3,node:'hb'}]})
+  Object.assign(plan.openings[0],{kind:'door',offset:1.55,w:.9,h:2.1,sill:0})
+  plan.wallWidths={'n0|n1':200}
+  return plan
+}
+test('переход только по общей двери: толщина, обратный обход, высота, подход и препятствия',()=>{
+  const plan=twoRoomDoorPlan()
+  for(const side of [undefined,{'n0|n1':'n0'},{'n0|n1':'n1'}]){
+    plan.wallSides=side
+    for(let i=0;i<2;i++){
+      const portals=model.previewDoorPortals(plan,'room')
+      assert.equal(portals.length,1)
+      const p=portals[0],reverse=model.previewDoorPortals(plan,'hall')[0]
+      assert.equal(p.target,'hall');assert.equal(reverse.target,'room')
+      assert.ok(Math.abs(p.from.point.y-p.to.point.y-.5)<1e-8)
+      assert.ok(Math.abs(p.from.point.x-2)<1e-8)
+      assert.ok(model.sheetPointInside(p.to.point,p.to.ring))
+      assert.ok(model.previewDoorPassage(p,p.from.point,1.6,[],[]).point)
+      assert.ok(model.previewDoorPassage(reverse,reverse.from.point,1.6,[],[]).point)
+      assert.match(model.previewDoorPassage(p,{x:2,y:1.5},1.6,[],[]).issue,/Подойдите/)
+      assert.match(model.previewDoorPassage(p,p.from.point,2.1,[],[]).issue,/Опустите/)
+      const blocked={center:p.to.point,cos:1,sin:0,halfW:.3,halfD:.3,name:'Тумба'}
+      assert.match(model.previewDoorPassage(p,p.from.point,1.6,[],[blocked]).issue,/Тумба/)
+      assert.match(model.previewDoorPassage(p,p.from.point,1.6,[{...blocked,center:p.from.point}],[]).issue,/Тумба/)
+      plan.rooms[1].points.reverse()
+    }
+  }
+  const door=plan.openings[0]
+  door.kind='window';assert.equal(model.previewDoorPortals(plan,'room').length,0)
+  door.kind='door';door.w=.1;assert.equal(model.previewDoorPortals(plan,'room').length,0)
+  door.w=.9;door.offset=4;assert.equal(model.previewDoorPortals(plan,'room').length,0)
+  door.offset=1.55;plan.rooms[1].closed=false;assert.equal(model.previewDoorPortals(plan,'room').length,0)
+})
+test('дверной переход обновляет помещение, отделку и высоту, работает в черновике и ревизии без изменения плана',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},
+      get lastElementChild(){return {remove:()=>this.children.pop()}}
+    }
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const camera=runInNewContext(modelSource+'\n;({drawSheet3D})',{document:doc,Option,structuredClone})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  for(const editable of [true,false]){
+    const plan=twoRoomDoorPlan(),stage=element('section'),visits=[]
+    plan.rooms[1].finishTextures={floor:'wood'}
+    const original=JSON.stringify(plan)
+    camera.drawSheet3D(stage,plan,'room',editable,id=>visits.push(id))
+    const nodes=descendants(stage),svg=nodes.find(n=>n.tag==='svg'),view=nodes.find(n=>n.tag==='select')
+    const angle=nodes.find(n=>n.type==='range'),back=nodes.find(n=>n.textContent==='Назад')
+    const panel=nodes.find(n=>n.tag==='fieldset'&&n.children[0].textContent==='Переход через дверь')
+    const status=nodes.find(n=>n.attrs?.role==='status')
+    const door=()=>descendants(panel).find(n=>n.tag==='button')
+    assert.equal(panel.hidden,true)
+    view.value='inside';angle.value='0';view.onchange()
+    assert.equal(panel.hidden,false)
+    const box=svg.attrs.viewBox
+    door().onclick();assert.match(status.textContent,/Подойдите/);assert.deepEqual(visits,[])
+    for(let i=0;i<4;i++)back.onclick()
+    door().onclick()
+    assert.deepEqual(visits,['hall'])
+    assert.match(svg.attrs['aria-label'],/Холл/);assert.equal(svg.attrs.viewBox,box)
+    assert.match(status.textContent,/Переход выполнен: Холл/)
+    if(editable)assert.equal(nodes.find(n=>n.attrs?.['aria-label']==='Текстура: Пол').value,'wood')
+    assert.equal(nodes.find(n=>n.attrs?.['aria-label']==='Высота камеры, м').max,'2')
+    assert.match(door().textContent,/Кухня/)
+    door().onclick()
+    assert.deepEqual(visits,['hall','room'])
+    assert.match(svg.attrs['aria-label'],/Кухня/)
+    assert.equal(JSON.stringify(plan),original)
   }
 })
