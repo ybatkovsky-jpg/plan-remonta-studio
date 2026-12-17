@@ -19,12 +19,12 @@ assert.ok(['127.0.0.1','localhost','[::1]'].includes(endpoint.hostname),'Use a d
 const debug = 'http://' + endpoint.host
 const response = await fetch(debug+'/json/new?about:blank',{method:'PUT'})
 assert.ok(response.ok,'Could not create the pilot browser tab.')
-const page = await response.json()
-const ws = new WebSocket(page.webSocketDebuggerUrl)
+let page = await response.json()
+let ws = new WebSocket(page.webSocketDebuggerUrl)
 await new Promise((ok,fail)=>{ws.onopen=ok;ws.onerror=fail})
 let id=0
 const pending=new Map(), errors=[]
-ws.onmessage=({data})=>{
+function receiveMessage({data}){
   const message=JSON.parse(data)
   if(message.id){
     pending.get(message.id)?.(message)
@@ -32,6 +32,38 @@ ws.onmessage=({data})=>{
   }else if(message.method==='Runtime.exceptionThrown'){
     errors.push(message.params.exceptionDetails.exception?.description)
   }
+}
+ws.onmessage=receiveMessage
+// Replace the actual tab, preserving only the browser profile and its storage.
+// Create a blank replacement first so Chromium need not stay open with zero tabs.
+async function replacePilotTab(){
+  assert.equal(pending.size,0,'CDP commands still in flight before closing the tab')
+  const oldPage=page,oldSocket=ws
+  const created=await fetch(debug+'/json/new?about:blank',{method:'PUT'})
+  assert.ok(created.ok,'Could not create the replacement browser tab.')
+  const replacement=await created.json()
+  const socket=new WebSocket(replacement.webSocketDebuggerUrl)
+  try {
+    await new Promise((ok,fail)=>{socket.onopen=ok;socket.onerror=fail})
+    const closed=await fetch(debug+'/json/close/'+oldPage.id)
+    assert.ok(closed.ok,'Could not close the offline browser tab.')
+  }catch(error){
+    socket.close()
+    await fetch(debug+'/json/close/'+replacement.id).catch(()=>{})
+    throw error
+  }
+  oldSocket.onmessage=null
+  oldSocket.close()
+  page=replacement
+  ws=socket
+  ws.onmessage=receiveMessage
+  assert.notEqual(page.id,oldPage.id)
+  for(let attempt=0;attempt<30;attempt++){
+    const tabs=await (await fetch(debug+'/json/list')).json()
+    if(!tabs.some(tab=>tab.id===oldPage.id))return
+    await new Promise(resolve=>setTimeout(resolve,100))
+  }
+  throw Error('The previous browser tab is still alive.')
 }
 function call(method,params={}){
   return new Promise((ok,fail)=>{
@@ -674,18 +706,80 @@ const connection = { latency:0, downloadThroughput:-1, uploadThroughput:-1 }
 await call('Network.emulateNetworkConditions', { ...connection, offline:true })
 try {
   await ev('openApartmentPlanner()')
-  await choose('[name=planner-height]', '3.4')
+  await choose('[name=planner-height]', '3.3')
   await click('dialog form > button.primary')
   await waitFor('!dialog.open && document.querySelector("#cloud-status").textContent.includes("ожидают синхронизации")',
     'Offline edit was not queued')
   assert.equal(await ev('readCabinet(cacheKey).then(cache => cache.state.projects.find(p => p.id === ' +
-    JSON.stringify(syncProjectId) + ').apartmentPlan.rooms[0].height)'), 3.4)
+    JSON.stringify(syncProjectId) + ').apartmentPlan.rooms[0].height)'), 3.3)
 } finally {
   await call('Network.emulateNetworkConditions', { ...connection, offline:false })
 }
-await waitFor(getSyncRecord + '.then(record => record.data?.apartmentPlan.rooms[0].height === 3.4).catch(() => false)',
+await waitFor(getSyncRecord + '.then(record => record.data?.apartmentPlan.rooms[0].height === 3.3).catch(() => false)',
   'Plan did not sync automatically after reconnecting')
 console.log('PASS offline plan edit persisted locally and reached the server automatically on reconnect')
+
+// A second, distinct offline edit must survive actual destruction of the tab.
+// Do not reconnect or call syncCloud in the old tab before closing it.
+const recoveryPath='work/record?id='+encodeURIComponent('p:'+syncProjectId)
+const beforeRestart=await api('owner',recoveryPath)
+assert.equal(beforeRestart.data.apartmentPlan.rooms[0].height,3.3)
+await waitFor(`(async()=>{
+  const cache=await readCabinet(cacheKey)
+  return !cloud.running && cache?.meta?.[${syncRecord}]?.version===${beforeRestart.version}
+})()`,'The preceding server version was not saved to IndexedDB')
+const originalDeviceKey=await ev('cacheKey')
+const originalProjectIds=await ev('state.projects.map(p=>p.id).sort()')
+let pendingProject
+await call('Network.emulateNetworkConditions',{...connection,offline:true})
+try {
+  await ev('openApartmentPlanner()')
+  await choose('[name=planner-height]','3.4')
+  await click('dialog form > button.primary')
+  await waitFor('!dialog.open && document.querySelector("#cloud-status").textContent.includes("ожидают синхронизации")',
+    'The second offline edit was not queued')
+  const cached=await ev(`(async()=>{
+    const cache=await readCabinet(cacheKey)
+    return {project:cache.state.projects.find(p=>p.id===${JSON.stringify(syncProjectId)}),
+      version:cache.meta[${syncRecord}]?.version,active:cache.state.active}
+  })()`)
+  pendingProject=cached.project
+  assert.equal(cached.active,syncProjectId)
+  assert.equal(cached.version,beforeRestart.version)
+  assert.equal(pendingProject.apartmentPlan.rooms[0].height,3.4)
+  assert.deepEqual(pendingProject.issuedAlbums,beforeRestart.data.issuedAlbums)
+  assert.deepEqual(await api('owner',recoveryPath),beforeRestart,'Offline changes unexpectedly reached the server')
+  assert.equal(await ev('navigator.onLine'),false)
+  await replacePilotTab()
+} catch(error) {
+  // Restore the connection only on a failed scenario, for cleanup.
+  await call('Network.emulateNetworkConditions',{...connection,offline:false}).catch(()=>{})
+  throw error
+}
+// New target has a new JS realm and no offline emulation. The server must
+// still contain the old revision until normal workspace startup restores IDB.
+assert.deepEqual(await api('owner',recoveryPath),beforeRestart)
+await call('Runtime.enable')
+await call('Network.enable')
+await call('Emulation.setDeviceMetricsOverride',{width:360,height:780,deviceScaleFactor:1,mobile:true})
+await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2})
+await signin('owner')
+assert.equal(await ev('navigator.onLine'),true)
+assert.equal(await ev('cacheKey'),originalDeviceKey)
+assert.equal(await ev('state.active'),syncProjectId)
+await waitFor(getSyncRecord+'.then(record=>record.data?.apartmentPlan.rooms[0].height===3.4).catch(()=>false)',
+  'The new tab did not automatically recover and upload the pending edit')
+const recovered=await api('owner',recoveryPath)
+assert.equal(recovered.version,beforeRestart.version+1)
+assert.deepEqual(recovered.data,pendingProject)
+assert.deepEqual(await ev('project()'),pendingProject)
+assert.deepEqual(await ev('state.projects.map(p=>p.id).sort()'),originalProjectIds)
+await waitFor(`(async()=>{
+  const cache=await readCabinet(cacheKey)
+  return !cloud.running && cache?.meta?.[${syncRecord}]?.version===${recovered.version}
+})()`,'The recovered server version was not saved to IndexedDB')
+console.log('PASS closed offline tab restored saved edit in a new tab, synced once and preserved archives')
+
 
 await ev(`(() => {
   const album = project().issuedAlbums[0]
