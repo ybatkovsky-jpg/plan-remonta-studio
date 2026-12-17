@@ -9,7 +9,10 @@
   try{
     if(!fragment && sessionStorage.getItem('procurement-signin-pending')==='yes'){
       const saved=sessionStorage.getItem('procurement-token')
-      if(validToken(saved))token=saved
+      if(validToken(saved)){
+        token=saved
+        history.replaceState(null,'','#'+token)
+      }
     }
     sessionStorage.removeItem('procurement-signin-pending');sessionStorage.removeItem('procurement-token')
   }catch{}
@@ -63,5 +66,5 @@
   if(fragment && !token){say('Некорректная ссылка. Запросите новую у отправителя.');open.hidden=true;return}
   open.textContent=token?'Открыть спецификацию и закрепить доступ':'Показать действующие ссылки'
   open.onclick=async()=>{open.disabled=true;try{await load()}catch(error){say(error.message)}finally{open.disabled=false}}
-  say(token?'Войдите под своим аккаунтом. При первом открытии ссылка закрепится за ним.':'Откройте список для управления ранее созданными ссылками.')
+  say(token?'Войдите под своим аккаунтом. При первом открытии ссылка закрепится за ним. Если после входа ссылка не восстановилась, откройте исходную ссылку ещё раз.':'Откройте список для управления ранее созданными ссылками.')
 })()

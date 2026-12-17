@@ -158,7 +158,10 @@ function procurementGroups(materials) {
       Number.isSafeInteger(m.packs) && m.packs>=0 && m.packs<=1e8 &&
       Number.isFinite(m.required) && m.required>=0 && Number.isFinite(m.purchased) && m.purchased<=1e12
     if(m.issue || !valid){blocked.push({name:name||'Без названия',reason:m.issue||'Уточнить единицу или количество'});continue}
-    if(!m.packs)continue
+    if(!m.packs){
+      if(m.required>0)blocked.push({name,reason:'Положительный расход округлён до нуля упаковок'})
+      continue
+    }
     const key=JSON.stringify([name,unit,m.pack])
     const row=groups.get(key)||{name,unit,pack:m.pack,packs:0,required:0}
     row.packs+=m.packs;row.required+=m.required
@@ -605,7 +608,7 @@ function openWorkSheets() {
     note.textContent='В запрос войдут только названия, единицы и количества. Проверьте названия на отсутствие личных сведений. Внутренние цены и план не передаются.'
     area.append(sheetTable(supplierTable(rows).headers,supplierTable(rows).rows))
     action('Скачать спецификацию для поставщика',()=>downloadSheetWorkbook([supplierTable(rows)],'Запрос материалов'),area)
-    const manage=document.createElement('a');manage.href='procurement.html';manage.target='_blank';manage.rel='noopener';manage.textContent='Управление ссылками'
+    const manage=document.createElement('a');manage.href='/procurement.html';manage.target='_blank';manage.rel='noopener';manage.textContent='Управление ссылками'
     area.append(manage)
     if(!cloud.owner){const message=document.createElement('p');message.textContent='Для создания ссылки войдите в аккаунт.';area.append(message);return}
     const explanation=document.createElement('p');explanation.textContent='Отдельная ссылка для каждого поставщика: действует 7 дней, закрепляется за первым вошедшим получателем (кроме владельца). Передайте её лично. Можно отозвать.'
@@ -620,7 +623,7 @@ function openWorkSheets() {
         if(project()?.id!==projectId || !cloud.owner || !project().issuedAlbums?.some(a=>a.id===saved.id))throw Error('Ревизия или аккаунт изменились. Откройте лист заново.')
         pending ||= Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
         await cloudRequest('procurement-create',{token:pending,project:projectId,revision:saved.id,rows})
-        const url=new URL('procurement.html',location.href);url.hash=pending
+        const url=new URL('/procurement.html',location.origin);url.hash=pending
         pending=null
         const field=document.createElement('input');field.type='text';field.readOnly=true;field.value=url.href;field.setAttribute('aria-label','Ссылка для поставщика')
         const message=document.createElement('p');message.textContent='Ссылка создана. Скопируйте и отправьте выбранному поставщику. Новая ссылка предназначена для другого получателя.'

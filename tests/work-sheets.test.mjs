@@ -704,3 +704,15 @@ test('сводная закупка объединяет одинаковую ф
   assert.equal(incomplete.rows[3][1],null)
   assert.equal(incomplete.rows[6][1],1)
 })
+
+test('сводная смета не выдаёт частичный расчёт за полный и отличает бесплатную работу от неизвестной цены',()=>{
+  const plan=survey()
+  const common={id:'m1',room:'room',surface:'floor',name:'Смесь',zone:0,usage:2,waste:10,pack:25,price:500,unit:'кг'}
+  plan.materials=[common,{...common,id:'bad',room:'removed'}]
+  const works=[['Работы','Кухня','Обмер','м²',1,0,0],['Работы','Кухня','Монтаж','м²',1,null,null]]
+  const summary=model.workDataTables(plan,works).find(t=>t.name==='Сводная смета')
+  assert.deepEqual(Array.from(summary.rows,r=>r[1]),[0,1000,1000,null,1,1,1,'Неполная смета — уточните данные'])
+  assert.throws(()=>model.supplierSpecification(model.materialLines(plan)),/Уточните/)
+  const tiny={...common,qty:0.001,required:0.001,pack:1e8,packs:0,purchased:0}
+  assert.equal(model.procurementGroups([tiny]).blocked.length,1)
+})
