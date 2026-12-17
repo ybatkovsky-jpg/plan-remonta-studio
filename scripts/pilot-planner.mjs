@@ -1158,6 +1158,132 @@ if(process.argv.includes('--elevation')){
   writeFileSync(join(folder,'control-elevation.pdf'),await printAlbum())
   await ev('dialog.close()')
 }
+function stage7LoadProject(cols,rows,revisions,underlay){
+  const plan={version:3,rooms:[],openings:[],wallWidths:{},fixtures:[],materials:[]}
+  const node=(x,y)=>({x,y,node:'n'+x+'_'+y})
+  for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+    const i=row*cols+col,x=col*4,y=row*3,id='room_'+i
+    const points=[node(x,y),node(x+4,y),node(x+4,y+3),node(x,y+3)]
+    const room={id,name:'Помещение '+(i+1),height:2.7,closed:true,points,
+      finishTextures:{floor:i%2?'wood':'tile'}}
+    plan.rooms.push(room)
+    for(let k=0;k<4;k++)plan.wallWidths[plannerWallKey(points[k],points[(k+1)%4])]=100
+    if(col<cols-1)plan.openings.push({id:'door_'+i,kind:'door',from:points[1].node,to:points[2].node,offset:.55,w:.9,h:2.1,inside:1,swing:1,hinge:'from'})
+    if(row===0)plan.openings.push({id:'window_'+i,kind:'window',from:points[0].node,to:points[1].node,offset:1,w:1.2,h:1.3,sill:.85,inside:1,swing:1})
+    const add=(suffix,sheet,name,dx,dy,w,d,height)=>plan.fixtures.push({
+      id:'f_'+i+'_'+suffix,room:id,from:points[0].node,sheet,name,dx,dy,w,d,height,angle:0,group:''})
+    add('table','furniture','Стол',.9,.8,1.2,.7,.75)
+    add('closet','furniture','Шкаф',.8,2.4,1.2,.6,2.2)
+    add('cabinet','furniture','Тумба',2.1,2.4,.5,.45,.55)
+    add('shower','water','Душевой поддон',3.2,2.2,.9,.9,.15)
+    add('light','power','Светильник',2,1.5,.3,.3,2.5)
+    plan.materials.push({id:'mat_'+i,room:id,surface:'floor',name:'Плитка',unit:'м²',zone:0,usage:1,waste:10,pack:1.5,price:800})
+  }
+  if(underlay)plan.underlay={x:0,y:0,width:cols*4,ratio:4/3,data:underlay}
+  const base=compactSheetPlan(plan)
+  const p={id:'perf_'+cols+'_'+rows,name:'Контроль нагрузки '+cols+'×'+rows,type:'Квартира',city:'Владивосток',
+    area:cols*rows*12,notes:'',jobs:[],files:[],apartmentPlan:plan,surveyPlan:base,issuedAlbums:[]}
+  for(let i=0;i<revisions;i++){
+    const archived=structuredClone(base)
+    archived.rooms[0].height=2.7+i*.01
+    p.issuedAlbums.push({id:'rev_'+i,title:'Ревизия '+(i+1),date:'2026-12-01T10:00:00Z',plan:archived,base:structuredClone(base)})
+  }
+  return p
+}
+// Deterministic synthetic load, isolated from the owner's projects and from
+// the optional demonstration data. Measure the actual attached SVG renderers,
+// not CDP round-trip time or a mock DOM.
+const perfCases=[{cols:3,rows:2,revisions:2},{cols:5,rows:4,revisions:5},{cols:10,rows:6,revisions:12}]
+const perfReport={format:1,viewport:{width:1440,height:900},sampleCount:3,softBudgetMs:2000,
+  localOnly:true,cases:[]}
+const perfAccount='stage7-load'
+const perfOwner=(await api(perfAccount,'work/index')).owner
+const perfWrite=async body=>{
+  const response=await fetch(origin+'/api/work/record',{method:'POST',
+    headers:{Origin:origin,Cookie:'dev_account='+perfAccount,'Content-Type':'application/json','X-Workspace':perfOwner},
+    body:JSON.stringify(body)})
+  assert.equal(response.status,200,await response.clone().text())
+  return response.json()
+}
+const perfBlob=recordId=>{
+  const db=new DatabaseSync(join(folder,'.local','dev.sqlite'),{readOnly:true})
+  try{return db.prepare('SELECT version,blob FROM workspace_records WHERE owner=? AND id=?').get(perfAccount,recordId)}
+  finally{db.close()}
+}
+const perfMedian=values=>values.slice().sort((a,b)=>a-b)[Math.floor(values.length/2)]
+const perfMs=n=>Math.round(n*100)/100
+await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})
+try{
+  for(const spec of perfCases){
+    const fixture=await ev('(()=>{const build='+stage7LoadProject.toString()+';'+
+      'const c=document.createElement("canvas");c.width=1200;c.height=900;const ctx=c.getContext("2d");'+
+      'ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);ctx.strokeStyle="#b9c3c0";'+
+      'for(let x=0;x<c.width;x+=24){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,c.height);ctx.stroke()}'+
+      'for(let y=0;y<c.height;y+=24){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(c.width,y);ctx.stroke()}'+
+      'globalThis.stage7PerfProject=build('+spec.cols+','+spec.rows+','+spec.revisions+',c.toDataURL("image/jpeg",.85));'+
+      'return globalThis.stage7PerfProject})()')
+    const recordId='p:'+fixture.id,plan=fixture.apartmentPlan
+    const backupBytes=await ev('new TextEncoder().encode(JSON.stringify(makePlanBackup(stage7PerfProject))).length')
+    const projectBytes=Buffer.byteLength(JSON.stringify(fixture))
+    const body={id:recordId,version:0,data:fixture},serialized=JSON.stringify(body)
+    const samples=[]
+    for(let sample=0;sample<3;sample++){
+      samples.push(await ev("(()=>{\n        const p=stage7PerfProject,plan=p.apartmentPlan,room=plan.rooms[0]\n        const host=document.createElement('section')\n        host.style.cssText='position:fixed;left:-2000px;top:0;width:1000px;height:700px;overflow:auto;pointer-events:none'\n        document.body.append(host)\n        const measure=(name,fn)=>{const start=performance.now(),value=fn();return {name,ms:performance.now()-start,value}}\n        const measureSvg=svg=>{svg.getBBox();return svg.querySelectorAll('*').length}\n        try{\n          const diagnostic=measure('diagnostics',()=>sheetLayoutDiagnostics(plan))\n          const problems=Object.values(diagnostic.value).reduce((n,list)=>n+list.length,0)\n          const layout=measure('layout2d',()=>{\n            const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')\n            svg.setAttribute('width','1000');svg.setAttribute('height','600');host.append(svg)\n            drawWorkSheet(svg,plan,plan,'layout',{showConflicts:true,collisionPairs:diagnostic.value.collisions,boundaryIssues:diagnostic.value.boundary})\n            return measureSvg(svg)\n          })\n          host.replaceChildren()\n          const scene=measure('room3d',()=>{\n            drawSheet3D(host,plan,room.id,false,()=>{},diagnostic.value)\n            return measureSvg(host.querySelector('svg'))\n          })\n          const whole=measure('whole3d',()=>{\n            const view=host.querySelector('select');view.value='apartment';view.onchange()\n            return measureSvg(host.querySelector('svg'))\n          })\n          const floors=host.querySelectorAll('[data-3d-floor]').length\n          const models=new Set([...host.querySelectorAll('[data-3d-fixture]')].map(n=>n.getAttribute('data-3d-fixture'))).size\n          const angle=host.querySelector('input[type=range]')\n          const rotate=measure('rotation3d',()=>{\n            angle.value='90'\n            // Changing view invokes the same synchronous draw at the new angle;\n            // this measures rendering, not the scheduling latency of rAF.\n            host.querySelector('select').onchange()\n            return measureSvg(host.querySelector('svg'))\n          })\n          host.replaceChildren()\n          const elevations=measure('elevations',()=>{\n            drawElevations(host,plan,room)\n            return [...host.querySelectorAll('svg')].reduce((n,svg)=>n+measureSvg(svg),0)\n          })\n          const elevationCount=host.querySelectorAll('svg').length\n          const backup=measure('backupValidate',()=>{\n            const restored=checkPlanBackup(JSON.parse(JSON.stringify(makePlanBackup(p))))\n            return restored.albums.length\n          })\n          const metrics=[diagnostic,layout,scene,whole,rotate,elevations,backup]\n          return {times:Object.fromEntries(metrics.map(m=>[m.name,m.ms])),problems,floors,models,elevationCount,\n            backupRevisions:backup.value,layoutNodes:layout.value,wholeNodes:whole.value}\n        }finally{host.remove()}\n      })()"))
+    }
+    const roomCount=spec.cols*spec.rows
+    for(const result of samples){
+      assert.equal(result.problems,0)
+      assert.equal(result.floors,roomCount)
+      assert.equal(result.models,roomCount*4)
+      assert.equal(result.elevationCount,4)
+      assert.equal(result.backupRevisions,spec.revisions)
+      assert.ok(result.layoutNodes>roomCount && result.wholeNodes>roomCount)
+      assert.ok(Object.values(result.times).every(n=>Number.isFinite(n)&&n>=0))
+    }
+    // Server's existing limits: 8,000,000 JSON string code units per record
+    // request and 32 MiB for a backup import. Keep exact units in the report.
+    assert.ok(serialized.length<=8e6,'Synthetic project exceeds current record limit')
+    assert.ok(backupBytes<=32*1024*1024,'Synthetic backup exceeds import limit')
+    const writeStart=performance.now()
+    const saved=await perfWrite(body)
+    const writeMs=performance.now()-writeStart
+    assert.equal(saved.version,1)
+    const readStart=performance.now()
+    const restored=await api(perfAccount,'work/record?id='+encodeURIComponent(recordId))
+    const readMs=performance.now()-readStart
+    assert.equal(restored.version,1)
+    assert.deepEqual(restored.data,fixture)
+    const stored=perfBlob(recordId)
+    assert.equal(stored.version,1)
+    const blobPath=join(folder,'.local','bucket',stored.blob)
+    const blobBytes=readFileSync(blobPath).length
+    const metadataBytes=readFileSync(blobPath+'.meta.json').length
+    assert.equal(blobBytes,projectBytes)
+    const deleted=await perfWrite({id:recordId,version:1,data:null})
+    assert.equal(deleted.version,2)
+    assert.equal(perfBlob(recordId).blob,null)
+    assert.throws(()=>readFileSync(blobPath),{code:'ENOENT'})
+    assert.throws(()=>readFileSync(blobPath+'.meta.json'),{code:'ENOENT'})
+    const times=Object.fromEntries(Object.keys(samples[0].times).map(key=>{
+      const values=samples.map(s=>s.times[key])
+      return [key,{samples:values.map(perfMs),median:perfMs(perfMedian(values)),max:perfMs(Math.max(...values))}]
+    }))
+    const result={rooms:roomCount,fixtures:plan.fixtures.length,openings:plan.openings.length,revisions:spec.revisions,
+      projectBytes,backupBytes,requestBytes:Buffer.byteLength(serialized),requestCodeUnits:serialized.length,
+      localBucketBlobBytes:blobBytes,localBucketMetadataBytes:metadataBytes,deletedBlob:true,
+      layoutNodes:samples[0].layoutNodes,wholeNodes:samples[0].wholeNodes,times,localApiMs:{write:perfMs(writeMs),read:perfMs(readMs)},
+      overSoftBudget:Object.keys(times).filter(key=>times[key].median>perfReport.softBudgetMs)}
+    perfReport.cases.push(result)
+    console.log('LOAD '+JSON.stringify(result))
+    writeFileSync(join(folder,'stage7-load.json'),JSON.stringify(perfReport,null,2))
+    await ev('delete globalThis.stage7PerfProject')
+  }
+}finally{
+  await ev('delete globalThis.stage7PerfProject').catch(()=>{})
+  await call('Emulation.setDeviceMetricsOverride',{width:360,height:780,deviceScaleFactor:1,mobile:true})
+}
+console.log('PASS stage 7 load matrix: 6/20/60 rooms, backup, exact storage bytes and cleanup')
+
 assert.deepEqual(errors,[])
 console.log('PASS mobile master, opt-out='+optOut+', outsider 403, revision only')
 if(preview){
