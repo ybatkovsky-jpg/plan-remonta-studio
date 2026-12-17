@@ -7,7 +7,7 @@ function svgNode(){
   return {children:[],attrs:{},setAttribute(k,v){this.attrs[k]=v},getAttribute(k){return this.attrs[k]},
     removeAttribute(k){delete this.attrs[k]},append(el){this.children.push(el)},replaceChildren(){this.children=[]}}
 }
-const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
+const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan','sheet-export']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
   '\n;({sheetLayoutDiagnostics,layoutDiagnosticTarget,sheetDoorConflicts,sheetFootprintInside,sheetFixtureBoundaryIssues,sheetFixtureCollisions,sheetCollisionIds,previewDoorFixtureHit,previewDoorFixtureConflict,previewDoorLeafObstacle,previewDoorSweepHit,previewSceneLeaves,previewPortalClip,previewDoorPortals,previewDoorPassage,previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
@@ -1637,4 +1637,173 @@ test('3D в рабочих листах использует общую диаг
   assert.ok(!nodes.some(n=>n.attrs?.['aria-label']==='Выход габаритов за границы помещения'))
   assert.ok(nodes.some(n=>n.attrs?.['data-3d-conflict']==='a'))
   assert.equal(nodes.find(n=>n.attrs?.['data-door-toggle']==='window').attrs['aria-pressed'],'true')
+})
+
+ // Independent dimensional oracle: two 4 x 3 m rooms, 200 mm walls,
+ // centred except for the modified left wall of the second revision.
+function stage6AcceptancePlans(){
+  const a=twoRoomDoorPlan()
+  a.openings[0].id='door'
+  a.openings.push({id:'window',from:'n2',to:'n3',offset:2,w:1.2,h:1.3,sill:1,kind:'window',inside:1,swing:1})
+  a.wallWidths={'n0|n1':200,'n1|n2':200,'n2|n3':200,'n0|n3':200,'ha|n0':200,'ha|hb':200,'hb|n1':200}
+  a.rooms[0].finishColors={walls:'#aabbcc',floor:'#ddeeff'}
+  a.rooms[0].finishTextures={floor:'wood'}
+  a.fixtures=[
+    collisionFixture({id:'table',dx:1.2,dy:1.5,w:1,d:.6,height:.75,angle:90}),
+    collisionFixture({id:'bath',room:'hall',from:'n0',dx:3,dy:-2,sheet:'water',name:'Ванна',w:1.2,d:.6,height:.6,angle:0}),
+    {id:'socket',room:'room',from:'n1',to:'n0',offset:.7,sheet:'power',name:'Розетка',w:.12,d:.1,height:.3,angle:0,group:''},
+    {id:'light',room:'room',from:'n0',to:null,dx:2,dy:2,sheet:'power',name:'Светильник',w:.3,d:.3,height:2.5,angle:0,group:''}
+  ]
+  const b=structuredClone(a)
+  b.rooms[0].height=3
+  b.rooms[0].finishColors={walls:'#ccaa88',floor:'#eadac8'}
+  b.rooms[0].finishTextures={floor:'tile'}
+  b.wallWidths['n0|n3']=400
+  b.wallSides={'n0|n3':'n3'}
+  Object.assign(b.openings[0],{from:'n1',to:'n0',offset:1,w:1,h:2.2})
+  Object.assign(b.openings[1],{offset:1.5,w:1,h:1.4,sill:.8})
+  Object.assign(b.fixtures[0],{dx:1.4,dy:1.8,w:1.2,d:.8,height:.8,angle:0})
+  b.fixtures[2].offset=.5
+  b.fixtures[3].height=2.7
+  b.rooms.forEach(r=>r.points.reverse())
+  return [a,b]
+}
+function stage6AcceptanceDOM(){
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      hasAttribute(k){return Object.hasOwn(this.attrs,k)},removeAttribute(k){delete this.attrs[k]},
+      append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},
+      add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},get lastElementChild(){return {remove:()=>this.children.pop()}},
+      querySelectorAll(tag){return descendants(this).filter(n=>n!==this&&n.tag===tag)},
+      querySelector(tag){return this.querySelectorAll(tag)[0]||null},
+      createTHead(){const el=element('thead');this.append(el);return el},
+      createTBody(){const el=element('tbody');this.append(el);return el},
+      insertRow(){const el=element('tr');this.append(el);return el},
+      insertCell(){const el=element('td');this.append(el);return el}}
+  }
+  const descendants=node=>[node,...(node?.children||[]).flatMap(descendants)]
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const printDoc={...doc,head:element('head'),body:element('body'),documentElement:{}}
+  const tab={document:printDoc,print(){}}
+  const api=runInNewContext(modelSource+'\n;({drawWorkSheet,drawElevations,drawSheet3D,room3DGeometry,fixtureModelFaces,sheetMetrics,sheetPosition,fixtureLightFace,compactSheetPlan,makePlanBackup,checkPlanBackup,printSheetAlbum,plannerCheckOpenings,plannerCheckRoomOverlap})',
+    {document:doc,Option,structuredClone,window:{open:()=>tab}})
+  return {api,element,descendants,printDoc}
+}
+test('приёмка 6: независимые размеры двух ревизий совпадают на 2D, в геометрии 3D и размерных развёртках',()=>{
+  const {api,element,descendants}=stage6AcceptanceDOM()
+  const plans=stage6AcceptancePlans()
+  const mm=n=>Math.round(Number(n)*1000)
+  const bounds=points=>[Math.min(...points.map(p=>p.x)),Math.max(...points.map(p=>p.x)),Math.min(...points.map(p=>p.y)),Math.max(...points.map(p=>p.y))].map(mm)
+  const expected=[
+    {floor:[100,3900,100,2900],area:10.64,door:[1550,2450,0,2100],window:[800,2000,1000,2300],socket:[3300,300],table:[900,1500,1000,2000,750]},
+    {floor:[400,3900,100,2900],area:9.8,door:[2000,3000,0,2200],window:[1500,2500,800,2200],socket:[3500,300],table:[800,2000,1400,2200,800]}
+  ]
+  for(const [i,plan] of plans.entries()){
+    const e=expected[i],room=plan.rooms[0],original=JSON.stringify(plan)
+    api.plannerCheckOpenings(plan.rooms,plan.openings,plan);api.plannerCheckRoomOverlap(plan)
+    const layout=element('svg'),furniture=element('svg'),power=element('svg')
+    api.drawWorkSheet(layout,plan,plan,'layout')
+    api.drawWorkSheet(furniture,plan,plan,'furniture')
+    api.drawWorkSheet(power,plan,plan,'power')
+    const geom=api.room3DGeometry(plan,room)
+    assert.deepEqual(bounds(geom.ring),e.floor)
+    assert.equal(api.sheetMetrics(plan,room).floor,e.area)
+    assert.ok(descendants(layout).some(n=>n.textContent===e.area+' м²'))
+    const stage=element('section');api.drawElevations(stage,plan,room)
+    const elevation=descendants(stage)
+    const openings=descendants(layout).filter(n=>n.tag==='g'&&n.children.some(c=>c.tag==='rect'&&c.attrs.fill==='white'))
+    assert.equal(openings.length,2)
+    for(const [j,id] of ['door','window'].entries()){
+      const target=e[id],g=openings[j],rect=g.children.find(n=>n.tag==='rect')
+      const m=g.attrs.transform.match(/^translate\(([^ ]+) ([^)]+)\) rotate\(([^)]+)\) translate\(([^ ]+) ([^)]+)\)$/)
+      assert.ok(m)
+      const direction=Math.cos(Number(m[3])*Math.PI/180),x=Number(m[1])+direction*Number(m[4])
+      assert.deepEqual([mm(x),mm(x+direction*Number(rect.attrs.width))].sort((a,b)=>a-b),target.slice(0,2))
+      const panel=geom.panels.find(p=>p.cuts.some(c=>c.id===id)),cut=panel.cuts.find(c=>c.id===id)
+      const sign=Math.sign(panel.end.x-panel.start.x)
+      assert.deepEqual([mm(panel.start.x+sign*cut.start),mm(panel.start.x+sign*cut.end)].sort((a,b)=>a-b),target.slice(0,2))
+      assert.deepEqual([mm(cut.sill),mm(cut.head)],target.slice(2))
+      const el=elevation.find(n=>n.attrs?.['data-elevation-opening']===id)
+      assert.ok(el)
+      assert.deepEqual([mm(el.attrs.x),mm(Number(el.attrs.x)+Number(el.attrs.width)),mm(room.height-Number(el.attrs.y)-Number(el.attrs.height)),mm(room.height-Number(el.attrs.y))],target)
+    }
+    const other=api.room3DGeometry(plan,plan.rooms[1]),p=other.panels.find(p=>p.cuts.some(c=>c.id==='door')),cut=p.cuts.find(c=>c.id==='door')
+    assert.deepEqual([mm(p.start.x+Math.sign(p.end.x-p.start.x)*cut.start),mm(p.start.x+Math.sign(p.end.x-p.start.x)*cut.end)].sort((a,b)=>a-b),e.door.slice(0,2))
+    assert.equal(mm(p.start.y),-100)
+    const item=plan.fixtures[0],table=descendants(furniture).find(n=>n.attrs?.['data-fixture']==='table')
+    assert.equal(table.attrs.transform,'translate('+item.dx+' '+item.dy+') rotate('+item.angle+')')
+    const vertices=api.fixtureModelFaces(item,api.sheetPosition(plan,item)).flatMap(p=>p.points)
+    assert.deepEqual([...bounds(vertices.map(([x,y])=>({x,y}))),mm(Math.max(...vertices.map(p=>p[2])))],e.table)
+    const socket=descendants(power).find(n=>n.attrs?.['data-fixture']==='socket')
+    assert.match(socket.attrs.transform,new RegExp('^translate\\('+e.socket[0]/1000+' 0\\)'))
+    const mount=elevation.find(n=>n.attrs?.['data-elevation-fixture']==='socket')
+    assert.deepEqual([mm(mount.attrs.cx),mm(room.height-Number(mount.attrs.cy))],e.socket)
+    const light=api.fixtureLightFace(plan,plan.fixtures[3])
+    assert.ok(light.points.every(p=>mm(p[2])===(i?2700:2500)))
+    const wall=elevation.find(n=>Object.hasOwn(n.attrs||{},'data-elevation-face'))
+    assert.equal(wall.attrs.fill,room.finishColors.walls)
+    const scene=element('section');api.drawSheet3D(scene,plan,'room',false)
+    const nodes=descendants(scene),svg=nodes.find(n=>n.tag==='svg')
+    const floor=svg.children.find(n=>n.attrs['data-3d-floor']==='room')
+    assert.equal(floor.attrs['data-3d-texture'],i?'tile':'wood')
+    const rad=35*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
+    const projected=[[e.floor[0],e.floor[2]],[e.floor[1],e.floor[2]],[e.floor[1],e.floor[3]],[e.floor[0],e.floor[3]]].map(([x,y])=>[Math.round(x*cos-y*sin),Math.round((x*sin+y*cos)*.52)].join(',')).sort()
+    assert.deepEqual(floor.attrs.points.split(' ').map(p=>p.split(',').map(mm).join(',')).sort(),projected)
+    assert.ok(svg.children.some(n=>n.attrs['data-3d-fixture']==='table'))
+    assert.ok(svg.children.some(n=>n.attrs['data-3d-light']==='light'))
+    const view=nodes.find(n=>n.tag==='select')
+    view.value='apartment';view.onchange()
+    assert.deepEqual(svg.children.filter(n=>n.attrs['data-3d-floor']).map(n=>n.attrs['data-3d-floor']).sort(),['hall','room'])
+    view.value='inside';view.onchange()
+    assert.ok(svg.children.filter(n=>n.tag==='polygon').length>0)
+    assert.equal(JSON.stringify(plan),original)
+  }
+})
+test('приёмка 6: черновик и архив A/B/A дают свои 2D, 3D и выбранные развёртки в печатном альбоме',()=>{
+  const {api,element,descendants,printDoc}=stage6AcceptanceDOM()
+  const [a,b]=stage6AcceptancePlans(),snapshot=api.compactSheetPlan(a)
+  const archive={id:'rev_a',title:'Ревизия A',date:'2026-12-01T10:00:00Z',plan:snapshot,base:api.compactSheetPlan(a)}
+  const restored=api.checkPlanBackup(JSON.parse(JSON.stringify(api.makePlanBackup({name:'Контрольная квартира',apartmentPlan:b,issuedAlbums:[archive]}))))
+  const prior=JSON.stringify(restored.albums[0].plan)
+  const digest=plan=>{
+    const room=plan.rooms[0],svg=element('svg'),elev=element('section'),scene=element('section')
+    api.drawWorkSheet(svg,plan,plan,'furniture')
+    api.drawElevations(elev,plan,room,new Set(['n0|n1']))
+    api.drawSheet3D(scene,plan,'room',false)
+    const nodes=descendants(scene),floor=nodes.find(n=>n.attrs?.['data-3d-floor']==='room')
+    // SVG identifiers are deliberately unique per scene. Resolve the actual
+    // pattern and compare its content rather than comparing the generated ID.
+    const match=floor.attrs.fill.match(/^url\(#(.+)\)$/)
+    assert.ok(match)
+    const pattern=nodes.find(n=>n.tag==='pattern'&&n.attrs.id===match[1])
+    assert.ok(pattern)
+    const {id,...patternAttrs}=pattern.attrs
+    const {fill,...floorAttrs}=floor.attrs
+    return JSON.stringify({
+      fixture:descendants(svg).find(n=>n.attrs?.['data-fixture']==='table').attrs.transform,
+      door:descendants(elev).find(n=>n.attrs?.['data-elevation-opening']==='door').attrs,
+      floor:floorAttrs,pattern:patternAttrs,patternContent:pattern.children.map(n=>[n.tag,n.attrs]),
+      model:nodes.filter(n=>n.attrs?.['data-3d-fixture']==='table').map(n=>n.attrs.points)
+    })
+  }
+  const old=digest(restored.albums[0].plan),current=digest(restored.active.plan)
+  assert.notEqual(old,current)
+  assert.equal(digest(restored.albums[0].plan),old)
+  for(const [plan,revision,width] of [[restored.albums[0].plan,'Ревизия A',.9],[restored.active.plan,'Черновик B',1]]){
+    printDoc.body.replaceChildren();printDoc.head.replaceChildren()
+    api.printSheetAlbum('Контрольная квартира',revision,'2026-12-01T10:00:00Z',plan,plan,[],['elevation'],0,new Map([['room',new Set(['n0|n1'])]]))
+    const nodes=descendants(printDoc.body)
+    assert.equal(nodes.filter(n=>n.tag==='figure').length,1)
+    assert.ok(nodes.some(n=>n.tag==='p'&&n.textContent.includes(revision)))
+    const door=nodes.find(n=>n.attrs?.['data-elevation-opening']==='door')
+    assert.ok(door)
+    assert.ok(Math.abs(Number(door.attrs.width)-width)<1e-8)
+    assert.ok(!nodes.some(n=>n.attrs?.['data-elevation-opening']==='window'))
+    assert.ok(nodes.some(n=>n.attrs?.['data-elevation-fixture']==='socket'))
+  }
+  assert.equal(JSON.stringify(restored.albums[0].plan),prior)
+  assert.equal(digest(restored.albums[0].plan),old)
 })
