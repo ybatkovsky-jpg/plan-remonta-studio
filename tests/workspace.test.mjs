@@ -512,3 +512,93 @@ async function checkLegacyUpgrade(firstPendingMigration){
     assert.deepEqual([card.rating,card.reviews,card.reviewsList[0].text],[9,1,'Всё по обмерам'])
   } finally { db.close() }
 }
+
+test('этап 7: закрытые материалы ревизии не попадают в карточки других мастеров; известный ключ не даёт доступ',async()=>{
+  const {env,call}=setup(),a=api(env)
+  for(const maker of ['m','candidate'])await a.profile(maker,profileData())
+  await a.publish('customer',requestData({title:'Контроль передачи'}))
+  const id=(await board(a,'m')).available[0].id
+  const candidateOpen=(await board(a,'candidate')).available.find(row=>row.id===id)
+  assert.ok(candidateOpen)
+  const data='data:image/jpeg;base64,/9j/AAAA'
+  const read=(user,key,album=false)=>call('work/'+(album?'plan-album':'plan')+'?request='+id+(key?'&revision='+key:''),user)
+  for(const maker of ['m','candidate']){
+    assert.equal((await read(maker)).status,403)
+    assert.equal((await read(maker,null,true)).status,403)
+    await a.offer(maker,offerData({request:id}))
+  }
+  assert.equal((await call('work/plan','customer',{request:id,data})).status,403)
+  await expect(await call('board/event','candidate',{request:id,kind:'question',note:'Вопрос до назначения'}),200)
+  await a.accept('customer',{request:id,offer:(await board(a,'m')).sent[0].offer_id})
+  const privateTitle='PRIVATE_REVISION_STAGE7',privateLegend='PRIVATE_MEASUREMENTS_STAGE7'
+  async function share(number,previousRevision){
+    const form=new FormData()
+    for(const [key,value] of Object.entries({request:id,data,revisionTitle:privateTitle+'_'+number,fixtureLegend:privateLegend+'_'+number}))form.set(key,value)
+    if(previousRevision)form.set('previousRevision',previousRevision)
+    form.set('album',new Blob(['%PDF-private-stage7-'+number]),'private-stage7.pdf')
+    return worker.fetch(new Request(origin+'/api/work/plan',{method:'POST',headers:{Origin:origin,'oai-authenticated-user-id':'customer'},body:form}),env)
+  }
+  const pin=key=>call('board/event','m',{request:id,kind:'pin',map:'actual',revisionKey:key,room:'Кухня',x:.3,y:.8,note:'PRIVATE_PIN_STAGE7'})
+  assert.equal((await share(1)).status,200)
+  const first=await (await read('m')).json()
+  assert.equal((await pin(first.revisionKey)).status,200)
+  assert.equal((await share(2,first.revisionKey)).status,200)
+  const second=await (await read('m')).json()
+  const keys=[first.revisionKey,second.revisionKey]
+  assert.notEqual(keys[0],keys[1])
+  assert.equal(second.history.length,2)
+  // A losing bidder still has a sent offer and a discussion, but neither
+  // public card nor discussion may contain a private plan or another peer's pin.
+  const assertNoLeak=async()=>{
+    const view=await board(a,'candidate')
+    assert.ok(view.sent.some(row=>row.id===id))
+    assert.ok(view.discussed.some(row=>row.id===id))
+    const json=JSON.stringify(view)
+    for(const value of [privateTitle,privateLegend,'private-stage7.pdf','PRIVATE_PIN_STAGE7',data,...keys])
+      assert.ok(!json.includes(value),'private value leaked to losing bidder: '+value)
+  }
+  await assertNoLeak()
+  const assertDenied=async(user,status)=>{
+    for(const key of [null,...keys])for(const album of [false,true]){
+      const response=await read(user,key,album)
+      assert.equal(response.status,status)
+      assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+      const body=await response.text()
+      for(const value of [privateTitle,privateLegend,data,...keys])assert.ok(!body.includes(value))
+    }
+  }
+  await assertDenied('candidate',403)
+  await assertDenied('stranger',403)
+  await assertDenied(null,401)
+  const assertShared=async(user)=>{
+    for(const [i,key] of keys.entries()){
+      const response=await read(user,key)
+      assert.equal(response.status,200)
+      assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+      const plan=await response.json()
+      assert.equal(plan.revisionKey,key)
+      assert.equal(plan.revisionTitle,privateTitle+'_'+(i+1))
+      assert.equal(plan.fixtureLegend,privateLegend+'_'+(i+1))
+      const pdf=await read(user,key,true)
+      assert.equal(pdf.status,200)
+      assert.equal(pdf.headers.get('Cache-Control'),'private, no-store')
+      assert.equal(pdf.headers.get('X-Content-Type-Options'),'nosniff')
+      assert.equal(await pdf.text(),'%PDF-private-stage7-'+(i+1))
+    }
+  }
+  await assertShared('m')
+  const toggle=(shared,version)=>call('work/plan-access','customer',{request:id,revisionKey:second.revisionKey,shared,version})
+  assert.equal((await toggle(false,0)).status,200)
+  await assertDenied('m',403)
+  await assertDenied('candidate',403)
+  assert.equal((await pin(second.revisionKey)).status,403)
+  await assertShared('customer')
+  const retained=(await board(a,'customer')).events.filter(e=>e.request_id===id&&e.kind==='pin')
+  assert.equal(retained.length,1)
+  assert.equal(retained[0].extra.revisionKey,first.revisionKey)
+  assert.equal((await toggle(true,1)).status,200)
+  await assertShared('m')
+  assert.equal((await pin(second.revisionKey)).status,200)
+  await assertNoLeak()
+  await assertDenied('candidate',403)
+})
