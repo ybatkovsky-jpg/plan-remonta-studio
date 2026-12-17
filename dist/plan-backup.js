@@ -61,7 +61,7 @@ function checkPlanBackup(data) {
       const b=m.areaBox
       ensure(id(b.from)&&num(b.dx,-1e5,1e5)&&num(b.dy,-1e5,1e5)&&num(b.w,.000001,1e5)&&num(b.d,.000001,1e5)&&['floor','ceiling'].includes(m.surface))
     }
-    for(const m of plan.materials||[])ensure(id(m.id)&&id(m.room)&&text(m.name,80)&&Object.hasOwn(sheetSurfaces,m.surface)&&[m.waste,m.zone,m.price].every(n=>num(n,0,1e12))&&[m.usage,m.pack].every(n=>num(n,Number.MIN_VALUE,1e12)))
+    for(const m of plan.materials||[])ensure(id(m.id)&&id(m.room)&&text(m.name,80)&&Object.hasOwn(sheetSurfaces,m.surface)&&(m.unit==null||materialUnits.includes(m.unit))&&[m.waste,m.zone,m.price].every(n=>num(n,0,1e12))&&[m.usage,m.pack].every(n=>num(n,Number.MIN_VALUE,1e12)))
   }
   ensure(data?.format==='remont.floorplan'&&data.version===1&&list(data.alternatives,100)&&list(data.albums,500))
   for(const v of [data.active,...data.alternatives]){ensure(id(v?.id)&&text(v.name)&&v.name.trim());check(v.plan);if(v.plan.surveyReference)check(v.plan.surveyReference)}

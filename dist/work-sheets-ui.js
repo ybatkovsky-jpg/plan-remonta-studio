@@ -105,10 +105,10 @@ function materialComparisonTables(previousPlan,currentPlan,previousTitle,current
   const lines=[]
   for(const id of new Set([...prior.keys(),...next.keys()])){
     const old=prior.get(id), current=next.get(id), item=current||old
-    if(old && current && ['name','label','surface','qty','usage','waste','pack','packs','price','sum','issue']
+    if(old && current && ['name','label','surface','qty','usage','waste','pack','packs','price','sum','issue','unit']
       .every(key=>old[key]===current[key]))continue
-    const unit=['baseboard','threshold'].includes(item.surface)?'м':'м²'
-    const inputs=[['usage','расход'],['waste','запас'],['pack','размер упаковки']]
+    const unit=materialBasisUnit(item.surface)+' / '+(old && current && materialUnit(old)!==materialUnit(current)?(materialUnit(old)||'не задана')+' → '+(materialUnit(current)||'не задана'):(materialUnit(item)||'не задана'))
+    const inputs=[['usage','расход'],['waste','запас'],['pack','размер упаковки'],['unit','единица материала']]
     const changedInputs=old && current?inputs.filter(([key])=>old[key]!==current[key]).map(([,label])=>label):[]
     const status=typeof id==='symbol'?'Повторяющийся ID':!old?'Добавлено':!current?'Убрано':
       current.issue?'Требуется привязка':old.issue?'Привязка восстановлена':
@@ -120,7 +120,7 @@ function materialComparisonTables(previousPlan,currentPlan,previousTitle,current
   }
   if(!lines.length)return [totals]
   return [totals,{name:'Изменения в материалах',
-    headers:['Статус','Помещение','Поверхность','Материал','Ед.','Объём был','Объём стал','Упак. было',
+    headers:['Статус','Помещение','Поверхность','Материал','Ед. объёма / материала','Объём был','Объём стал','Упак. было',
       'Упак. стало','Цена была, ₽','Цена стала, ₽','Сумма была, ₽','Сумма стала, ₽','Разница, ₽'],rows:lines}]
 }
 
@@ -207,8 +207,8 @@ function workDataTables(plan, workRows, rateVersion) {
     workRows===null
       ? {name:'Работы',headers:['Статус'],rows:[['Для этой ревизии смета работ не была сохранена.']]}
       : {name:'Работы',headers:['Вид работ','Помещение','Операция','Ед.','Объём','Ставка, ₽','Сумма, ₽','Источник объёма'],rows:workRows},
-    {name:'Материалы',headers:['Помещение','Поверхность','Материал','Объём','Расход на ед.','Запас, %','В упаковке','Упаковок','Цена упаковки, ₽','Сумма, ₽'],
-      rows:materials.map(m=>[m.label,sheetSurfaces[m.surface],m.name,m.qty,m.usage,m.waste,m.pack,m.packs,m.price,m.sum])},
+    {name:'Материалы',headers:['Помещение','Поверхность','Материал','Объём','Расход на ед.','Запас, %','В упаковке','Упаковок','Цена упаковки, ₽','Сумма, ₽','Ед. объёма','Ед. материала'],
+      rows:materials.map(m=>[m.label,sheetSurfaces[m.surface],m.name,m.qty,m.usage,m.waste,m.pack,m.packs,m.price,m.sum,materialBasisUnit(m.surface),materialUnit(m)||'Не задана'])},
     {name:'Итоги',headers:['Показатель','Значение'],rows:[
       ['Работы с указанной ценой, ₽',workRows===null?null:rnd(workRows.reduce((n,r)=>n+(r[6]||0),0))],
       ['Строк работ без суммы',workRows===null?null:workRows.filter(r=>r[6]==null).length],
@@ -391,6 +391,7 @@ function openWorkSheets() {
     doorField.parentElement.hidden=true
     const name=control('Материал','text',item?.name||'',{maxLength:80})
     const zone=control('Объём зоны (пусто — вся поверхность)','number',needsZone?'':item?.zone||'',{min:'0.001',step:'any'})
+    const unit=choice('Единица материала',[['','Не задана'],...materialUnits.map(v=>[v,v])],materialUnit(item))
     const usage=control('Расход материала на м² или м','number',item?.usage??1,{min:'0.001',step:'any'})
     const waste=control('Запас, %','number',item?.waste??0,{min:'0',step:'any'})
     const pack=control('Количество в упаковке','number',item?.pack??1,{min:'0.001',step:'any'})
@@ -445,7 +446,7 @@ function openWorkSheets() {
       if(!name.value.trim()||!values.every(Number.isFinite)||!(values[0]>0&&values[1]>=0&&values[2]>0&&values[3]>=0)||
           (!threshold && !(area>=0&&area<=sheetMetrics(plan,room())[surface.value])))throw Error('Проверьте название, нормы, объём зоны и цену.')
       const updated={id:item?.id||uid(),room:roomId,surface:surface.value,name:name.value.trim(),
-        zone:area,areaBox,...(threshold?{opening:doorField.value}:{}),usage:values[0],waste:values[1],pack:values[2],price:values[3]}
+        zone:area,areaBox,...(threshold?{opening:doorField.value}:{}),...(unit.value?{unit:unit.value}:{}),usage:values[0],waste:values[1],pack:values[2],price:values[3]}
       if(item)plan.materials=plan.materials.map(m=>m===item?updated:m)
       else plan.materials.push(updated)
       selected=''
@@ -583,7 +584,7 @@ function openWorkSheets() {
     if(sheet==='finish'){
       if(!archive) finishFields(svg)
       const rows=materialLines(source()).filter(m=>m.room===roomId)
-      if(rows.length)stage.append(sheetTable(['Поверхность','Материал','Объём','Упаковок','Сумма, ₽'],rows.map(m=>[sheetSurfaces[m.surface],m.name,m.issue?'Требуется привязка':m.qty,m.packs,m.sum])))
+      if(rows.length)stage.append(sheetTable(['Поверхность','Материал','Объём','Ед. объёма','Ед. материала','Упаковок','Сумма, ₽'],rows.map(m=>[sheetSurfaces[m.surface],m.name,m.issue?'Требуется привязка':m.qty,materialBasisUnit(m.surface),materialUnit(m)||'Не задана',m.packs,m.sum])))
     }
     if(!sheetCatalog[sheet])return
     const items=(source().fixtures||[]).filter(v=>v.sheet===sheet)

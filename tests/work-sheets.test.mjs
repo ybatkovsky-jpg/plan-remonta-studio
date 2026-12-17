@@ -637,3 +637,21 @@ test('сравнение материалов учитывает упаковк�
   assert.equal(changed.rows[0][0],'Требуется привязка')
   assert.equal(changed.rows[0].at(-1),-7200)
 })
+
+
+test('ведомость различает единицу площади и единицу материала, старые планы не меняют сумму',()=>{
+  const plan=survey()
+  const row={id:'mix',room:'room',surface:'floor',name:'Смесь',zone:0,usage:2,waste:10,pack:25,price:500}
+  plan.materials=[row]
+  const table=()=>model.workDataTables(plan,[]).find(t=>t.name==='Материалы')
+  assert.deepEqual(Array.from(table().rows[0].slice(-2)),['м²','Не задана'])
+  assert.equal(table().rows[0][9],1000)
+  plan.materials=[{...row,unit:'кг'}]
+  assert.deepEqual(Array.from(table().rows[0].slice(-2)),['м²','кг'])
+  assert.equal(table().rows[0][9],1000)
+  const previous=survey();previous.materials=[row]
+  const [,changes]=model.materialComparisonTables(previous,plan,'До','После')
+  assert.match(changes.rows[0][0],/единица материала/)
+  assert.equal(changes.rows[0][4],'м² / не задана → кг')
+  assert.equal(changes.rows[0].at(-1),0)
+})

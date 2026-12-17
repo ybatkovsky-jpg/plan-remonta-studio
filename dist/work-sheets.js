@@ -13,6 +13,9 @@ const sheetCatalog = {
   water: [...plumbingFixtures, ['Холодная вода', 0.12, 0.12, 0.5], ['Горячая вода', 0.12, 0.12, 0.5], ['Канализация', 0.16, 0.16, 0.3]],
 }
 const sheetSurfaces = { floor: 'Пол', walls: 'Стены', ceiling: 'Потолок', baseboard: 'Плинтус', threshold:'Порог' }
+const materialUnits=['кг','г','л','м³','м²','м','шт.','компл.']
+function materialBasisUnit(surface){return ['baseboard','threshold'].includes(surface)?'м':'м²'}
+function materialUnit(item){return materialUnits.includes(item?.unit)?item.unit:''}
 const roomColorDefaults={floor:'#d5c6a9',walls:'#e4e6dc',ceiling:'#f3f1e9'}
 function roomSurfaceColor(room,surface,fallback=roomColorDefaults[surface]){
   const color=room.finishColors?.[surface]
