@@ -242,6 +242,48 @@ function previewZoomBox(box,percent){
   const [x,y,w,h]=box, width=w/zoom,height=h/zoom
   return [x+(w-width)/2,y+(h-height)/2,width,height]
 }
+// Camera movement is local to the view, never part of a plan or revision.
+function cameraPointSegmentDistance(p,a,b){
+  const dx=b.x-a.x,dy=b.y-a.y,len=dx*dx+dy*dy
+  const t=len?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len)):0
+  return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)
+}
+function cameraClearance(point,ring){
+  return Math.min(...ring.map((a,i)=>cameraPointSegmentDistance(point,a,ring[(i+1)%ring.length])))
+}
+function previewCameraStart(ring){
+  const center=ring.reduce((p,a)=>({x:p.x+a.x/ring.length,y:p.y+a.y/ring.length}),{x:0,y:0})
+  if(sheetPointInside(center,ring)&&cameraClearance(center,ring)>1e-8)return center
+  const ys=[...new Set(ring.map(p=>p.y))].sort((a,b)=>a-b)
+  let best=null,clearance=0
+  for(let i=1;i<ys.length;i++){
+    const y=(ys[i-1]+ys[i])/2
+    const hits=ring.flatMap((p,j)=>{const q=ring[(j+1)%ring.length];return (p.y>y)!==(q.y>y)?[p.x+(y-p.y)*(q.x-p.x)/(q.y-p.y)]:[]}).sort((a,b)=>a-b)
+    for(let j=1;j<hits.length;j+=2){
+      const point={x:(hits[j-1]+hits[j])/2,y},distance=cameraClearance(point,ring)
+      if(distance>clearance&&sheetPointInside(point,ring)){best=point;clearance=distance}
+    }
+  }
+  return best
+}
+function previewCameraStep(ring,point,degrees,direction){
+  const vectors={forward:[0,1],back:[0,-1],left:[-1,0],right:[1,0]}
+  if(!point||!Number.isFinite(degrees)||!Object.hasOwn(vectors,direction)||!sheetPointInside(point,ring))return null
+  const [side,forward]=vectors[direction],rad=degrees*Math.PI/180
+  const next={x:point.x+.25*(side*Math.cos(rad)+forward*Math.sin(rad)),
+    y:point.y+.25*(-side*Math.sin(rad)+forward*Math.cos(rad))}
+  if(!sheetPointInside(next,ring))return null
+  const margin=Math.min(.05,cameraClearance(point,ring))
+  if(margin<=1e-8||cameraClearance(next,ring)+1e-9<margin)return null
+  // Endpoints alone do not suffice in concave rooms.
+  const cross=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
+  for(const [i,a] of ring.entries()){
+    const b=ring[(i+1)%ring.length]
+    if(cross(point,next,a)*cross(point,next,b)<0&&cross(a,b,point)*cross(a,b,next)<0)return null
+    if(Math.min(cameraPointSegmentDistance(a,point,next),cameraPointSegmentDistance(b,point,next))+1e-9<margin)return null
+  }
+  return next
+}
 function drawSheet3D(stage,plan,roomId,editable=false){
   const room=plan.rooms.find(r=>r.id===roomId)
   const label=document.createElement('label'),angle=document.createElement('input')
@@ -298,6 +340,34 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     if(fittedBox)svg.setAttribute('viewBox',previewZoomBox(fittedBox,zoom.value).join(' '))
   }
   const {ring,panels,doors}=room3DGeometry(plan,room)
+  const cameraStart=previewCameraStart(ring)
+  let camera=cameraStart
+  const movement=document.createElement('fieldset'),movementLegend=document.createElement('legend')
+  movementLegend.textContent='Перемещение внутри комнаты';movement.append(movementLegend)
+  const movementStatus=document.createElement('p');movementStatus.setAttribute('role','status')
+  const movementButtons=[]
+  function moveButton(label,fn){
+    const button=document.createElement('button');button.type='button';button.className='button';button.textContent=label
+    button.onclick=fn;movement.append(button);movementButtons.push(button)
+  }
+  function positionText(){
+    if(!camera)return 'Внутри контура нет доступной позиции камеры.'
+    return 'Смещение от начальной точки: X '+Math.round((camera.x-cameraStart.x)*100)+' см, Y '+Math.round((camera.y-cameraStart.y)*100)+' см.'
+  }
+  for(const [direction,label] of [['forward','Вперёд'],['back','Назад'],['left','Влево'],['right','Вправо']]){
+    moveButton(label,()=>{
+      if(view.value!=='inside'||!camera)return
+      const next=previewCameraStep(ring,camera,Number(angle.value),direction)
+      if(!next){movementStatus.textContent='Стена или граница помещения. '+positionText();return}
+      camera=next;movementStatus.textContent=positionText();draw()
+    })
+  }
+  moveButton('Вернуть камеру в начальную точку',()=>{
+    if(view.value!=='inside')return
+    camera=cameraStart;movementStatus.textContent=positionText();draw()
+  })
+  movementStatus.textContent=positionText();movement.append(movementStatus);stage.append(movement)
+  for(const button of movementButtons)button.disabled=!cameraStart
   const winding=plannerWinding(ring)
   const zones=sheetFinishZones(plan,room)
   const activeScene={room,ring,doors,zones}
@@ -333,20 +403,14 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     note.hidden=whole
     lightNote.textContent=(whole?'Для каждой комнаты используется её сохранённый режим.':'Освещение: '+previewLightModes[roomPreviewLight(room)].label+'.')+
       ' Цветовой предпросмотр, не светотехнический расчёт. Маркеры светильников показывают монтажные отметки. Текстуры условные, без масштаба укладки.'
-    let camera=ring.reduce((p,a)=>({x:p.x+a.x/ring.length,y:p.y+a.y/ring.length}),{x:0,y:0})
-    if(!sheetPointInside(camera,ring)){
-      // Midpoint of an interior scan-line interval also works for concave rooms.
-      const ys=[...new Set(ring.map(p=>p.y))].sort((a,b)=>a-b)
-      const y=(ys[0]+ys[1])/2
-      const hits=ring.flatMap((p,i)=>{const q=ring[(i+1)%ring.length];return (p.y>y)!==(q.y>y)?[p.x+(y-p.y)*(q.x-p.x)/(q.y-p.y)]:[]}).sort((a,b)=>a-b)
-      camera={x:(hits[0]+hits[1])/2,y}
-    }
+    movement.hidden=!interior
     const eye=Math.min(1.6,room.height*.65)
     function face(points,fill,detail={},sceneRoom=room){
       if(!detail.light)fill=previewLightColor(fill,roomPreviewLight(sceneRoom))
       const texture=detail.surface?roomPreviewTexture(sceneRoom,detail.surface):'solid'
       detail={...detail,texture}
       if(interior){
+        if(!camera)return
         const local=points.map(([x,y,z])=>[(x-camera.x)*cos-(y-camera.y)*sin,eye-z,(x-camera.x)*sin+(y-camera.y)*cos])
         const clipped=[]
         local.forEach((p,i)=>{

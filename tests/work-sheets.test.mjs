@@ -10,7 +10,7 @@ function svgNode(){
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
-  '\n;({roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -873,4 +873,66 @@ test('3D рисует встроенные текстуры поверхност
   const archiveIds=archiveNodes.filter(n=>n.tag==='pattern').map(n=>n.attrs.id)
   assert.ok(!descendants(stage).some(n=>n.tag==='pattern'&&archiveIds.includes(n.attrs.id)))
   assert.equal(JSON.stringify(plan),before)
+})
+
+test('камера перемещается относительно поворота и не пересекает стену или выемку вогнутого контура',()=>{
+  const ring=survey().rooms[0].points
+  const center=model.previewCameraStart(ring)
+  assert.deepEqual({...center},{x:2,y:1.5})
+  assert.deepEqual({...model.previewCameraStep(ring,center,0,'forward')},{x:2,y:1.75})
+  assert.deepEqual({...model.previewCameraStep(ring,center,90,'forward')},{x:2.25,y:1.5})
+  assert.deepEqual({...model.previewCameraStep(ring,center,0,'left')},{x:1.75,y:1.5})
+  assert.equal(model.previewCameraStep(ring,{x:3.9,y:1},0,'right'),null)
+  assert.equal(model.previewCameraStep(ring,{x:3.7,y:1},0,'right')?.x,3.95)
+  // Two valid endpoints separated by a narrow exterior notch.
+  const concave=[[0,0],[4,0],[4,4],[2.1,4],[2.1,1],[1.9,1],[1.9,4],[0,4]].map(([x,y])=>({x,y}))
+  for(const contour of [concave,concave.slice().reverse()]){
+    const initial=model.previewCameraStart(contour)
+    assert.ok(initial && model.sheetPointInside(initial,contour) && model.cameraClearance(initial,contour)>0,'initial position must be strictly inside')
+    assert.ok(model.sheetPointInside({x:1.875,y:2},contour),'start of crossing test')
+    assert.ok(model.sheetPointInside({x:2.125,y:2},contour),'end of crossing test')
+    assert.equal(model.previewCameraStep(contour,{x:1.875,y:2},0,'right'),null)
+  }
+  assert.equal(model.previewCameraStep(ring,center,NaN,'forward'),null)
+  assert.equal(model.previewCameraStep(ring,center,0,'invalid'),null)
+})
+test('перемещение камеры доступно только внутри, меняет проекцию и сбрасывается без изменения проекта',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},
+      get lastElementChild(){return {remove:()=>this.children.pop()}}
+    }
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const camera=runInNewContext(modelSource+'\n;({drawSheet3D})',{document:doc,Option,structuredClone})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  for(const editable of [true,false]){
+    const plan=survey(),original=JSON.stringify(plan),stage=element('section')
+    camera.drawSheet3D(stage,plan,'room',editable)
+    const nodes=descendants(stage),svg=nodes.find(n=>n.tag==='svg'),view=nodes.find(n=>n.tag==='select')
+    const movement=nodes.find(n=>n.tag==='fieldset'),forward=nodes.find(n=>n.textContent==='Вперёд')
+    const reset=nodes.find(n=>n.textContent==='Вернуть камеру в начальную точку')
+    const status=movement.children.find(n=>n.attrs.role==='status')
+    const points=()=>svg.children.filter(n=>n.tag==='polygon').map(n=>n.attrs.points)
+    assert.equal(movement.hidden,true)
+    const overview=points();forward.onclick();assert.deepEqual(points(),overview)
+    view.value='inside';view.onchange()
+    assert.equal(movement.hidden,false)
+    const initial=points(),box=svg.attrs.viewBox
+    forward.onclick()
+    assert.notDeepEqual(points(),initial);assert.equal(svg.attrs.viewBox,box)
+    const moved=points()
+    view.value='overview';view.onchange();view.value='inside';view.onchange()
+    assert.deepEqual(points(),moved)
+    for(let i=0;i<30;i++)forward.onclick()
+    assert.match(status.textContent,/Стена или граница/)
+    const stopped=points();forward.onclick();assert.deepEqual(points(),stopped)
+    reset.onclick();assert.deepEqual(points(),initial)
+    assert.match(status.textContent,/X 0 см, Y 0 см/)
+    assert.equal(JSON.stringify(plan),original)
+  }
 })
