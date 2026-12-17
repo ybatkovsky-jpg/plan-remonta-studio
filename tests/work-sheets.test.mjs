@@ -10,7 +10,7 @@ function svgNode(){
 const scripts=['geometry','planner','work-sheets','sheet-views','work-sheets-ui','plan-backup','shared-plan']
 const modelSource=scripts.map(name=>readFileSync(new URL('../dist/'+name+'.js',import.meta.url),'utf8')).join('\n')
 const model=runInNewContext(modelSource+
-  '\n;({previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
+  '\n;({previewCameraObstacles,previewObstacleHit,previewCameraFreeStart,previewEyeBounds,previewCameraValue,previewCameraLocal,previewCameraStart,previewCameraStep,cameraClearance,sheetPointInside,roomPreviewTexture,previewZoomBox,fixtureLightFace,roomPreviewLight,previewLightColor,procurementGroups,supplierSpecification,supplierTable,projectEstimateTable,materialComparisonTables,estimateComparisonTables,estimateComparison,compactSheetPlan,mergePlannerWall,sheetFinishZones,fixtureModelFaces,sheetPlacementIssues,plannerCheckRoomOverlap,polygonsOverlap,sharedMeasurementLines,plannerOpeningBounds,plannerFreeOpening,drawWorkSheet,drawingLegend,plannerNeighborPoints,wallPlacement,comparisonSegments,splitPlannerWall,sheetFixtureRows,room3DGeometry,changedEstimateRows,wallApertures, sheetMetrics, materialLines, locateSheetItem, sheetPosition, plannerCheckOpenings, checkPlanBackup,makePlanBackup, sameSheetWall,wallInventory,workDataTables})',
   {structuredClone,document:{createElementNS:svgNode,addEventListener(){}}})
 function survey(){
   const points=[[0,0],[4,0],[4,3],[0,3]].map(([x,y],i)=>({x,y,node:'n'+i}))
@@ -1006,5 +1006,85 @@ test('высота и наклон камеры работают только в
     reset.onclick();assert.deepEqual(points(),initial);assert.equal(svg.attrs.viewBox,box)
     assert.equal(height.value,'1.6');assert.equal(pitch.value,'0')
     assert.equal(JSON.stringify(plan),original)
+  }
+})
+
+test('коллизии камеры используют повернутые габариты и весь отрезок, включая касание и короткие препятствия',()=>{
+  const plan=survey()
+  const common={id:'f',room:'room',from:'n0',to:null,dx:2,dy:1.5,sheet:'furniture',name:'Стол',w:1.2,d:.2,height:.7,angle:90,group:''}
+  plan.fixtures=[common,{...common,id:'bath',sheet:'water',name:'Ванна',dx:1},
+    {...common,id:'socket',sheet:'power',name:'Розетка'},
+    {...common,id:'pipe',sheet:'water',name:'Холодная вода'},
+    {...common,id:'lost',from:'removed'},{...common,id:'other',room:'other'}]
+  const obstacles=model.previewCameraObstacles(plan,'room')
+  assert.deepEqual(Array.from(obstacles,o=>o.name),['Стол','Ванна'])
+  const [o]=obstacles
+  assert.ok(model.previewObstacleHit(o,{x:2,y:1},{x:2,y:1}))
+  assert.equal(model.previewObstacleHit(o,{x:2.4,y:1.5},{x:2.4,y:1.5}),false)
+  assert.ok(model.previewObstacleHit(o,{x:1.7,y:1.5},{x:2.3,y:1.5}))
+  assert.ok(model.previewObstacleHit(o,{x:2.15,y:1.5},{x:2.15,y:1.5}))
+  assert.equal(model.previewObstacleHit(o,{x:2.16,y:1.5},{x:2.16,y:1.5}),false)
+  const tiny={center:{x:1,y:1},cos:1,sin:0,halfW:.06,halfD:.06}
+  const a={x:.875,y:1},b={x:1.125,y:1}
+  assert.equal(model.previewObstacleHit(tiny,a,a),false)
+  assert.equal(model.previewObstacleHit(tiny,b,b),false)
+  assert.ok(model.previewObstacleHit(tiny,a,b))
+  const diagonal={center:{x:0,y:0},cos:Math.SQRT1_2,sin:Math.SQRT1_2,halfW:.6,halfD:.1}
+  assert.ok(model.previewObstacleHit(diagonal,{x:.3,y:.3},{x:.3,y:.3}))
+  assert.equal(model.previewObstacleHit(diagonal,{x:.3,y:-.3},{x:.3,y:-.3}),false)
+})
+test('начальная позиция камеры свободна; полностью занятый контур не допускает перемещение',()=>{
+  const ring=survey().rooms[0].points
+  const obstacle={center:{x:2,y:1.5},cos:1,sin:0,halfW:.6,halfD:.6}
+  const free=model.previewCameraFreeStart(ring,[obstacle])
+  assert.ok(free && model.sheetPointInside(free,ring))
+  assert.equal(model.previewObstacleHit(obstacle,free,free),false)
+  assert.ok(model.cameraClearance(free,ring)>=.05-1e-9)
+  assert.deepEqual({...model.previewCameraFreeStart(ring,[])},{x:2,y:1.5})
+  assert.equal(model.previewCameraFreeStart(ring,[{...obstacle,halfW:3,halfD:3}]),null)
+})
+test('камера останавливается перед мебелью и сантехникой независимо от высоты, а сброс сохраняет свободную точку',()=>{
+  function element(tag){
+    return {tag,children:[],attrs:{},style:{},value:'',textContent:'',isConnected:true,
+      setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},
+      removeAttribute(k){delete this.attrs[k]},append(...items){this.children.push(...items)},
+      replaceChildren(...items){this.children=items},add(option){if(!this.children.length)this.value=option.value;this.children.push(option)},
+      get childElementCount(){return this.children.length},
+      get lastElementChild(){return {remove:()=>this.children.pop()}}
+    }
+  }
+  const doc={createElement:element,createElementNS:(_,tag)=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}}
+  function Option(text,value){this.textContent=text;this.value=value}
+  const camera=runInNewContext(modelSource+'\n;({drawSheet3D})',{document:doc,Option,structuredClone,requestAnimationFrame:fn=>{fn();return 1}})
+  const descendants=node=>[node,...(node.children||[]).flatMap(descendants)]
+  for(const [sheet,name,editable] of [['furniture','Стол',true],['water','Ванна',false]]){
+    const plan=survey()
+    const fixture={id:'f',room:'room',from:'n0',to:null,dx:2,dy:2,sheet,name,w:.4,d:.2,height:.6,angle:0,group:''}
+    plan.fixtures=[fixture]
+    const original=JSON.stringify(plan),stage=element('section')
+    camera.drawSheet3D(stage,plan,'room',editable)
+    const nodes=descendants(stage),svg=nodes.find(n=>n.tag==='svg'),view=nodes.find(n=>n.tag==='select')
+    const angle=nodes.find(n=>n.type==='range')
+    const forward=nodes.find(n=>n.textContent==='Вперёд'),back=nodes.find(n=>n.textContent==='Назад')
+    const reset=nodes.find(n=>n.textContent==='Вернуть камеру в начальную точку')
+    const status=nodes.find(n=>n.attrs?.role==='status')
+    const points=()=>svg.children.filter(n=>n.tag==='polygon').map(n=>n.attrs.points)
+    angle.value='0';view.value='inside';view.onchange()
+    const initial=points()
+    forward.onclick()
+    const moved=points();assert.notDeepEqual(moved,initial)
+    forward.onclick();assert.deepEqual(points(),moved);assert.match(status.textContent,new RegExp('Препятствие: '+name))
+    back.onclick();assert.deepEqual(points(),initial)
+    forward.onclick();reset.onclick();assert.deepEqual(points(),initial)
+    assert.match(status.textContent,/X 0 см, Y 0 см/)
+    assert.equal(JSON.stringify(plan),original)
+    fixture.dy=1.5;fixture.w=6;fixture.d=6
+    const blocked=element('section')
+    camera.drawSheet3D(blocked,plan,'room',editable)
+    const blockedNodes=descendants(blocked)
+    const blockedView=blockedNodes.find(n=>n.tag==='select')
+    blockedView.value='inside';blockedView.onchange()
+    assert.equal(blockedNodes.find(n=>n.textContent==='Вперёд').disabled,true)
+    assert.match(blockedNodes.find(n=>n.attrs?.role==='status').textContent,/Не найдена свободная/)
   }
 })

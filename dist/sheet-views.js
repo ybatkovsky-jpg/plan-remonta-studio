@@ -284,6 +284,53 @@ function previewCameraStep(ring,point,degrees,direction){
   }
   return next
 }
+// Navigation uses conservative, rotated floor footprints, not mesh collision.
+// A low item remains a walking obstacle even when the eye is above it.
+function previewCameraObstacles(plan,roomId){
+  return (plan.fixtures||[]).flatMap(item=>{
+    if(item.room!==roomId || (item.sheet!=='furniture' && !(item.sheet==='water' && plumbingModels.has(item.name))))return []
+    if(!Number.isFinite(item.w)||item.w<=0||!Number.isFinite(item.d)||item.d<=0||!Number.isFinite(item.angle))return []
+    const center=sheetPosition(plan,item)
+    if(!center||!Number.isFinite(center.x)||!Number.isFinite(center.y))return []
+    const rad=item.angle*Math.PI/180
+    return [{center,cos:Math.cos(rad),sin:Math.sin(rad),halfW:item.w/2+.05,halfD:item.d/2+.05,name:item.name}]
+  })
+}
+function previewObstacleHit(obstacle,from,to){
+  const local=p=>{
+    const x=p.x-obstacle.center.x,y=p.y-obstacle.center.y
+    return [x*obstacle.cos+y*obstacle.sin,-x*obstacle.sin+y*obstacle.cos]
+  }
+  const a=local(from),b=local(to),half=[obstacle.halfW,obstacle.halfD]
+  let enter=0,exit=1
+  for(let i=0;i<2;i++){
+    const d=b[i]-a[i],limit=half[i]+1e-9
+    if(Math.abs(d)<1e-12){if(Math.abs(a[i])>limit)return false;continue}
+    const first=(-limit-a[i])/d,last=(limit-a[i])/d
+    enter=Math.max(enter,Math.min(first,last));exit=Math.min(exit,Math.max(first,last))
+    if(enter>exit)return false
+  }
+  return true
+}
+function previewCameraFreeStart(ring,obstacles){
+  const preferred=previewCameraStart(ring)
+  if(!preferred)return null
+  const free=p=>!obstacles.some(o=>previewObstacleHit(o,p,p))
+  if(free(preferred))return preferred
+  // Bounded search, only needed when the usual starting point is occupied.
+  // Search cell centres in order of distance from the original start.
+  const xs=ring.map(p=>p.x),ys=ring.map(p=>p.y)
+  const left=Math.min(...xs),top=Math.min(...ys),width=Math.max(...xs)-left,height=Math.max(...ys)-top
+  const cols=Math.min(40,Math.max(1,Math.ceil(width/.1))),rows=Math.min(40,Math.max(1,Math.ceil(height/.1)))
+  const candidates=[],margin=Math.min(.05,cameraClearance(preferred,ring))
+  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+    const p={x:left+(x+.5)*width/cols,y:top+(y+.5)*height/rows}
+    if(sheetPointInside(p,ring)&&cameraClearance(p,ring)+1e-9>=margin)
+      candidates.push({p,d:(p.x-preferred.x)**2+(p.y-preferred.y)**2})
+  }
+  candidates.sort((a,b)=>a.d-b.d)
+  return candidates.find(({p})=>free(p))?.p||null
+}
 // Positive pitch looks upwards; rotate in camera space before near-plane clipping.
 function previewEyeBounds(height){
   return {min:Math.min(.5,height*.25),max:Math.min(2,height*.9),initial:Math.min(1.6,height*.65)}
@@ -354,7 +401,8 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     if(fittedBox)svg.setAttribute('viewBox',previewZoomBox(fittedBox,zoom.value).join(' '))
   }
   const {ring,panels,doors}=room3DGeometry(plan,room)
-  const cameraStart=previewCameraStart(ring)
+  const cameraObstacles=previewCameraObstacles(plan,roomId)
+  const cameraStart=previewCameraFreeStart(ring,cameraObstacles)
   let camera=cameraStart
   const movement=document.createElement('fieldset'),movementLegend=document.createElement('legend')
   movementLegend.textContent='Перемещение внутри комнаты';movement.append(movementLegend)
@@ -365,7 +413,7 @@ function drawSheet3D(stage,plan,roomId,editable=false){
     button.onclick=fn;movement.append(button);movementButtons.push(button)
   }
   function positionText(){
-    if(!camera)return 'Внутри контура нет доступной позиции камеры.'
+    if(!camera)return 'Не найдена свободная начальная позиция камеры. Проверьте расстановку мебели и сантехники.'
     return 'Смещение от начальной точки: X '+Math.round((camera.x-cameraStart.x)*100)+' см, Y '+Math.round((camera.y-cameraStart.y)*100)+' см.'
   }
   for(const [direction,label] of [['forward','Вперёд'],['back','Назад'],['left','Влево'],['right','Вправо']]){
@@ -373,6 +421,8 @@ function drawSheet3D(stage,plan,roomId,editable=false){
       if(view.value!=='inside'||!camera)return
       const next=previewCameraStep(ring,camera,Number(angle.value),direction)
       if(!next){movementStatus.textContent='Стена или граница помещения. '+positionText();return}
+      const obstacle=cameraObstacles.find(o=>previewObstacleHit(o,camera,next))
+      if(obstacle){movementStatus.textContent='Препятствие: '+obstacle.name+'. '+positionText();return}
       camera=next;movementStatus.textContent=positionText();draw()
     })
   }
