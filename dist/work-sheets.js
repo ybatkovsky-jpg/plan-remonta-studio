@@ -7,17 +7,22 @@ const sheetNames = {
 const plumbingFixtures = [['Раковина', 0.6, 0.45, 0.85], ['Ванна', 1.7, 0.7, 0.6], ['Унитаз', 0.38, 0.68, 0.8],
   ['Душевой поддон', 0.9, 0.9, 0.15]]
 const plumbingModels = new Set(plumbingFixtures.map(([name])=>name))
+const switchKeys = {'Выключатель':1,'Выключатель двухклавишный':2,'Выключатель трёхклавишный':3}
+function switchKeyCount(name){return Object.hasOwn(switchKeys,name)?switchKeys[name]:0}
 const sheetCatalog = {
   furniture: [['Диван', 2, 0.9, 0.85], ['Кровать', 1.6, 2, 0.55], ['Стол', 1.2, 0.7, 0.75], ['Шкаф', 1.2, 0.6, 2.2], ['Стул', 0.45, 0.5, 0.85], ['Комод', 0.9, 0.45, 0.85], ['Тумба', 0.5, 0.45, 0.55], ['Кухонный модуль', 0.6, 0.6, 0.9]],
-  power: [['Розетка', 0.12, 0.1, 0.3], ['Выключатель', 0.1, 0.1, 0.9], ['Светильник', 0.3, 0.3, 2.5], ['Бра', 0.2, 0.15, 1.8], ['Электровывод', 0.12, 0.12, 0.6]],
+  power: [['Розетка', 0.12, 0.1, 0.3], ...Object.keys(switchKeys).map(name=>[name,0.1,0.1,0.9]), ['Светильник', 0.3, 0.3, 2.5], ['Бра', 0.2, 0.15, 1.8], ['Электровывод', 0.12, 0.12, 0.6]],
   water: [...plumbingFixtures, ['Холодная вода', 0.12, 0.12, 0.5], ['Горячая вода', 0.12, 0.12, 0.5], ['Канализация', 0.16, 0.16, 0.3]],
 }
-const fixturePointCodes = {Розетка:'Р',Выключатель:'В',Светильник:'СВ',Бра:'Б',Электровывод:'ЭВ',
+const fixturePointCodes = {Розетка:'Р',Выключатель:'В','Выключатель двухклавишный':'В2к','Выключатель трёхклавишный':'В3к',Светильник:'СВ',Бра:'Б',Электровывод:'ЭВ',
   'Холодная вода':'ХВ','Горячая вода':'ГВ',Канализация:'К'}
 function fixtureIsPoint(item){return item.sheet==='power'||item.sheet==='water'&&!plumbingModels.has(item.name)}
 function fixtureWallBound(item){return fixtureIsPoint(item)&&item.name!=='Светильник'}
-function fixtureDisplayCode(item,index){return fixtureIsPoint(item)?(fixturePointCodes[item.name]||'Т')+(index+1):index+1}
-function fixtureDisplayName(name){return name==='Светильник'?'Светильник потолочный':name==='Бра'?'Бра настенное':name}
+function fixtureDisplayCode(item,index){return fixtureIsPoint(item)?(fixturePointCodes[item.name]||'Т')+(switchKeyCount(item.name)>1?'-':'')+(index+1):index+1}
+function fixtureDisplayName(name){
+  if(name==='Выключатель')return 'Выключатель одноклавишный'
+  return name==='Светильник'?'Светильник потолочный':name==='Бра'?'Бра настенное':name
+}
 function fixtureLegendText(sheet){
   return (sheetCatalog[sheet]||[]).filter(([name])=>Object.hasOwn(fixturePointCodes,name))
     .map(([name])=>fixturePointCodes[name]+' — '+fixtureDisplayName(name)).join(' · ')
@@ -44,8 +49,13 @@ function drawFixtureGlyph(parent,name,r,color='#243a32'){
   const path=d=>plannerSvg(g,'path',{d})
   if(name==='Розетка'){
     path(`M${-r} 0 A${r} ${r} 0 0 0 ${r} 0 H${-r} M0 ${r} V${r*1.6}`)
-  }else if(name==='Выключатель'){
-    circle(0,0,r*.58,'white');path(`M${r*.38} ${r*.42} L${r*1.1} ${r*1.2}`)
+  }else if(switchKeyCount(name)){
+    circle(0,0,r*.58,'white')
+    const directions=switchKeyCount(name)===1?[45]:switchKeyCount(name)===2?[45,135]:[45,90,135]
+    for(const angle of directions){
+      const rad=angle*Math.PI/180,dx=Math.cos(rad)*r,dy=Math.sin(rad)*r
+      path(`M${dx*.58} ${dy*.58} L${dx*1.6} ${dy*1.6}`)
+    }
   }else if(name==='Светильник'||name==='Бра'){
     circle(0,0,r,'white');path(`M${-r*.64} ${-r*.64} L${r*.64} ${r*.64} M${r*.64} ${-r*.64} L${-r*.64} ${r*.64}`)
     if(name==='Бра')path(`M${-r} ${-r*1.25} H${r}`)

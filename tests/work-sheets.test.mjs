@@ -521,6 +521,22 @@ test('ванна занимает 1700 × 700 мм на плане комнат�
   assert.ok(Math.abs(width(0)-1.7)<1e-8&&Math.abs(width(1)-.7)<1e-8)
 })
 
+test('выключатели с одной, двумя и тремя клавишами имеют разные символы и обозначения',()=>{
+  const plan=survey()
+  const names=['Выключатель','Выключатель двухклавишный','Выключатель трёхклавишный']
+  plan.fixtures=names.map((name,i)=>({id:'s'+i,name,sheet:'power',room:'room',from:'n0',to:'n1',offset:i+1,height:.9,w:.1,d:.1,angle:0}))
+  const svg=svgNode();model.drawWorkSheet(svg,plan,plan,'power')
+  const walk=node=>[node,...node.children.flatMap(walk)]
+  const glyphs=walk(svg).filter(node=>Object.hasOwn(node.attrs,'data-fixture-glyph'))
+  assert.deepEqual(glyphs.map(glyph=>glyph.attrs['data-fixture-glyph']),names)
+  assert.deepEqual(glyphs.map(glyph=>glyph.children.filter(node=>Object.hasOwn(node.attrs,'d')).length),[1,2,3])
+  const codes=['В1','В2к-2','В3к-3']
+  assert.deepEqual(walk(svg).filter(node=>Object.hasOwn(node.attrs,'data-fixture-code')).map(node=>node.textContent),codes)
+  assert.deepEqual(Array.from(model.sheetFixtureRows(plan,'power'),row=>row[0]),codes)
+  assert.deepEqual(Array.from(model.workDataTables(plan,[]).find(t=>t.name==='Оснащение').rows,row=>row[0]),codes)
+  assert.match(model.sheetFixtureRows(plan,'power')[0][1],/одноклавишный/)
+})
+
 test('на тесном плане номер заменяет длинное имя, размеры и площадь остаются в легенде',()=>{
   const plan=survey()
   const room=plan.rooms[0]

@@ -386,8 +386,10 @@ function openWorkSheets() {
     summary.textContent=item?'Точные размеры и свойства · '+item.name:'Точные размеры перед размещением (необязательно)'
     details.append(summary);tools.append(details)
     const panel=document.createElement('div');panel.className='fixture-properties';details.append(panel);formSection=panel
-    const kind=choice('Предмет',catalog.map(r=>[r[0],fixtureDisplayName(r[0])]),defaults.name)
-    kind.disabled=Boolean(item)
+    const editableSwitch=Boolean(item&&switchKeyCount(item.name))
+    const available=editableSwitch?catalog.filter(r=>switchKeyCount(r[0])):catalog
+    const kind=choice(editableSwitch?'Тип выключателя':'Предмет',available.map(r=>[r[0],fixtureDisplayName(r[0])]),defaults.name)
+    kind.disabled=Boolean(item&&!editableSwitch)
     const width=control('Ширина, м','number',defaults.w,{step:'any',min:'0.01'})
     const depth=control('Глубина, м','number',defaults.d,{step:'any',min:'0.01'})
     const heightLabel=()=>sheet==='furniture'||plumbingModels.has(kind.value)?'Высота, м':'Отметка от пола, м'
@@ -403,7 +405,7 @@ function openWorkSheets() {
     }
     kind.onchange=()=>{
       const v=catalog.find(r=>r[0]===kind.value)
-      width.value=v[1];depth.value=v[2];height.value=v[3]
+      if(!editableSwitch){width.value=v[1];depth.value=v[2];height.value=v[3]}
       angle.value=0;updateTypeControls()
     }
     updateTypeControls()

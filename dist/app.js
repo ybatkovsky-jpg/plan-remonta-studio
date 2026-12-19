@@ -1863,4 +1863,6 @@ function startInterface() {
     rolePicker.onchange()
   }
 }
-startWorkspace()
+// The cabinet's first render may need planner and working-sheet functions.
+// All deferred workspace scripts must be evaluated before sync starts.
+document.addEventListener('DOMContentLoaded', startWorkspace, { once: true })

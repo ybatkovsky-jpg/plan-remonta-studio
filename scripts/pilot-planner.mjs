@@ -24,6 +24,7 @@ let ws = new WebSocket(page.webSocketDebuggerUrl)
 await new Promise((ok,fail)=>{ws.onopen=ok;ws.onerror=fail})
 let id=0
 const pending=new Map(), errors=[]
+let delayedPlannerRequest=false
 function receiveMessage({data}){
   const message=JSON.parse(data)
   if(message.id){
@@ -31,6 +32,9 @@ function receiveMessage({data}){
     pending.delete(message.id)
   }else if(message.method==='Runtime.exceptionThrown'){
     errors.push(message.params.exceptionDetails.exception?.description)
+  }else if(message.method==='Fetch.requestPaused'){
+    delayedPlannerRequest=true
+    setTimeout(()=>call('Fetch.continueRequest',{requestId:message.params.requestId}).catch(error=>errors.push(error.message)),750)
   }
 }
 ws.onmessage=receiveMessage
@@ -131,8 +135,9 @@ async function signin(user){
   await call('Page.navigate',{url:origin+'/__signin?as='+user+'&return_to=/workspace.html'})
   const ready='location.origin==='+JSON.stringify(origin)+' && typeof pinMap==="function" && typeof openWorkSheets==="function" && cloud.ready && cloud.owner==='+
     JSON.stringify(owner)+' && !cloud.running && Boolean(document.querySelector("#content [data-apartment-plan]"))'
-  for(let i=0;i<100;i++){await pause(100);try{if(await ev(ready))return}catch{}}
-  throw Error('Pilot workspace did not finish loading for '+user)
+  for(let i=0;i<200;i++){await pause(100);try{if(await ev(ready))return}catch{}}
+  const state=await ev(`({path:location.pathname,ready:typeof cloud==='object'&&cloud.ready,running:typeof cloud==='object'&&cloud.running,editor:typeof openWorkSheets==='function',project:!!document.querySelector('#content [data-apartment-plan]'),status:document.querySelector('#cloud-status')?.textContent})`).catch(()=>null)
+  throw Error('Pilot workspace did not finish loading for '+user+' · '+JSON.stringify(state)+' · '+errors.slice(-3).join(' | '))
 }
 try{
 origin=await serverAddress(server,'127.0.0.1')
@@ -394,11 +399,22 @@ const switchTransform=await ev('dialog.querySelector("[data-fixture-symbol=Вы�
 await call('Input.dispatchMouseEvent',{type:'mousePressed',x:switchAt[0],y:switchAt[1],button:'right',buttons:2,clickCount:1})
 await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:switchAt[0],y:switchAt[1],button:'right',buttons:0,clickCount:1})
 assert.equal(await ev('dialog.querySelector("[data-fixture-symbol=Выключатель]").parentElement.getAttribute("transform")'),switchTransform)
+await ev('dialog.querySelector("[data-sheet-tools] details").open=true')
+await choose('[data-sheet-tools] select','Выключатель двухклавишный')
+await ev('Array.from(dialog.querySelectorAll("[data-sheet-tools] button")).find(b=>b.textContent==="Применить свойства").click()')
+assert.equal(await ev('dialog.querySelector(\'[data-fixture-symbol="Выключатель двухклавишный"]\').parentElement.getAttribute("transform")'),switchTransform)
+assert.equal(await ev('dialog.querySelector(\'[data-fixture-glyph="Выключатель двухклавишный"] path:last-child\').parentElement.querySelectorAll("path").length'),2)
+await clickVisible('[data-fixture-catalog="Выключатель"]')
+await clickSheet(1,0.2)
+await clickVisible('[data-fixture-catalog="Выключатель трёхклавишный"]')
+await clickSheet(2.8,0.2)
+assert.equal(await ev('dialog.querySelector(\'[data-fixture-symbol="Выключатель трёхклавишный"] [data-fixture-glyph]\').querySelectorAll("path").length'),3)
+console.log('PASS one-, two- and three-key switches, typed symbols and change existing switch without moving it')
 await clickVisible('[data-fixture-catalog="Светильник"]')
 await clickSheet(2,1.5)
 await clickVisible('[data-fixture-catalog="Бра"]')
 await clickSheet(6,0.2)
-assert.deepEqual(await ev('Array.from(dialog.querySelectorAll("[data-fixture-code]"),el=>el.textContent)'),['Р1','В2','СВ3','Б4'])
+assert.deepEqual(await ev('Array.from(dialog.querySelectorAll("[data-fixture-code]"),el=>el.textContent)'),['Р1','В2к-2','В3','В3к-4','СВ5','Б6'])
 assert.ok(await ev('!dialog.querySelector("[data-fixture-rotate]")'))
 await ev('dialog.querySelector(".work-board").scrollIntoView({block:"center"})')
 const electricalImage=await call('Page.captureScreenshot',{format:'png'})
@@ -433,7 +449,7 @@ await ev('dialog.querySelector("[data-fixture-toolbar]").scrollIntoView({block:"
 const placementImage=await call('Page.captureScreenshot',{format:'png'})
 writeFileSync(join(folder,'fixture-placement.png'),Buffer.from(placementImage.data,'base64'))
 await choose('[data-sheet]','layout')
-assert.equal(await ev('dialog.querySelectorAll("[data-fixture]").length'),5)
+assert.equal(await ev('dialog.querySelectorAll("[data-fixture]").length'),7)
 await choose('[data-sheet]','water')
 await clickSheet(showerMoved[0],showerMoved[1])
 console.log('PASS real catalog clicks place two electrical points in different rooms, move and rotate a shower, and show all items on the layout')
@@ -455,8 +471,13 @@ await choose('[data-sheet-room]','b')
 assert.deepEqual(await ev(`(()=>{const form=dialog.querySelector('[data-sheet-tools]');return ['Поверхность','Материал','Единица материала','Расход, л/м²','Цена упаковки, ₽'].map(name=>Array.from(form.querySelectorAll('label')).find(el=>el.firstChild.textContent===name).querySelector('input,select').value)})()`),['ceiling','Краска','л','',''])
 await choose('[data-sheet]','3d')
 await click('dialog form > button.primary')
-await waitFor(`(async()=>{await syncCloud();const r=await cloudRequest('record?id='+encodeURIComponent('p:'+${JSON.stringify(projectId)}));return r.data.apartmentPlan.fixtures.some(f=>f.id===${JSON.stringify(shower)}&&Math.abs(f.angle-45)<5)&&r.data.apartmentPlan.fixtures.length===5&&r.data.apartmentPlan.fixtures.filter(f=>f.sheet==='power').every(f=>f.angle===0)})()`, 'Placed items did not persist')
-await signin('owner')
+await waitFor(`(async()=>{await syncCloud();const r=await cloudRequest('record?id='+encodeURIComponent('p:'+${JSON.stringify(projectId)}));const items=r.data.apartmentPlan.fixtures;return items.some(f=>f.id===${JSON.stringify(shower)}&&Math.abs(f.angle-45)<5)&&items.length===7&&items.filter(f=>f.sheet==='power').every(f=>f.angle===0)&&items.some(f=>f.name==='Выключатель двухклавишный'&&f.height===.9)&&items.some(f=>f.name==='Выключатель трёхклавишный'&&f.height===.9)})()`, 'Placed items did not persist')
+await call('Network.enable')
+await call('Network.setCacheDisabled',{cacheDisabled:true})
+await call('Fetch.enable',{patterns:[{urlPattern:'*/planner.js'}]})
+try{await signin('owner');assert.ok(delayedPlannerRequest,'Planner response was not delayed')}
+finally{await call('Fetch.disable');await call('Network.setCacheDisabled',{cacheDisabled:false})}
+console.log('PASS cabinet waits for the delayed planner script when reopening a saved project')
 await click('[data-work-sheets]')
 await choose('[data-sheet]','removal')
 assert.match(await ev('dialog.innerText'),/Лист формируется автоматически из изменений варианта планировки/)
