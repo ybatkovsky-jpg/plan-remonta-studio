@@ -696,6 +696,9 @@ function personRow(m) {
   )
 }
 function dashboard(p) {
+  const savedPlan = p.apartmentPlan
+  const hasRooms = savedPlan && plannerDocument(savedPlan).rooms.some(room => room.closed)
+  const example = !savedPlan && p.id === demo.id
   const taken = p.jobs.filter((j) => j.provider).length,
     done = p.jobs.filter((j) => j.accepted).length
   const options = state.projects
@@ -738,8 +741,10 @@ function dashboard(p) {
     btn('Копия плана', 'data-plan-backup') +
     (p.apartmentPlan?.rooms?.some(room => room.closed) ? btn('Рабочие листы', 'data-work-sheets') : '') +
     btn('Обмеры помещений', 'data-measure="list"') +
-    '<p>Выберите помещение, чтобы добавить работы.</p></div><div class="drawing">' +
-    iso() +
+    (hasRooms || example ? '<p>Выберите помещение, чтобы добавить работы.</p>' : '') +
+    '</div><div class="drawing">' +
+    (hasRooms ? '<svg data-project-drawing aria-label="План объекта по обмерам"></svg><footer>План по обмерам</footer>' :
+      example ? iso() : '<p class="empty">Создайте план квартиры и сохраните контуры помещений.</p>') +
     '</div></section>' +
     '<section class="scope-list"><div class="section-head"><div><div class="kicker-small">Состав проекта</div><h2>Работы</h2></div>' +
     btn('＋ Добавить', 'data-modal="trades"') +
@@ -754,6 +759,31 @@ function dashboard(p) {
     (teams.map(teamCard).join('') || '<p class="empty">В этом городе пока нет специалистов.</p>') +
     '</div></section>'
   )
+}
+
+function renderDashboardDrawing(p) {
+  const svg = content.querySelector('[data-project-drawing]')
+  if (!svg) return
+  const plan = plannerDocument(p.apartmentPlan)
+  try {
+    drawWorkSheet(svg, plan, plan, 'layout')
+    for (const room of plan.rooms.filter(room => room.closed)) {
+      const target = plannerSvg(svg, 'g', {
+        class: 'plan-room', tabindex: '0', role: 'button',
+        'aria-label': room.name, 'data-room': room.name,
+      })
+      const ring = plannerInsidePoints(room, plan.wallWidths, plan.wallSides)
+      plannerSvg(target, 'polygon', {
+        points: ring.map(point => point.x + ',' + point.y).join(' '),
+        fill: 'transparent', 'vector-effect': 'non-scaling-stroke',
+      })
+    }
+  } catch {
+    const message = document.createElement('p')
+    message.className = 'empty'
+    message.textContent = 'Не удалось показать сохранённый план. Откройте редактор для проверки контура.'
+    svg.parentElement.replaceChildren(message)
+  }
 }
 function teamCard(m) {
   const work = (m.portfolio || [])[0]
@@ -849,6 +879,7 @@ function render() {
   }
   if (page === 'project') {
     content.innerHTML = dashboard(p)
+    renderDashboardDrawing(p)
     return
   }
   if (page === 'work') {

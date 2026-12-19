@@ -147,6 +147,7 @@ await api('master','board/offer',offerData({request:id}))
 await api('owner','board/accept',{request:id,offer:(await api('master','board')).sent[0].offer_id})
 
 await signin('owner')
+assert.equal(await ev('document.querySelector(".drawing svg")?.getAttribute("aria-label")'),'Интерактивная типовая планировка')
 await ev(`(()=>{const pts=(coords)=>coords.map(([x,y])=>({x,y,node:'n'+x+'_'+y}))
 const rooms=[{id:'a',name:'Кухня',height:2.7,closed:true,points:pts([[0,0],[4,0],[4,3],[0,3]])},{id:'b',name:'Спальня',height:2.7,closed:true,points:pts([[4,0],[8,0],[8,3],[4,3]])}]
 const base={version:3,rooms,openings:[{id:'win',kind:'window',from:'n0_0',to:'n4_0',offset:.5,w:1.2,h:1.3,sill:.85,inside:1,swing:1},{id:'door',kind:'door',from:'n4_0',to:'n4_3',offset:.6,w:.9,h:2.1,inside:1,swing:1}],wallWidths:{'n4_0|n4_3':200},materials:[],fixtures:[]}
@@ -163,6 +164,14 @@ project().issuedAlbums=[{id:'rev1',title:'Ревизия 1',plan:structuredClone
 project().issuedAlbums[0].plan.openings[0].sill=null
 project().apartmentPlan=structuredClone(plan);project().apartmentPlan.fixtures=[];save();render()
 })()`)
+assert.deepEqual(await ev('Array.from(document.querySelectorAll("[data-project-drawing] [data-room]"),el=>el.dataset.room)'),['Кухня','Спальня'])
+assert.equal(await ev('document.querySelector("[data-project-drawing] [data-room] polygon").getAttribute("points")'), '0,0 3.9,0 3.9,3 0,3')
+const dashboardRoomCenter=await ev('(()=>{const target=document.querySelector(\'[data-project-drawing] [data-room="Спальня"]\');target.scrollIntoView({block:"center"});const b=target.getBoundingClientRect();return [Math.round(b.x+b.width/2),Math.round(b.y+b.height/2)]})()')
+await mouse('mousePressed',...dashboardRoomCenter);await mouse('mouseReleased',...dashboardRoomCenter)
+assert.equal(await ev('room'),'Спальня')
+assert.match(await ev('dialog.innerText'),/Спальня/)
+await ev('dialog.close();room=""')
+console.log('PASS cabinet shows saved measured rooms and uses the selected room for the work dialog')
 const projectId=await ev('project().id')
 const record=JSON.stringify({id,project:projectId,title:'Контрольный план'})
 await ev('syncCloud()')
