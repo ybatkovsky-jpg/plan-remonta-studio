@@ -272,11 +272,11 @@ function workDataTables(plan, workRows, rateVersion) {
         return roomOpeningOffsets(plan,room,face,wall.a,wall.b).cuts.map(c=>[room.name,'С'+n,'П'+openingNumbers.get(c.id),
           c.kind==='door'?'Дверь':'Окно',c.before,rnd(c.end-c.start),c.after,c.fits?note:'Проём выходит за внутренний угол'])
       }))},
-    {name:'Оснащение',headers:['№','Помещение','Предмет','Стена','От левого (верхнего) конца, м','X, м','Y, м','Высота, м','Ширина × глубина, м','Поворот, °','Группа','Монтажная привязка'],
+    {name:'Оснащение',headers:['Обозначение','Помещение','Предмет','Стена','От левого (верхнего) конца, м','X, м','Y, м','Высота, м','Ширина × глубина, м','Поворот, °','Группа','Монтажная привязка'],
       rows:(plan.fixtures||[]).map((f,i)=>{
         const placement=sheetFixturePlacement(plan,f),pos=placement.point,number=f.to?wallNumbers.get([f.from,f.to].sort().join('|')):null
         const wall=number?walls[number-1]:null
-        return [i+1,plan.rooms.find(r=>r.id===f.room)?.name??'Удалено',f.name,pos?number:'Требуется привязка',pos&&wall?rnd(length2d(wall.a,pos)):null,pos?rnd(pos.x):null,pos?rnd(pos.y):null,f.height,f.w+' × '+f.d,f.angle,f.group,mountingPosition(f,plan.rooms.find(r=>r.id===f.room),placement)]
+        return [fixtureDisplayCode(f,i),plan.rooms.find(r=>r.id===f.room)?.name??'Удалено',fixtureDisplayName(f.name),pos?number:'Требуется привязка',pos&&wall?rnd(length2d(wall.a,pos)):null,pos?rnd(pos.x):null,pos?rnd(pos.y):null,f.height,fixtureIsPoint(f)?'—':f.w+' × '+f.d,fixtureIsPoint(f)?'—':f.angle,f.group,mountingPosition(f,plan.rooms.find(r=>r.id===f.room),placement)]
       })},
     workRows===null
       ? {name:'Работы',headers:['Статус'],rows:[['Для этой ревизии смета работ не была сохранена.']]}
@@ -372,11 +372,10 @@ function openWorkSheets() {
     b.onclick=()=>{try{fn()}catch(e){report(e.message)}};where.append(b);return b
   }
   function fixtureAt(data,point,preferredRoom=roomId){
-    const wallBound=data.sheet!=='furniture'&&data.name!=='Светильник'&&!plumbingModels.has(data.name)
-    const anchor=locateFixtureOnPlan(plan,point,wallBound,preferredRoom)
+    const anchor=locateFixtureOnPlan(plan,point,fixtureWallBound(data),preferredRoom)
     const {issue}=sheetFixturePlacement(plan,{...data,...anchor})
     if(issue)throw Error('Выберите другое место · '+issue+'.')
-    return {...data,...anchor}
+    return {...data,...anchor,...(fixtureIsPoint(data)?{angle:0}:{})}
   }
   function fields(svg,placementName){
     const item=plan.fixtures.find(v=>v.id===selected)
@@ -387,21 +386,30 @@ function openWorkSheets() {
     summary.textContent=item?'Точные размеры и свойства · '+item.name:'Точные размеры перед размещением (необязательно)'
     details.append(summary);tools.append(details)
     const panel=document.createElement('div');panel.className='fixture-properties';details.append(panel);formSection=panel
-    const kind=choice('Предмет',catalog.map(r=>[r[0],r[0]]),defaults.name)
+    const kind=choice('Предмет',catalog.map(r=>[r[0],fixtureDisplayName(r[0])]),defaults.name)
+    kind.disabled=Boolean(item)
     const width=control('Ширина, м','number',defaults.w,{step:'any',min:'0.01'})
     const depth=control('Глубина, м','number',defaults.d,{step:'any',min:'0.01'})
     const heightLabel=()=>sheet==='furniture'||plumbingModels.has(kind.value)?'Высота, м':'Отметка от пола, м'
     const height=control(heightLabel(),'number',defaults.height,{step:'any',min:'0'})
     const angle=control('Поворот, °','number',defaults.angle,{step:'any'})
     const group=control('Группа / обозначение','text',defaults.group,{maxLength:60})
+    function updateTypeControls(){
+      const point=fixtureIsPoint({sheet,name:kind.value})
+      for(const field of [width,depth,angle])field.parentElement.hidden=point
+      height.parentElement.firstChild.textContent=heightLabel()
+      if(point)summary.textContent=item?'Монтажные свойства · '+fixtureDisplayName(item.name):'Отметка и обозначение (необязательно)'
+      else summary.textContent=item?'Точные размеры и свойства · '+item.name:'Точные размеры перед размещением (необязательно)'
+    }
     kind.onchange=()=>{
       const v=catalog.find(r=>r[0]===kind.value)
       width.value=v[1];depth.value=v[2];height.value=v[3]
-      height.parentElement.firstChild.textContent=heightLabel()
+      angle.value=0;updateTypeControls()
     }
+    updateTypeControls()
     function read(){
-      const w=width.valueAsNumber,d=depth.valueAsNumber,z=height.valueAsNumber,a=angle.valueAsNumber
-      if(!(w>0&&w<=20&&d>0&&d<=20&&z>=0&&z<=20&&Number.isFinite(a)))throw Error('Проверьте габариты, поворот и высоту.')
+      const w=width.valueAsNumber,d=depth.valueAsNumber,z=height.valueAsNumber,a=fixtureIsPoint({sheet,name:kind.value})?0:angle.valueAsNumber
+      if(!(w>0&&w<=20&&d>0&&d<=20&&z>=0&&z<=20&&Number.isFinite(a)))throw Error(fixtureIsPoint({sheet,name:kind.value})?'Проверьте отметку от пола.':'Проверьте габариты, поворот и высоту.')
       return {sheet,name:kind.value,w,d,height:z,angle:a%360,group:group.value.trim()}
     }
     const put=(point)=>{
@@ -412,7 +420,7 @@ function openWorkSheets() {
     }
     const beginPlacement=()=>{
       const data=read();placing=true;svg.classList.add('is-placing')
-      report(data.name+' — щёлкните на плане в нужной комнате'+(data.sheet!=='furniture'&&data.name!=='Светильник'&&!plumbingModels.has(data.name)?' рядом со стеной.':'.'))
+      report(fixtureDisplayName(data.name)+' — щёлкните на плане в нужной комнате'+(fixtureWallBound(data)?' рядом со стеной.':'.'))
       toolbar.querySelector('[data-cancel-placement]').hidden=false
     }
     action(item?'Переместить на плане':'Поставить на план',beginPlacement)
@@ -633,26 +641,36 @@ function openWorkSheets() {
     const label=document.createElement('strong');label.textContent='Выберите предмет, затем щёлкните на плане';palette.append(label)
     const buttons=document.createElement('div');buttons.className='fixture-palette-items';palette.append(buttons)
     for(const entry of sheetCatalog[sheet]){
-      const button=action(entry[0],()=>{selected='';render(entry[0]);stage.querySelector('svg').scrollIntoView({block:'nearest'})},buttons)
+      const button=action(fixtureDisplayName(entry[0]),()=>{selected='';render(entry[0]);stage.querySelector('svg').scrollIntoView({block:'nearest'})},buttons)
       button.dataset.fixtureCatalog=entry[0]
       button.setAttribute('aria-pressed',String(entry[0]===placementName))
-      button.title=entry[1]+' × '+entry[2]+' м'
+      if(fixtureIsPoint({sheet,name:entry[0]})){
+        const icon=plannerSvg(button,'svg',{viewBox:'-14 -14 28 28',class:'fixture-catalog-icon','aria-hidden':'true'})
+        drawFixtureGlyph(icon,entry[0],7,'currentColor');button.prepend(icon)
+        button.title='Отметка по умолчанию '+Math.round(entry[3]*1000)+' мм от пола'
+      }else button.title=Math.round(entry[1]*1000)+' × '+Math.round(entry[2]*1000)+' мм'
     }
     const cancel=action('Отменить размещение',()=>{render();report('Размещение отменено.')},buttons)
     cancel.dataset.cancelPlacement='';cancel.hidden=true
     const item=plan.fixtures.find(v=>v.id===selected)
     if(item){
       const selection=document.createElement('div');selection.className='fixture-selection';toolbar.append(selection)
-      const title=document.createElement('strong');title.textContent=item.name+' · '+room().name;selection.append(title)
-      const angle=document.createElement('span');angle.textContent='Поворот '+Math.round(item.angle)+'°';selection.append(angle)
-      for(const delta of [-90,90])action(delta<0?'↶ 90°':'↷ 90°',()=>{
-        item.angle=(item.angle+delta)%360;render();report(item.name+' · поворот '+Math.round(item.angle)+'°')
-      },selection)
+      const point=fixtureIsPoint(item)
+      const title=document.createElement('strong');title.textContent=(point?fixtureDisplayCode(item,plan.fixtures.indexOf(item))+' · ':'')+fixtureDisplayName(item.name)+' · '+room().name;selection.append(title)
+      const measurement=document.createElement('span')
+      measurement.textContent=point?'От пола '+Math.round(item.height*1000)+' мм':Math.round(item.w*1000)+' × '+Math.round(item.d*1000)+' мм · '+sheetMetrics(plan,room()).floor+' м²'
+      selection.append(measurement)
+      if(!point){
+        const angle=document.createElement('span');angle.textContent='Поворот '+Math.round(item.angle)+'°';selection.append(angle)
+        for(const delta of [-90,90])action(delta<0?'↶ 90°':'↷ 90°',()=>{
+          item.angle=(item.angle+delta)%360;render();report(item.name+' · поворот '+Math.round(item.angle)+'°')
+        },selection)
+      }
       action('Свойства',()=>{const details=tools.querySelector('details');details.open=true;details.scrollIntoView({block:'nearest'})},selection)
       action('Удалить',()=>{plan.fixtures=plan.fixtures.filter(v=>v!==item);selected='';render();report(item.name+' удалён.')},selection)
       const saveButton=action('Сохранить листы',()=>dialog.querySelector('form').requestSubmit(),selection)
       saveButton.classList.add('primary')
-      const hint=document.createElement('span');hint.textContent='Тяните предмет для перемещения, оранжевую ручку — для поворота.';selection.append(hint)
+      const hint=document.createElement('span');hint.textContent=point?(fixtureWallBound(item)?'Перетащите точку вдоль нужной стены. Символ ориентируется автоматически.':'Перетащите светильник в нужное место на потолке.'):'Тяните предмет для перемещения, оранжевую ручку — для поворота.';selection.append(hint)
     }
   }
   function decorateFixtureDrawing(svg,items,editable,rotationHandle=false){
@@ -664,21 +682,29 @@ function openWorkSheets() {
       const group=groups.get(item.id)
       if(!group)continue
       if(editable)group.classList.add('sheet-fixture-target')
-      const caption=plannerSvg(group,'title');caption.textContent=item.name+' · '+rooms().find(r=>r.id===item.room)?.name
+      const point=fixtureIsPoint(item)
+      const caption=plannerSvg(group,'title');caption.textContent=fixtureDisplayName(item.name)+' · '+rooms().find(r=>r.id===item.room)?.name
       const w=Math.max(item.w,size(24)),d=Math.max(item.d,size(24))
-      if(item.sheet==='power'||item.sheet==='water'&&!plumbingModels.has(item.name)){
-        plannerSvg(group,'circle',{r:size(7),class:'fixture-point-symbol'})
-        const text=plannerSvg(group,'text',{y:size(2.6),'font-size':size(9),'text-anchor':'middle',class:'fixture-point-label'})
-        text.textContent=String(source().fixtures.indexOf(item)+1)
-      }
-      if(editable)plannerSvg(group,'rect',{x:-w/2,y:-d/2,width:w,height:d,fill:'transparent',class:'fixture-hit'})
-      if(rotationHandle && item.id===selected){
+      if(point)refreshPointSymbol(group,item,source(),size,editable)
+      else if(editable)plannerSvg(group,'rect',{x:-w/2,y:-d/2,width:w,height:d,fill:'transparent',class:'fixture-hit'})
+      if(rotationHandle && item.id===selected && !point){
         const y=-d/2-size(20)
         plannerSvg(group,'line',{x1:0,y1:-d/2,x2:0,y2:y,class:'fixture-rotate-line'})
         plannerSvg(group,'circle',{cx:0,cy:y,r:size(8),class:'fixture-rotate-handle','data-fixture-rotate':item.id})
+        const labelY=d/2+size(14)
+        const label=plannerSvg(group,'text',{x:0,y:labelY,'font-size':size(11),'text-anchor':'middle','paint-order':'stroke',stroke:'white','stroke-width':size(3),fill:'#243a32','pointer-events':'none',transform:`rotate(${-item.angle} 0 ${labelY})`,'data-fixture-dimensions':item.id})
+        label.textContent=Math.round(item.w*1000)+' × '+Math.round(item.d*1000)+' мм'
       }
     }
     return size
+  }
+  function refreshPointSymbol(group,item,current,size,editable){
+    group.querySelector('[data-fixture-symbol]')?.remove()
+    const pose=fixtureDrawingPose(current,item)
+    if(!pose)return
+    const index=current.fixtures.findIndex(f=>f.id===item.id)
+    const glyph=drawFixturePoint(group,item,pose,size(7),fixtureDisplayCode(item,index),item.id===selected)
+    if(editable)plannerSvg(glyph,'rect',{x:-size(10),y:-size(10),width:size(20),height:size(20),fill:'transparent',class:'fixture-hit'})
   }
   function bindFixtureDrawing(svg,items,fields){
     if(!fields)return
@@ -687,7 +713,7 @@ function openWorkSheets() {
     const transform=(point,angle)=>'translate('+point.x+' '+point.y+') rotate('+angle+')'
     let drag=null,ghost=null,suppressClick=false
     const pick=e=>items.find(item=>item.id===e.target.closest('[data-fixture]')?.dataset.fixture)
-    const select=item=>{selected=item.id;roomId=item.room;render();report(item.name+' выбран. Перетащите предмет или ручку поворота.')}
+    const select=item=>{selected=item.id;roomId=item.room;render();report(item.name+' выбран. '+(fixtureIsPoint(item)?'Перетащите точку.':'Перетащите предмет или ручку поворота.'))}
     svg.onclick=e=>{
       if(suppressClick){suppressClick=false;return}
       try{
@@ -701,7 +727,7 @@ function openWorkSheets() {
       if(!center)return
       const point=world(e),group=e.target.closest('[data-fixture]')
       drag={item,center,group,point,x:e.clientX,y:e.clientY,id:e.pointerId,
-        rotate:Boolean(e.target.closest('[data-fixture-rotate]')),candidate:null,moved:false}
+        rotate:!fixtureIsPoint(item)&&Boolean(e.target.closest('[data-fixture-rotate]')),candidate:null,moved:false}
       svg.setPointerCapture(e.pointerId);e.preventDefault()
     }
     svg.onpointermove=e=>{
@@ -718,19 +744,26 @@ function openWorkSheets() {
           }else{
             drag.candidate=fixtureAt(item,{x:drag.center.x+point.x-drag.point.x,y:drag.center.y+point.y-drag.point.y},item.room)
           }
-          const candidate=drag.candidate,center=sheetPosition(plan,candidate)
-          drag.group.setAttribute('transform',transform(center,candidate.angle))
+          const candidate=drag.candidate,pose=fixtureDrawingPose(plan,candidate)
+          drag.group.setAttribute('transform',transform(pose.point,pose.angle))
+          if(fixtureIsPoint(candidate))refreshPointSymbol(drag.group,candidate,plan,size,true)
           report(item.name+(drag.rotate?' · поворот '+candidate.angle+'°':' · '+rooms().find(r=>r.id===candidate.room).name))
-        }catch(error){drag.candidate=null;drag.group.setAttribute('transform',transform(drag.center,drag.item.angle));report(error.message)}
+        }catch(error){
+          drag.candidate=null
+          const pose=fixtureDrawingPose(plan,drag.item)
+          drag.group.setAttribute('transform',transform(pose.point,pose.angle))
+          if(fixtureIsPoint(drag.item))refreshPointSymbol(drag.group,drag.item,plan,size,true)
+          report(error.message)
+        }
         return
       }
       if(!placing)return
       ghost?.remove();ghost=null
       try{
-        const candidate=fixtureAt(fields.read(),world(e)),center=sheetPosition(plan,candidate)
-        ghost=plannerSvg(svg,'g',{transform:transform(center,candidate.angle),class:'fixture-ghost'})
-        plannerSvg(ghost,'rect',{x:-candidate.w/2,y:-candidate.d/2,width:candidate.w,height:candidate.d,rx:size(2)})
-        if(candidate.w<size(14)||candidate.d<size(14))plannerSvg(ghost,'circle',{r:size(7)})
+        const candidate=fixtureAt(fields.read(),world(e)),pose=fixtureDrawingPose(plan,candidate)
+        ghost=plannerSvg(svg,'g',{transform:transform(pose.point,pose.angle),class:'fixture-ghost'})
+        if(fixtureIsPoint(candidate))drawFixturePoint(ghost,candidate,pose,size(7),fixturePointCodes[candidate.name],true)
+        else plannerSvg(ghost,'rect',{x:-candidate.w/2,y:-candidate.d/2,width:candidate.w,height:candidate.d,rx:size(2)})
       }catch{}
     }
     svg.onpointerleave=()=>{ghost?.remove();ghost=null}
@@ -747,7 +780,9 @@ function openWorkSheets() {
     svg.oncontextmenu=e=>{
       if(placing){e.preventDefault();render();report('Размещение отменено.');return}
       const item=pick(e);if(!item)return
-      e.preventDefault();item.angle=(item.angle+90)%360;select(item);report(item.name+' · поворот '+Math.round(item.angle)+'°')
+      e.preventDefault()
+      if(fixtureIsPoint(item)){select(item);return}
+      item.angle=(item.angle+90)%360;select(item);report(item.name+' · поворот '+Math.round(item.angle)+'°')
     }
   }
   function render(placementName='',presetIndex=-1){
@@ -867,10 +902,14 @@ function openWorkSheets() {
     const items=(source().fixtures||[]).filter(v=>v.sheet===sheet)
     if(!archive){fixtureToolbar(placementName);bindFixtureDrawing(svg,items,fields(svg,placementName))}
     else decorateFixtureDrawing(svg,items,false)
+    const legend=fixtureLegendText(sheet)
+    if(legend){
+      const note=document.createElement('p');note.className='fixture-legend';note.textContent='Обозначения: '+legend;stage.append(note)
+    }
     for(const item of items){
       const {issue}=sheetFixturePlacement(source(),item)
-      const position=issue?'требуется привязка · '+issue:item.w+' × '+item.d+' м'
-      const label=((source().fixtures.indexOf(item))+1)+'. '+item.name+' · '+position+(item.group?' · '+item.group:'')
+      const position=issue?'требуется привязка · '+issue:fixtureIsPoint(item)?Math.round(item.height*1000)+' мм от пола':Math.round(item.w*1000)+' × '+Math.round(item.d*1000)+' мм'
+      const label=fixtureDisplayCode(item,source().fixtures.indexOf(item))+'. '+fixtureDisplayName(item.name)+' · '+position+(item.group?' · '+item.group:'')
       if(archive){const row=document.createElement('p');row.textContent=(item.id===selected?'Выбрано: ':'')+label;stage.append(row)}
       else action(label,()=>{selected=item.id;roomId=rooms().some(r=>r.id===item.room)?item.room:roomId;render()},stage)
     }

@@ -55,7 +55,7 @@ function drawElevations(stage,plan,room,selectedWalls){
     for(const [index,f] of (plan.fixtures||[]).entries()){
       if(f.room!==room.id||!f.to||plannerWallKey(a,b)!==[f.from,f.to].sort().join('|')||!sheetPosition(plan,f))continue
       const {before,after}=fixtureWallAxis({a,b},face,f)
-      const x=x1+before,y=h-f.height,number=String(index+1)
+      const x=x1+before,y=h-f.height,number=String(fixtureDisplayCode(f,index))
       const radius=Math.max(.095,number.length*.043+.025)
       plannerSvg(svg,'circle',{cx:x,cy:y,r:radius,fill:'#8e461e','data-elevation-fixture':f.id})
       plannerSvg(svg,'text',{x,y,fill:'#fff','font-size':.11,'font-family':'Arial, sans-serif',
@@ -206,10 +206,18 @@ function previewLightColor(color,mode){
 }
 // A luminaire is shown as a mounting-plane marker at its exact plan position and height, not a photometric source.
 function fixtureLightFace(plan,item){
-  if(item.sheet!=='power'||item.name!=='Светильник'||!Number.isFinite(item.w)||item.w<=0||
+  if(item.sheet!=='power'||!['Светильник','Бра'].includes(item.name)||!Number.isFinite(item.w)||item.w<=0||
     !Number.isFinite(item.d)||item.d<=0||!Number.isFinite(item.angle)||!Number.isFinite(item.height)||item.height<0)return null
   const center=sheetPosition(plan,item)
   if(!center)return null
+  if(item.name==='Бра'){
+    const pose=fixtureDrawingPose(plan,item)
+    if(!item.to)return null
+    const rad=pose.angle*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad),shift=pose.inset+.015
+    const points=[[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]].map(([u,v])=>[
+      center.x+u*item.w*cos-shift*sin,center.y+u*item.w*sin+shift*cos,item.height+v*item.d])
+    return {points,color:'#f9edb4',light:item.id}
+  }
   const rad=item.angle*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad)
   const points=[[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]].map(([u,v])=>{
     const x=u*item.w,y=v*item.d

@@ -129,8 +129,9 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
       if(['removal','build'].includes(id))add(page,'p','С — номер стены. Длины указаны по линиям обводки. Внутренние размеры смотрите на исходном и итоговом планах.')
       if(id==='removal')add(page,'p','Красный пунктир — демонтируемые и изменяемые стены.')
       if(id==='build')add(page,'p','Зелёный цвет — новые и изменённые стены.')
+      if(id==='power'||id==='water')add(page,'p','Обозначения: '+fixtureLegendText(id))
       const rows=sheetFixtureRows(plan,id)
-      if(rows.length)page.append(sheetTable(['№','Предмет','Помещение','Высота, м','Группа','Положение'],rows))
+      if(rows.length)page.append(sheetTable(['Обозначение','Предмет','Помещение','Высота, м','Группа','Положение'],rows))
     }
   })
   for(const [id,table] of supplements){

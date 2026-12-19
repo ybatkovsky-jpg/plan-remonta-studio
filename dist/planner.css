@@ -407,8 +407,9 @@ dialog:has(.work-sheets) { width:min(96vw, 1050px); max-width:96vw }
 .sheet-fixture-target { cursor:grab; touch-action:none }
 .sheet-fixture-target:active { cursor:grabbing }
 .fixture-hit { pointer-events:all }
-.fixture-point-symbol { fill:#f9fff9; stroke:#24624e; stroke-width:1.5; vector-effect:non-scaling-stroke }
-.fixture-point-label { fill:#193e31; font-weight:800; pointer-events:none }
+.fixture-palette-items .button:has(.fixture-catalog-icon) { display:inline-flex; align-items:center; gap:.3rem }
+.fixture-catalog-icon { width:27px; height:27px; flex:none }
+.fixture-legend { font-size:.875rem; line-height:1.5; color:#294e40; margin:.45rem 0 }
 .fixture-rotate-line { stroke:#bf702b; stroke-width:1.5; vector-effect:non-scaling-stroke; pointer-events:none }
 .fixture-rotate-handle { fill:#fff4db; stroke:#a85617; stroke-width:2; vector-effect:non-scaling-stroke; cursor:crosshair }
 .fixture-ghost { pointer-events:none; fill:#4b9b6b55; stroke:#277c50; stroke-width:1.5; stroke-dasharray:3 2 }

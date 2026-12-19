@@ -478,7 +478,47 @@ test('сводка выдачи перечисляет только потеря
   plan.fixtures=[{...common,id:'ok'},{...common,id:'wrong',height:3}]
   plan.materials=[{id:'doorless',room:'room',surface:'threshold',name:'Порог',opening:'missing',usage:1,waste:0,pack:1,price:200}]
   const issues=Array.from(model.sheetPlacementIssues(plan),entry=>[entry.label,entry.roomName,entry.issue])
-  assert.deepEqual(issues,[['2. Розетка','Кухня','отметка выше потолка'],['Порог','Кухня','потерян дверной проём']])
+  assert.deepEqual(issues,[['Р2. Розетка','Кухня','отметка выше потолка'],['Порог','Кухня','потерян дверной проём']])
+})
+
+test('символы электрики различаются, ориентируются по стене и совпадают с ведомостью',()=>{
+  const plan=survey()
+  const [a,b]=plan.rooms[0].points
+  plan.rooms.push({id:'hall',name:'Холл',height:2.7,closed:true,points:[b,a,{x:0,y:-3,node:'ha'},{x:4,y:-3,node:'hb'}]})
+  plan.wallWidths={'n0|n1':200}
+  const wallPoint={sheet:'power',height:.9,w:.1,d:.1,angle:73,offset:2}
+  plan.fixtures=[{...wallPoint,id:'socket',name:'Розетка',room:'room',from:'n0',to:'n1'},
+    {...wallPoint,id:'switch',name:'Выключатель',room:'hall',from:'n0',to:'n1'},
+    {...wallPoint,id:'light',name:'Светильник',room:'room',from:'n0',to:null,dx:2,dy:1.5,height:2.5},
+    {...wallPoint,id:'sconce',name:'Бра',room:'hall',from:'n1',to:'n0',height:1.8}]
+  const svg=svgNode();model.drawWorkSheet(svg,plan,plan,'power')
+  const groups=svg.children.filter(node=>node.attrs['data-fixture'])
+  assert.equal(groups.length,4)
+  assert.equal(groups[0].attrs.transform,'translate(2 0) rotate(0)')
+  assert.match(groups[1].attrs.transform,/rotate\(-?180\)/)
+  assert.equal(groups[2].attrs.transform,'translate(2 1.5) rotate(0)')
+  const walk=node=>[node,...node.children.flatMap(walk)]
+  const symbols=groups.map(group=>walk(group).find(node=>node.attrs['data-fixture-glyph']).attrs['data-fixture-glyph'])
+  assert.deepEqual(symbols,['Розетка','Выключатель','Светильник','Бра'])
+  const codes=groups.map(group=>walk(group).find(node=>node.attrs['data-fixture-code']).textContent)
+  assert.deepEqual(codes,['Р1','В2','СВ3','Б4'])
+  assert.deepEqual(Array.from(model.sheetFixtureRows(plan,'power'),row=>row[0]),codes)
+  assert.deepEqual(Array.from(model.workDataTables(plan,[]).find(t=>t.name==='Оснащение').rows,row=>row[0]),codes)
+  assert.ok(model.fixtureLightFace(plan,plan.fixtures[3]))
+})
+
+test('ванна занимает 1700 × 700 мм на плане комнаты 10 м² и в 3D',()=>{
+  const plan=survey()
+  plan.rooms[0].points=plan.rooms[0].points.map((p,i)=>({...p,y:i>=2?2.5:0}))
+  plan.fixtures=[{id:'bath',name:'Ванна',sheet:'water',room:'room',from:'n0',dx:2,dy:1.25,w:1.7,d:.7,height:.6,angle:0}]
+  assert.equal(model.sheetMetrics(plan,plan.rooms[0]).floor,10)
+  const svg=svgNode();model.drawWorkSheet(svg,plan,plan,'water')
+  const body=svg.children.find(node=>node.attrs['data-fixture']==='bath')
+  const footprint=body.children.find(node=>node.attrs['data-fixture-footprint']==='bath')
+  assert.deepEqual([footprint.attrs.width,footprint.attrs.height],[1.7,.7])
+  const points=model.fixtureModelFaces(plan.fixtures[0],model.sheetPosition(plan,plan.fixtures[0])).flatMap(face=>face.points)
+  const width=axis=>Math.max(...points.map(p=>p[axis]))-Math.min(...points.map(p=>p[axis]))
+  assert.ok(Math.abs(width(0)-1.7)<1e-8&&Math.abs(width(1)-.7)<1e-8)
 })
 
 test('на тесном плане номер заменяет длинное имя, размеры и площадь остаются в легенде',()=>{
