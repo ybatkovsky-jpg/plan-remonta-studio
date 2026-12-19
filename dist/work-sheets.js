@@ -13,6 +13,12 @@ const sheetCatalog = {
   water: [...plumbingFixtures, ['Холодная вода', 0.12, 0.12, 0.5], ['Горячая вода', 0.12, 0.12, 0.5], ['Канализация', 0.16, 0.16, 0.3]],
 }
 const sheetSurfaces = { floor: 'Пол', walls: 'Стены', ceiling: 'Потолок', baseboard: 'Плинтус', threshold:'Порог' }
+const finishPresets = [
+  ['floor','Плитка','м²'], ['floor','Ламинат','м²'], ['floor','Линолеум','м²'],
+  ['walls','Обои','м²'], ['walls','Плитка','м²'], ['walls','Краска','л'],
+  ['ceiling','Краска','л'], ['ceiling','Потолочное покрытие','м²'],
+  ['baseboard','Плинтус','м'], ['threshold','Порог','м'],
+]
 const materialUnits=['кг','г','л','м³','м²','м','шт.','компл.']
 function materialBasisUnit(surface){return ['baseboard','threshold'].includes(surface)?'м':'м²'}
 function materialUnit(item){return materialUnits.includes(item?.unit)?item.unit:''}
@@ -297,6 +303,38 @@ function locateSheetItem(room, point, wallBound) {
   const { distance, ...anchor } = best
   return anchor
 }
+// Pick the room under the pointer. Wall-bound points snap to the nearest
+// interior wall face, retaining the existing wall-relative storage format.
+function locateFixtureOnPlan(plan, point, wallBound, preferredRoom) {
+  const rooms = plan.rooms.filter(room => room.closed)
+  const containing = rooms.find(room => sheetPointInside(point, plannerInsidePoints(room, plan.wallWidths, plan.wallSides)))
+  if (!wallBound) {
+    if (!containing) throw Error('Выберите место внутри помещения.')
+    return locateSheetItem(containing, point, false)
+  }
+  const candidates = containing ? [containing] : rooms
+  let best
+  for (const room of candidates) {
+    const faces = plannerRoomFaces(room, plan.wallWidths, plan.wallSides)
+    room.points.forEach((a, index) => {
+      const b = room.points[(index + 1) % room.points.length]
+      const face = faces[index]
+      const {start, end} = plannerFaceInterval(face, a, b)
+      const length = length2d(a, b)
+      const dx = (b.x-a.x)/length, dy = (b.y-a.y)/length
+      const lower=Math.max(0,start),upper=Math.min(length,end)
+      if(lower>upper)return
+      const offset = Math.max(lower, Math.min(upper, (point.x-a.x)*dx+(point.y-a.y)*dy))
+      const distance = Math.hypot(point.x-face.start.x-(offset-start)*dx, point.y-face.start.y-(offset-start)*dy)
+      if (!best || distance < best.distance-1e-8 || Math.abs(distance-best.distance)<1e-8 && room.id===preferredRoom) {
+        best = {distance, room:room.id, from:a.node, to:b.node, offset}
+      }
+    })
+  }
+  if (!best || best.distance > .5) throw Error('Щёлкните рядом со стеной нужного помещения.')
+  const {distance, ...anchor} = best
+  return anchor
+}
 function sheetMetrics(plan, room) {
   const openings = plan.openings.filter((o) => plannerSharesWall(room, {node:o.from}, {node:o.to}))
     .map((o) => ({ kind:o.kind, w:o.w, h:o.h, count:1 }))
@@ -552,12 +590,13 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
   label(sx+scaleLength/2,sy-font*.45,scaleLength+' м',font*.85)
   const markedCorners=new Set(), fixtureFaces=new Map()
   const checkConflicts=options.showConflicts&&['layout','furniture','water'].includes(sheet)
+  const visibleFixture=item=>item.sheet===sheet || sheet==='layout'&&options.showAllFixtures
   const conflicts=checkConflicts?sheetCollisionIds(options.collisionPairs||sheetFixtureCollisions(plan)):new Set()
   const boundary=new Map((checkConflicts?(options.boundaryIssues||sheetFixtureBoundaryIssues(plan)):[]).map(issue=>[issue.id,issue]))
   // Other-sheet and unplaced items are non-interactive outlines.
   for(const [index,item] of (plan.fixtures||[]).entries()){
     const issue=boundary.get(item.id),conflict=conflicts.has(item.id)
-    if((!conflict&&!issue)||(item.sheet===sheet&&!issue?.unplaced))continue
+    if((!conflict&&!issue)||(visibleFixture(item)&&!issue?.unplaced))continue
     const p=issue?.center||sheetPosition(plan,item)
     if(!p)continue
     const color=issue?'#a34e00':'#b42318'
@@ -568,7 +607,7 @@ function drawWorkSheet(svg, plan, base, sheet, options = {}) {
     label(p.x,p.y+font*.7,'№'+(index+1),font*.8,color)
   }
   for(const [index,item] of (plan.fixtures||[]).entries()){
-    if(item.sheet!==sheet)continue
+    if(!visibleFixture(item))continue
     const p=sheetPosition(plan,item)
     if(!p)continue
     const cornerKey=item.room+'|'+item.from

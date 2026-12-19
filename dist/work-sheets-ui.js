@@ -311,7 +311,7 @@ function openWorkSheets() {
   const base=compactSheetPlan(plan.surveyReference||p.surveyPlan||otherBase||plan)
   const archives=[...(p.issuedAlbums||[])]
   let sheet='layout', roomId=plan.rooms.find(r=>r.closed).id, selected='', placing=false, archive=null
-  let comparisonId='', surveyTarget=null
+  let comparisonId='', surveyTarget=null, showAllFixtures=true
   const source=()=>archive?.plan||plan
   const reference=()=>archive?.base||base
   const workRows=()=>archive?(archive.workRows??null):workRowsForProject({...p,apartmentPlan:plan})
@@ -331,7 +331,7 @@ function openWorkSheets() {
   const html='<section class="work-sheets"><div class="work-controls">'+
     '<label>Лист<select data-sheet></select></label><label>Помещение<select data-sheet-room></select></label>'+
     '<label>Ревизия<select data-archive></select></label></div>'+
-    '<p role="status" data-sheet-message></p><div data-placement-issues></div><div data-work-drawing></div><div data-sheet-tools></div>'+
+    '<div data-fixture-toolbar hidden></div><p role="status" data-sheet-message></p><div data-placement-issues></div><div data-work-drawing></div><div data-sheet-tools></div>'+
     '<div class="work-controls"><button type="button" class="button" data-issue>Зафиксировать ревизию</button>'+
     '<button type="button" class="button" data-album>Альбом / PDF</button>'+
     '<button type="button" class="button" data-xlsx>Ведомости XLSX</button></div>'+
@@ -346,7 +346,8 @@ function openWorkSheets() {
   // The geometry editor validates its own values. Unapplied inputs here are drafts.
   dialog.querySelector('form').noValidate=true
   const root=dialog.querySelector('.work-sheets'), get=s=>root.querySelector(s)
-  const status=get('[data-sheet-message]'), stage=get('[data-work-drawing]'), tools=get('[data-sheet-tools]')
+  const status=get('[data-sheet-message]'), stage=get('[data-work-drawing]'), tools=get('[data-sheet-tools]'), toolbar=get('[data-fixture-toolbar]')
+  let formSection=tools
   const report=t=>{status.textContent=t}
   function selectOptions(el,entries,value){
     el.replaceChildren(...entries.map(([key,text])=>new Option(text,key)));el.value=value
@@ -358,22 +359,34 @@ function openWorkSheets() {
     input.type=type
     input.value=value
     Object.assign(input,attrs)
-    wrapper.append(input);tools.append(wrapper)
+    wrapper.append(input);formSection.append(wrapper)
     return input
   }
   function choice(label,entries,value){
     const wrapper=document.createElement('label');wrapper.textContent=label
     const select=document.createElement('select')
-    selectOptions(select,entries,value);wrapper.append(select);tools.append(wrapper);return select
+    selectOptions(select,entries,value);wrapper.append(select);formSection.append(wrapper);return select
   }
-  function action(label,fn,where=tools){
+  function action(label,fn,where=formSection){
     const b=document.createElement('button');b.type='button';b.className='button';b.textContent=label
     b.onclick=()=>{try{fn()}catch(e){report(e.message)}};where.append(b);return b
   }
-  function fields(){
+  function fixtureAt(data,point,preferredRoom=roomId){
+    const wallBound=data.sheet!=='furniture'&&data.name!=='Светильник'&&!plumbingModels.has(data.name)
+    const anchor=locateFixtureOnPlan(plan,point,wallBound,preferredRoom)
+    const {issue}=sheetFixturePlacement(plan,{...data,...anchor})
+    if(issue)throw Error('Выберите другое место · '+issue+'.')
+    return {...data,...anchor}
+  }
+  function fields(svg,placementName){
     const item=plan.fixtures.find(v=>v.id===selected)
     const catalog=sheetCatalog[sheet]
-    const defaults=item||{name:catalog[0][0],w:catalog[0][1],d:catalog[0][2],height:catalog[0][3],angle:0,group:''}
+    const initial=catalog.find(row=>row[0]===placementName)||catalog[0]
+    const defaults=item||{name:initial[0],w:initial[1],d:initial[2],height:initial[3],angle:0,group:''}
+    const details=document.createElement('details'), summary=document.createElement('summary')
+    summary.textContent=item?'Точные размеры и свойства · '+item.name:'Точные размеры перед размещением (необязательно)'
+    details.append(summary);tools.append(details)
+    const panel=document.createElement('div');panel.className='fixture-properties';details.append(panel);formSection=panel
     const kind=choice('Предмет',catalog.map(r=>[r[0],r[0]]),defaults.name)
     const width=control('Ширина, м','number',defaults.w,{step:'any',min:'0.01'})
     const depth=control('Глубина, м','number',defaults.d,{step:'any',min:'0.01'})
@@ -388,22 +401,21 @@ function openWorkSheets() {
     }
     function read(){
       const w=width.valueAsNumber,d=depth.valueAsNumber,z=height.valueAsNumber,a=angle.valueAsNumber
-      if(!(w>0&&w<=20&&d>0&&d<=20&&z>=0&&z<=room().height&&Number.isFinite(a)))throw Error('Проверьте габариты, поворот и высоту относительно потолка.')
+      if(!(w>0&&w<=20&&d>0&&d<=20&&z>=0&&z<=20&&Number.isFinite(a)))throw Error('Проверьте габариты, поворот и высоту.')
       return {sheet,name:kind.value,w,d,height:z,angle:a%360,group:group.value.trim()}
     }
     const put=(point)=>{
-      const data=read()
-      const wallBound=sheet!=='furniture'&&data.name!=='Светильник'&&!plumbingModels.has(data.name)
-      const anchor=locateSheetItem(room(),point,wallBound)
-      const {issue}=sheetFixturePlacement(plan,{...data,...anchor})
-      if(issue)throw Error('Выберите другое место · '+issue+'.')
-      if(item)Object.assign(item,data,anchor)
-      else{const next={id:uid(),...data,...anchor};plan.fixtures.push(next);selected=next.id}
-      placing=false;report('Положение сохранено на листе.');render()
+      const data=fixtureAt(read(),point)
+      if(item)Object.assign(item,data)
+      else{const next={id:uid(),...data};plan.fixtures.push(next);selected=next.id}
+      roomId=data.room;placing=false;render();report(data.name+' · '+room().name+'. Размещено. Перетащите предмет или сохраните рабочие листы.')
     }
-    action(item?'Переместить на плане':'Поставить на план',()=>{
-      read();placing=true;report('Щёлкните в выбранной комнате. Для настенной точки щёлкните рядом со стеной.')
-    })
+    const beginPlacement=()=>{
+      const data=read();placing=true;svg.classList.add('is-placing')
+      report(data.name+' — щёлкните на плане в нужной комнате'+(data.sheet!=='furniture'&&data.name!=='Светильник'&&!plumbingModels.has(data.name)?' рядом со стеной.':'.'))
+      toolbar.querySelector('[data-cancel-placement]').hidden=false
+    }
+    action(item?'Переместить на плане':'Поставить на план',beginPlacement)
     if(item){
       let readOffset=()=>({})
       if(item.to){
@@ -446,10 +458,13 @@ function openWorkSheets() {
       action('Удалить предмет',()=>{plan.fixtures=plan.fixtures.filter(v=>v!==item);selected='';render()})
       action('Новый предмет',()=>{selected='';render()})
     }
-    return put
+    formSection=tools
+    if(placementName)beginPlacement()
+    return {put, read}
   }
-  function finishFields(svg){
+  function finishFields(svg,presetIndex){
     const item=plan.materials.find(m=>m.id===selected)
+    const preset=finishPresets[presetIndex]
     const moving=item && item.room!==roomId
     let needsZone=Boolean(moving && item.areaBox)
     let areaBox=moving?null:item?.areaBox||null, first=null, drawingZone=false
@@ -458,7 +473,7 @@ function openWorkSheets() {
       note.textContent='Материал «'+item.name+'» будет перенесён в помещение «'+room().name+'» после применения изменений.'
       tools.append(note)
     }
-    const surface=choice('Поверхность',Object.entries(sheetSurfaces),item?.surface||'floor')
+    const surface=choice('Поверхность',Object.entries(sheetSurfaces),item?.surface||preset?.[0]||'floor')
     const doors=plan.openings.filter(o=>o.kind==='door' && plannerSharesWall(room(),{node:o.from},{node:o.to}) &&
       !plan.materials.some(m=>m!==item && m.surface==='threshold' && m.opening===o.id))
     const doorOptions=doors.map(o=>[o.id,'П'+(plan.openings.indexOf(o)+1)+' · '+o.w+' м'])
@@ -466,13 +481,13 @@ function openWorkSheets() {
     if(chooseNewDoor)doorOptions.unshift(['','Выберите дверь'])
     const doorField=choice('Дверной проём',doorOptions,chooseNewDoor?'':item?.opening||doors[0]?.id||'')
     doorField.parentElement.hidden=true
-    const name=control('Материал','text',item?.name||'',{maxLength:80})
+    const name=control('Материал','text',item?.name||preset?.[1]||'',{maxLength:80})
     const zone=control('Объём зоны (пусто — вся поверхность)','number',needsZone?'':item?.zone||'',{min:'0.001',step:'any'})
-    const unit=choice('Единица материала',[['','Не задана'],...materialUnits.map(v=>[v,v])],materialUnit(item))
-    const usage=control('Расход материала на м² или м','number',item?.usage??1,{min:'0.001',step:'any'})
+    const unit=choice('Единица материала',[['','Не задана'],...materialUnits.map(v=>[v,v])],materialUnit(item)||preset?.[2]||'')
+    const usage=control('Расход материала на м² или м','number',item?.usage??(preset?.[2]==='л'?'':1),{min:'0.001',step:'any'})
     const waste=control('Запас, %','number',item?.waste??0,{min:'0',step:'any'})
-    const pack=control('Количество в упаковке','number',item?.pack??1,{min:'0.001',step:'any'})
-    const price=control('Цена упаковки, ₽','number',item?.price??0,{min:'0',step:'any'})
+    const pack=control('Количество в упаковке','number',item?.pack??(preset?'':1),{min:'0.001',step:'any'})
+    const price=control('Цена упаковки, ₽','number',item?.price??(preset?'':0),{min:'0',step:'any'})
     function updateUnitLabels(){
       const basis=materialBasisUnit(surface.value), measure=unit.value
       usage.parentElement.firstChild.textContent=measure?'Расход, '+measure+'/'+basis:'Расход материала на '+basis
@@ -551,6 +566,10 @@ function openWorkSheets() {
         render()
       })
     }
+    if(preset){
+      report(preset[1]+' · '+sheetSurfaces[preset[0]]+'. Выберите помещение, укажите расход и упаковку. Можно отметить зону на плане или применить ко всей поверхности.')
+      tools.scrollIntoView({block:'nearest'})
+    }
   }
   function renderDiagnostics(diagnostics){
     const region=get('[data-placement-issues]')
@@ -608,13 +627,141 @@ function openWorkSheets() {
       finally{create.disabled=false}
     }
   }
-  function render(){
+  function fixtureToolbar(placementName){
+    toolbar.hidden=false
+    const palette=document.createElement('div');palette.className='fixture-palette';toolbar.append(palette)
+    const label=document.createElement('strong');label.textContent='Выберите предмет, затем щёлкните на плане';palette.append(label)
+    const buttons=document.createElement('div');buttons.className='fixture-palette-items';palette.append(buttons)
+    for(const entry of sheetCatalog[sheet]){
+      const button=action(entry[0],()=>{selected='';render(entry[0]);stage.querySelector('svg').scrollIntoView({block:'nearest'})},buttons)
+      button.dataset.fixtureCatalog=entry[0]
+      button.setAttribute('aria-pressed',String(entry[0]===placementName))
+      button.title=entry[1]+' × '+entry[2]+' м'
+    }
+    const cancel=action('Отменить размещение',()=>{render();report('Размещение отменено.')},buttons)
+    cancel.dataset.cancelPlacement='';cancel.hidden=true
+    const item=plan.fixtures.find(v=>v.id===selected)
+    if(item){
+      const selection=document.createElement('div');selection.className='fixture-selection';toolbar.append(selection)
+      const title=document.createElement('strong');title.textContent=item.name+' · '+room().name;selection.append(title)
+      const angle=document.createElement('span');angle.textContent='Поворот '+Math.round(item.angle)+'°';selection.append(angle)
+      for(const delta of [-90,90])action(delta<0?'↶ 90°':'↷ 90°',()=>{
+        item.angle=(item.angle+delta)%360;render();report(item.name+' · поворот '+Math.round(item.angle)+'°')
+      },selection)
+      action('Свойства',()=>{const details=tools.querySelector('details');details.open=true;details.scrollIntoView({block:'nearest'})},selection)
+      action('Удалить',()=>{plan.fixtures=plan.fixtures.filter(v=>v!==item);selected='';render();report(item.name+' удалён.')},selection)
+      const saveButton=action('Сохранить листы',()=>dialog.querySelector('form').requestSubmit(),selection)
+      saveButton.classList.add('primary')
+      const hint=document.createElement('span');hint.textContent='Тяните предмет для перемещения, оранжевую ручку — для поворота.';selection.append(hint)
+    }
+  }
+  function decorateFixtureDrawing(svg,items,editable,rotationHandle=false){
+    const matrix=svg.getScreenCTM()
+    const scale=matrix?Math.hypot(matrix.a,matrix.b)||1:1
+    const size=px=>px/scale
+    const groups=new Map([...svg.querySelectorAll('[data-fixture]')].map(node=>[node.dataset.fixture,node]))
+    for(const item of items){
+      const group=groups.get(item.id)
+      if(!group)continue
+      if(editable)group.classList.add('sheet-fixture-target')
+      const caption=plannerSvg(group,'title');caption.textContent=item.name+' · '+rooms().find(r=>r.id===item.room)?.name
+      const w=Math.max(item.w,size(24)),d=Math.max(item.d,size(24))
+      if(item.sheet==='power'||item.sheet==='water'&&!plumbingModels.has(item.name)){
+        plannerSvg(group,'circle',{r:size(7),class:'fixture-point-symbol'})
+        const text=plannerSvg(group,'text',{y:size(2.6),'font-size':size(9),'text-anchor':'middle',class:'fixture-point-label'})
+        text.textContent=String(source().fixtures.indexOf(item)+1)
+      }
+      if(editable)plannerSvg(group,'rect',{x:-w/2,y:-d/2,width:w,height:d,fill:'transparent',class:'fixture-hit'})
+      if(rotationHandle && item.id===selected){
+        const y=-d/2-size(20)
+        plannerSvg(group,'line',{x1:0,y1:-d/2,x2:0,y2:y,class:'fixture-rotate-line'})
+        plannerSvg(group,'circle',{cx:0,cy:y,r:size(8),class:'fixture-rotate-handle','data-fixture-rotate':item.id})
+      }
+    }
+    return size
+  }
+  function bindFixtureDrawing(svg,items,fields){
+    if(!fields)return
+    const size=decorateFixtureDrawing(svg,items,true,true)
+    const world=e=>new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse())
+    const transform=(point,angle)=>'translate('+point.x+' '+point.y+') rotate('+angle+')'
+    let drag=null,ghost=null,suppressClick=false
+    const pick=e=>items.find(item=>item.id===e.target.closest('[data-fixture]')?.dataset.fixture)
+    const select=item=>{selected=item.id;roomId=item.room;render();report(item.name+' выбран. Перетащите предмет или ручку поворота.')}
+    svg.onclick=e=>{
+      if(suppressClick){suppressClick=false;return}
+      try{
+        if(placing)fields.put(world(e))
+        else{const item=pick(e);if(item)select(item)}
+      }catch(error){report(error.message)}
+    }
+    svg.onpointerdown=e=>{
+      if(placing||e.button!==0)return
+      const item=pick(e),center=item&&sheetPosition(plan,item)
+      if(!center)return
+      const point=world(e),group=e.target.closest('[data-fixture]')
+      drag={item,center,group,point,x:e.clientX,y:e.clientY,id:e.pointerId,
+        rotate:Boolean(e.target.closest('[data-fixture-rotate]')),candidate:null,moved:false}
+      svg.setPointerCapture(e.pointerId);e.preventDefault()
+    }
+    svg.onpointermove=e=>{
+      if(drag && drag.id===e.pointerId){
+        if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<3&&!drag.moved)return
+        drag.moved=true
+        const point=world(e)
+        try{
+          const item=drag.item
+          if(drag.rotate){
+            const direction=p=>Math.atan2(p.y-drag.center.y,p.x-drag.center.x)
+            const angle=Math.round(item.angle+(direction(point)-direction(drag.point))*180/Math.PI)%360
+            drag.candidate={...item,angle}
+          }else{
+            drag.candidate=fixtureAt(item,{x:drag.center.x+point.x-drag.point.x,y:drag.center.y+point.y-drag.point.y},item.room)
+          }
+          const candidate=drag.candidate,center=sheetPosition(plan,candidate)
+          drag.group.setAttribute('transform',transform(center,candidate.angle))
+          report(item.name+(drag.rotate?' · поворот '+candidate.angle+'°':' · '+rooms().find(r=>r.id===candidate.room).name))
+        }catch(error){drag.candidate=null;drag.group.setAttribute('transform',transform(drag.center,drag.item.angle));report(error.message)}
+        return
+      }
+      if(!placing)return
+      ghost?.remove();ghost=null
+      try{
+        const candidate=fixtureAt(fields.read(),world(e)),center=sheetPosition(plan,candidate)
+        ghost=plannerSvg(svg,'g',{transform:transform(center,candidate.angle),class:'fixture-ghost'})
+        plannerSvg(ghost,'rect',{x:-candidate.w/2,y:-candidate.d/2,width:candidate.w,height:candidate.d,rx:size(2)})
+        if(candidate.w<size(14)||candidate.d<size(14))plannerSvg(ghost,'circle',{r:size(7)})
+      }catch{}
+    }
+    svg.onpointerleave=()=>{ghost?.remove();ghost=null}
+    const end=(e,cancelled=false)=>{
+      if(!drag||drag.id!==e.pointerId)return
+      const {item,candidate,moved}=drag;drag=null;suppressClick=true
+      if(svg.hasPointerCapture(e.pointerId))svg.releasePointerCapture(e.pointerId)
+      if(!cancelled&&candidate)Object.assign(item,candidate)
+      select(item)
+      if(cancelled||moved&&!candidate)report('Перемещение отменено. Выберите допустимое место.')
+    }
+    svg.onpointerup=e=>end(e)
+    svg.onpointercancel=e=>end(e,true)
+    svg.oncontextmenu=e=>{
+      if(placing){e.preventDefault();render();report('Размещение отменено.');return}
+      const item=pick(e);if(!item)return
+      e.preventDefault();item.angle=(item.angle+90)%360;select(item);report(item.name+' · поворот '+Math.round(item.angle)+'°')
+    }
+  }
+  function render(placementName='',presetIndex=-1){
     refreshElevationPicker()
-    stage.replaceChildren();tools.replaceChildren();placing=false
+    stage.replaceChildren();tools.replaceChildren();toolbar.replaceChildren();toolbar.hidden=true;formSection=tools;placing=false
     roomId=room().id
     selectOptions(get('[data-sheet-room]'),rooms().map(r=>[r.id,r.name]),roomId)
     selectOptions(get('[data-archive]'),[['','Текущий черновик'],...archives.map(a=>[a.id,a.title])],archive?.id||'')
     get('[data-issue]').hidden=Boolean(archive)
+    if(archive){
+      toolbar.hidden=false
+      const notice=document.createElement('span');notice.textContent='Архивная ревизия доступна для просмотра. Для редактирования откройте черновик.';toolbar.append(notice)
+      action('Редактировать черновик',()=>{archive=null;selected='';comparisonId='';surveyTarget=null;report('');render()},toolbar)
+    }
     const diagnostics=sheetLayoutDiagnostics(source())
     renderDiagnostics(diagnostics)
     if(sheet==='quantities'){
@@ -660,7 +807,22 @@ function openWorkSheets() {
     if(sheet==='elevation'){ drawElevations(stage,source(),room());return }
     const svg=plannerSvg(stage,'svg',{class:'work-board','aria-label':sheetNames[sheet]})
     const showConflicts=['layout','furniture','water'].includes(sheet)
-    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0],showConflicts,collisionPairs:diagnostics.collisions,boundaryIssues:diagnostics.boundary})
+    drawWorkSheet(svg,source(),reference(),sheet,{room:roomId,selected,surveyMark:surveyTarget?.element.split(' · ')[0],showAllFixtures,showConflicts,collisionPairs:diagnostics.collisions,boundaryIssues:diagnostics.boundary})
+    if(sheet==='layout'){
+      const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=showAllFixtures
+      label.className='fixture-layer-toggle';label.append(check,document.createTextNode('Мебель, сантехника и электрика'));stage.prepend(label)
+      check.onchange=()=>{showAllFixtures=check.checked;render()}
+      if(showAllFixtures){
+        decorateFixtureDrawing(svg,source().fixtures||[],!archive)
+      }
+      if(showAllFixtures&&!archive){
+        svg.onclick=e=>{
+          const item=plan.fixtures.find(v=>v.id===e.target.closest('[data-fixture]')?.dataset.fixture)
+          if(!item)return
+          sheet=item.sheet;selected=item.id;roomId=item.room;get('[data-sheet]').value=sheet;render();report(item.name+' выбран для редактирования.')
+        }
+      }
+    }
     if(sheet==='layout' && surveyTarget){
       svg.setAttribute('tabindex','-1')
       svg.setAttribute('aria-label',sheetNames[sheet]+' · '+surveyTarget.element+' · '+surveyTarget.instruction)
@@ -678,24 +840,33 @@ function openWorkSheets() {
       stage.append(note)
     }
     if(sheet==='removal'||sheet==='build'){
-      const note=document.createElement('p');note.textContent=sheet==='removal'?'Красный пунктир — стены исходного плана, которые убираются или меняются.':'Зелёный — новые стены и новое положение изменённых стен.'
+      const note=document.createElement('p');note.textContent=(sheet==='removal'?'Красный пунктир — стены исходного плана, которые убираются или меняются.':'Зелёный — новые стены и новое положение изменённых стен.')+' Лист формируется автоматически из изменений варианта планировки. Сохраните исходный план, создайте новый вариант в редакторе и измените стены.'
       stage.append(note)
+      if(!archive)action('Сохранить листы и открыть редактор стен',()=>{
+        dialog.querySelector('form').requestSubmit()
+        if(!dialog.open)openApartmentPlanner()
+      },stage)
     }
     if(sheet==='finish'){
-      if(!archive) finishFields(svg)
+      if(!archive){
+        toolbar.hidden=false
+        const palette=document.createElement('div');palette.className='fixture-palette';toolbar.append(palette)
+        const caption=document.createElement('strong');caption.textContent='Выберите материал для поверхности';palette.append(caption)
+        const buttons=document.createElement('div');buttons.className='fixture-palette-items';palette.append(buttons)
+        for(const [index,preset] of finishPresets.entries()){
+          const button=action(preset[1]+' · '+sheetSurfaces[preset[0]],()=>{selected='';render('',index)},buttons)
+          button.dataset.finishPreset=String(index)
+          button.setAttribute('aria-pressed',String(index===presetIndex))
+        }
+        finishFields(svg,presetIndex)
+      }
       const rows=materialLines(source()).filter(m=>m.room===roomId)
       if(rows.length)stage.append(sheetTable(['Поверхность','Материал','Объём','Ед. объёма','Ед. материала','Упаковок','Сумма, ₽'],rows.map(m=>[sheetSurfaces[m.surface],m.name,m.issue?'Требуется привязка':m.qty,materialBasisUnit(m.surface),materialUnit(m)||'Не задана',m.packs,m.sum])))
     }
     if(!sheetCatalog[sheet])return
     const items=(source().fixtures||[]).filter(v=>v.sheet===sheet)
-    const put=archive?null:fields()
-    svg.onclick=(e)=>{
-      if(archive)return
-      try{
-        if(placing)put(new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse()))
-        else{const hit=e.target.closest('[data-fixture]');if(hit){selected=hit.dataset.fixture;roomId=items.find(v=>v.id===selected).room;render()}}
-      }catch(err){report(err.message)}
-    }
+    if(!archive){fixtureToolbar(placementName);bindFixtureDrawing(svg,items,fields(svg,placementName))}
+    else decorateFixtureDrawing(svg,items,false)
     for(const item of items){
       const {issue}=sheetFixturePlacement(source(),item)
       const position=issue?'требуется привязка · '+issue:item.w+' × '+item.d+' м'
@@ -706,7 +877,10 @@ function openWorkSheets() {
   }
   selectOptions(get('[data-sheet]'),[...Object.entries(sheetNames),['3d','3D-просмотр']],sheet)
   get('[data-sheet]').onchange=e=>{sheet=e.target.value;selected='';surveyTarget=null;report('');render()}
-  get('[data-sheet-room]').onchange=e=>{roomId=e.target.value;selected='';render()}
+  get('[data-sheet-room]').onchange=e=>{
+    const preset=toolbar.querySelector('[data-finish-preset][aria-pressed="true"]')
+    roomId=e.target.value;selected='';render('',preset?Number(preset.dataset.finishPreset):-1)
+  }
   get('[data-archive]').onchange=e=>{archive=archives.find(a=>a.id===e.target.value)||null;comparisonId='';selected='';surveyTarget=null;report('');render()}
   get('[data-issue]').onclick=()=>{
     try {
