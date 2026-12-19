@@ -163,16 +163,15 @@ const server = createServer((req, res) => {
     },
   )
 })
-server.listen(port, () => {
-  // PORT=0 — любой свободный порт: печатаем тот, что достался площадке.
-  const actual = server.address().port
-  console.log(`Локальная площадка: http://localhost:${actual}/  (${built ? 'собранный воркер' : 'исходники'})`)
-  console.log(`Кабинет:            http://localhost:${actual}/workspace.html`)
-  console.log(`Вход:               http://localhost:${actual}/signin-with-chatgpt`)
+server.listen(port, process.env.DEV_BIND, () => {
+  const { port } = server.address()
+  console.log(`Локальная площадка: http://localhost:${port}/  (${built ? 'собранный воркер' : 'исходники'})`)
+  console.log(`Кабинет:            http://localhost:${port}/workspace.html`)
+  console.log(`Вход:               http://localhost:${port}/signin-with-chatgpt`)
   // Площадка слушает все интерфейсы: по адресу в сети кабинет открывается и с телефона.
   const lan = Object.values(networkInterfaces())
     .flat()
     .filter((net) => net?.family === 'IPv4' && !net.internal && net.address.startsWith('192.168.'))
     .map((net) => net.address)[0]
-  if (lan) console.log(`В локальной сети:   http://${lan}:${actual}/`)
+  if (lan && !process.env.DEV_BIND) console.log(`В локальной сети:   http://${lan}:${port}/`)
 })

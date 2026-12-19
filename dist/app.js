@@ -696,6 +696,9 @@ function personRow(m) {
   )
 }
 function dashboard(p) {
+  const savedPlan = p.apartmentPlan
+  const hasRooms = savedPlan && plannerDocument(savedPlan).rooms.some(room => room.closed)
+  const example = !savedPlan && p.id === demo.id
   const taken = p.jobs.filter((j) => j.provider).length,
     done = p.jobs.filter((j) => j.accepted).length
   const options = state.projects
@@ -738,8 +741,10 @@ function dashboard(p) {
     btn('Копия плана', 'data-plan-backup') +
     (p.apartmentPlan?.rooms?.some(room => room.closed) ? btn('Рабочие листы', 'data-work-sheets') : '') +
     btn('Обмеры помещений', 'data-measure="list"') +
-    '<p>Выберите помещение, чтобы добавить работы.</p></div><div class="drawing">' +
-    iso() +
+    (hasRooms || example ? '<p>Выберите помещение, чтобы добавить работы.</p>' : '') +
+    '</div><div class="drawing">' +
+    (hasRooms ? '<svg data-project-drawing aria-label="План объекта по обмерам"></svg><footer>План по обмерам</footer>' :
+      example ? iso() : '<p class="empty">Создайте план квартиры и сохраните контуры помещений.</p>') +
     '</div></section>' +
     '<section class="scope-list"><div class="section-head"><div><div class="kicker-small">Состав проекта</div><h2>Работы</h2></div>' +
     btn('＋ Добавить', 'data-modal="trades"') +
@@ -754,6 +759,31 @@ function dashboard(p) {
     (teams.map(teamCard).join('') || '<p class="empty">В этом городе пока нет специалистов.</p>') +
     '</div></section>'
   )
+}
+
+function renderDashboardDrawing(p) {
+  const svg = content.querySelector('[data-project-drawing]')
+  if (!svg) return
+  const plan = plannerDocument(p.apartmentPlan)
+  try {
+    drawWorkSheet(svg, plan, plan, 'layout')
+    for (const room of plan.rooms.filter(room => room.closed)) {
+      const target = plannerSvg(svg, 'g', {
+        class: 'plan-room', tabindex: '0', role: 'button',
+        'aria-label': room.name, 'data-room': room.name,
+      })
+      const ring = plannerInsidePoints(room, plan.wallWidths, plan.wallSides)
+      plannerSvg(target, 'polygon', {
+        points: ring.map(point => point.x + ',' + point.y).join(' '),
+        fill: 'transparent', 'vector-effect': 'non-scaling-stroke',
+      })
+    }
+  } catch {
+    const message = document.createElement('p')
+    message.className = 'empty'
+    message.textContent = 'Не удалось показать сохранённый план. Откройте редактор для проверки контура.'
+    svg.parentElement.replaceChildren(message)
+  }
 }
 function teamCard(m) {
   const work = (m.portfolio || [])[0]
@@ -849,6 +879,7 @@ function render() {
   }
   if (page === 'project') {
     content.innerHTML = dashboard(p)
+    renderDashboardDrawing(p)
     return
   }
   if (page === 'work') {
@@ -1673,7 +1704,7 @@ function job(id) {
   }
   picker.onchange()
 }
-async function requestOffer(value, confirmed = false) {
+async function requestOffer(value, scopeId = '') {
   const [jid, mid] = value.split('|'),
     p = project(),
     j = p.jobs.find((x) => x.id === jid)
@@ -1685,41 +1716,56 @@ async function requestOffer(value, confirmed = false) {
         'Требуется подписка',
         '<p>Для прямого запроса необходим действующий тариф.</p>' + btn('Тарифы', 'data-open-tariffs'),
       )
-    if (!confirmed) {
-      show(
-        'Прямой запрос КП',
-        '<p>' + esc(who(mid).name) + ' · ' + esc(jobLabel(j)) + '</p>' + scopeReview(p, j),
-        () => requestOffer(value, true),
-        'Отправить запрос',
-      )
-      dialog.returnToRequest = () => requestOffer(value)
-      if (dialog.querySelector('[data-request-edit]')) dialog.querySelector('form > button:last-child').disabled = true
-      return
+    const existing = market.mine.find(r => r.project === p.id && r.job === j.id && r.status === 'open')
+    const published = existing ? { measured: JSON.parse(existing.measured || '[]') } : null
+    show(
+      'Прямой запрос КП',
+      '<p>' + esc(who(mid).name) + ' · ' + esc(existing?.title || trades[j.trade][1]) + '</p>' +
+      (existing ? '<p>Приглашение к открытой заявке</p>' + requestRevisionLabel(existing) +
+        requestQuantityList(JSON.parse(existing.quantities || '[]')) : requestScopeField) +
+      '<div id="request-geometry"></div>',
+      async f => {
+        const archive = selectedRequestScope(p, j, f.get('scope'))
+        try {
+          await boardApi('/invite', {
+            target: mid.slice(6),
+            ...(existing ? { existingRequest: existing.id } : archive || scopePayload(p, j)),
+            confirmed: f.has('confirmRooms'),
+            project: p.id,
+            job: j.id,
+            city: existing?.city || p.city,
+            trade: existing?.trade ?? j.trade,
+            title: existing?.title || jobLabel(archive ? { ...j, rooms: archive.rooms } : j).slice(0, 120),
+            description: 'Просим направить предложение по указанным работам.',
+            site_label: p.type + ' · ' + p.city,
+            quantities: existing || archive ? [] : jobQuantities(p, j),
+          })
+          if (!j.req.includes(mid)) j.req.push(mid)
+          save()
+          market = await boardApi()
+          job(jid)
+          toast('Прямой запрос доставлен исполнителю')
+        } catch (e) {
+          if (e.status === 402)
+            return show('Требуется подписка', '<p>' + esc(e.message) + '</p>' + btn('Тарифы', 'data-open-tariffs'))
+          if (e.status === 409) await refreshMarket().catch(() => {})
+          throw e
+        }
+      },
+      'Отправить запрос',
+    )
+    const form = dialog.querySelector('form'), source = form.elements.scope
+    const box = form.querySelector('#request-geometry')
+    function updateScope() {
+      box.innerHTML = scopeReview(p, j, published || selectedRequestScope(p, j, source?.value))
+      form.querySelector('button.primary').disabled = !!box.querySelector('[data-request-edit]')
+      dialog.returnToRequest = () => requestOffer(value, source?.value)
     }
-    try {
-      await boardApi('/invite', {
-        target: mid.slice(6),
-        ...scopePayload(p, j),
-        confirmed,
-        project: p.id,
-        job: j.id,
-        city: p.city,
-        trade: j.trade,
-        title: jobLabel(j).slice(0, 120),
-        description: 'Просим направить предложение по указанным работам.',
-        site_label: p.type + ' · ' + p.city,
-        quantities: jobQuantities(p, j),
-      })
-      if (!j.req.includes(mid)) j.req.push(mid)
-      save()
-      market = await boardApi()
-      job(jid)
-      toast('Прямой запрос доставлен исполнителю')
-    } catch (e) {
-      if (e.status === 402)
-        return show('Требуется подписка', '<p>' + esc(e.message) + '</p>' + btn('Тарифы', 'data-open-tariffs'))
-      toast(e.message)
+    if (source) {
+      fillRequestScopePicker(source, p, j, scopeId)
+      source.onchange = updateScope
     }
+    updateScope()
     return
   }
   if (j.req.includes(mid)) return toast('Запрос уже добавлен')
@@ -1817,4 +1863,6 @@ function startInterface() {
     rolePicker.onchange()
   }
 }
-startWorkspace()
+// The cabinet's first render may need planner and working-sheet functions.
+// All deferred workspace scripts must be evaluated before sync starts.
+document.addEventListener('DOMContentLoaded', startWorkspace, { once: true })

@@ -36,7 +36,8 @@ function discussionActions(r, owner) {
     btn('Обсуждение', 'data-thread="' + r.id + '"') +
     (owner && r.offers?.length ? btn('Сравнить КП', 'data-compare="' + r.id + '"') : '') +
     (!owner && r.status === 'open' ? btn('Предложить замер', 'data-event="visit" data-r="' + r.id + '"') : '') +
-    (selected ? btn('Фото и замечания', 'data-map="' + r.id + '"') : '') +
+    (selected ? btn('Фото и замечания', 'data-map="' + r.id + '"') :
+      owner && r.status === 'done' ? btn('Доступ к плану', 'data-map="' + r.id + '"') : '') +
     (!owner && selected ? btn('Согласовать допработы', 'data-event="change" data-r="' + r.id + '"') : '') +
     '</div>'
   )
@@ -168,7 +169,7 @@ function detailText(e) {
     ]
   return ''
 }
-function eventHtml(e, r, owner) {
+function eventHtml(e, r, owner, onPlan = false) {
   const attr = ' data-r="' + r.id + '" data-peer="' + esc(e.public_id) + '"'
   return (
     '<article class="bid"><strong>' +
@@ -180,6 +181,10 @@ function eventHtml(e, r, owner) {
     '</p><small>' +
     esc(detailText(e)) +
     '</small>' +
+    (!onPlan && e.kind === 'pin' && e.extra.map === 'actual' && e.extra.revisionKey
+      ? btn('Показать отметку · план №' + esc(e.extra.planNumber || 1),
+        'data-map="' + esc(r.id) + '" data-map-version="' + esc(e.extra.revisionKey) + '" data-map-pin="' + esc(e.id) + '"')
+      : '') +
     (e.has_photo
       ? '<img loading="lazy" class="discussion-photo" alt="Фото к записи" src="/api/board/photo?id=' +
         encodeURIComponent(e.id) +
@@ -317,6 +322,11 @@ const declinePrompts = {
   change: { heading: 'Допработа не согласована', label: 'Почему (по желанию)', toast: 'Ответ отправлен мастеру' },
 }
 function eventForm(kind, r, peer, pin, location, prompt = false) {
+  const operation = kind === 'pin' && location?.map === 'actual'
+    ? Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
+    : null
+  let pinUploads = []
+  let needsPinLocation = false
   const owner = requestOwner(r),
     chosen = r.offers?.find((x) => x.id === r.chosen),
     my = market.sent.find((x) => x.id === r.id)
@@ -348,8 +358,10 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
       field(
         'Вложения · PDF, PNG, JPEG, до 6 файлов по 5 МБ',
         input('attachments', 'type="file" multiple accept="application/pdf,image/jpeg,image/png"'),
-      ),
+      ) + (operation ? '<div data-pin-relocate hidden><p>План изменился. Выберите место замечания на новой версии.</p>' +
+        '<button type="button" class="button" data-new-pin-location>Выбрать точку на новом плане</button></div>' : ''),
     async (f) => {
+      if (needsPinLocation) return
       const photo = await photoData(f)
       // Необязательное пояснение к отказу можно пропустить: сам отказ уже доставлен.
       if (
@@ -365,30 +377,79 @@ function eventForm(kind, r, peer, pin, location, prompt = false) {
       for (const key of ['delta', 'low', 'high', 'fee']) if (f.has(key)) b[key] = Math.round(Number(f.get(key)) * 100)
       if (location) Object.assign(b, { x: location.x, y: location.y })
       if (location) b.map = location.map || 'typical'
+      if (location?.revisionKey) b.revisionKey = location.revisionKey
+      if (operation) b.operation = operation
       const attachments = f.getAll('attachments').filter((file) => file.size)
       if (attachments.length + (b.photo ? 1 : 0) > 6 || attachments.some((file) => file.size > 5242880))
         throw Error('До шести файлов по 5 МБ.')
-      b.files = []
-      for (const file of attachments) {
+      const uploads = operation ? pinUploads : []
+      for (const [index, file] of attachments.entries()) {
+        if (uploads[index]) continue
+        const query = new URLSearchParams({ request: r.id, peer: peer || '', name: file.name })
+        if (operation) query.set('uploadKey', operation + '-' + index)
         const uploaded = await cloudRequest(
-          'upload?' + new URLSearchParams({ request: r.id, peer: peer || '', name: file.name }),
+          'upload?' + query,
           null,
           { method: 'POST', body: file },
         )
-        b.files.push(uploaded.id)
+        uploads[index] = uploaded.id
       }
-      await boardApi('/event', b)
+      b.files = uploads.slice(0, attachments.length)
+      let receipt
+      try {
+        receipt = await boardApi('/event', b)
+      } catch (error) {
+        if (!operation || error.code !== 'plan_revision_changed' || !form.isConnected) throw error
+        needsPinLocation = true
+        form.querySelector('[data-pin-relocate]').hidden = false
+        form.querySelector('button.primary').style.display = 'none'
+        form.querySelector('[data-new-pin-location]').focus()
+        return
+      }
       await refreshMarket()
       await refreshBehind()
       thread(requestRecord(r.id))
-      toast(prompt ? prompt.toast : owner ? 'Ответ передан мастеру' : 'Запись передана заказчику')
+      toast(receipt.replayed ? 'Это замечание уже отправлено.' :
+        prompt ? prompt.toast : owner ? 'Ответ передан мастеру' : 'Запись передана заказчику')
     },
     'Отправить',
   )
+  const form = dialog.querySelector('form')
+  if (operation) {
+    form.querySelector('[name=attachments]').onchange = () => { pinUploads = [] }
+    const relocate = form.querySelector('[data-new-pin-location]')
+    relocate.onclick = async () => {
+      relocate.disabled = true
+      try {
+        const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id))
+        if (!form.isConnected || !dialog.open) return
+        if (!shared.available || shared.planAccess?.shared === false) throw Error('Текущий план недоступен.')
+        // Keep the original form nodes so text, selected files and uploaded IDs survive.
+        const editor = [...dialog.childNodes]
+        const restore = () => dialog.replaceChildren(...editor)
+        actualMap(r, shared, '', {
+          choose(x, y) {
+            location = { ...location, x, y, revisionKey: shared.revisionKey }
+            needsPinLocation = false
+            restore()
+            form.querySelector('[data-pin-relocate]').hidden = true
+            form.querySelector('button.primary').style.removeProperty('display')
+            form.querySelector('[name=note]').focus()
+          },
+          cancel() { restore(); relocate.focus() },
+        })
+      } catch (error) {
+        toast(error.message)
+      } finally {
+        relocate.disabled = false
+      }
+    }
+  }
 }
-async function pinMap(r, typical = false) {
-  const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id))
-  if (shared.available && !typical) return actualMap(r, shared.data, shared.revisionTitle, shared.revisionKey, shared.hasAlbum, shared.albumName)
+async function pinMap(r, typical = false, revision = '', pinId = '') {
+  const shared = await cloudRequest('plan?request=' + encodeURIComponent(r.id) + (revision ? '&revision=' + encodeURIComponent(revision) : ''))
+  if (shared.available && !typical) return actualMap(r, shared, pinId)
+  if (!shared.available && r.status === 'done') return toast('По этой заявке план не передавался.')
   const markers = eventsFor(r.id).filter((e) => e.kind === 'pin' && e.extra.map !== 'actual')
   show(
     'Фото и замечания · ' + r.title,
@@ -666,7 +727,7 @@ document.addEventListener('click', async (e) => {
     }
     if (d.compare) return compareBids(r)
     if (d.thread) return thread(r)
-    if (d.map) return await pinMap(r)
+    if (d.map) return await pinMap(r, false, d.mapVersion, d.mapPin)
     if (d.event) return eventForm(d.event, r, d.peer, d.pin)
     el.disabled = true
     let declined = null

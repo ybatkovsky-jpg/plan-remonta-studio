@@ -1,10 +1,8 @@
 function measuredScope(p, j) {
-  const requested = j.rooms || [],
-    available = projectMeasurements(p)
+  const requested = j.rooms || []
   const needs = p.type === 'Квартира' || requested.length > 0
-  const missing = requested.filter((name) => !available.some((r) => r.name === name))
+  const { rooms: selected, missing } = matchMeasuredRooms(projectMeasurements(p), requested)
   if (missing.length) throw Error('Добавьте обмеры: ' + missing.join(', ') + '.')
-  const selected = available.filter((r) => !requested.length || requested.includes(r.name))
   if (needs && !selected.length) throw Error('Добавьте комнаты, в которых будут выполняться работы.')
   return selected.map((r) => {
     if (r.source === 'apartment-plan') return measuredRoom(r)
@@ -27,7 +25,45 @@ function measuredScope(p, j) {
 }
 function scopePayload(p, j) {
   const measured = measuredScope(p, j)
-  return { propertyType: p.type, measured, rooms: j.rooms || [], volumeOverrides: j.volumes || {} }
+  return { propertyType: p.type, measured, rooms: j.rooms?.length ? measured.map(room => room.name) : [],
+    volumeOverrides: j.volumes || {} }
+}
+function issuedRequestScope(p) {
+  const measured = new Map(), jobs = []
+  for (const job of p.jobs) {
+    let scope
+    try { scope = scopePayload(p, job) } catch { continue }
+    if (scope.measured.length > 200 || new Set(scope.measured.map(room => room.name)).size !== scope.measured.length) continue
+    for (const room of scope.measured) measured.set(room.name, room)
+    jobs.push({ id: job.id, trade: job.trade, rooms: scope.rooms, volumeOverrides: scope.volumeOverrides })
+  }
+  if (jobs.length) return structuredClone({ propertyType: p.type, measured: [...measured.values()], jobs })
+}
+function requestScopeFromAlbum(album, job) {
+  const scope = album?.requestScope
+  const saved = scope?.jobs.find(entry => entry.id === job.id && entry.trade === job.trade)
+  if (!saved) return null
+  return { propertyType: scope.propertyType, rooms: saved.rooms, volumeOverrides: saved.volumeOverrides,
+    measured: scope.measured.filter(room => !saved.rooms.length || saved.rooms.includes(room.name)),
+    planRevision: { id: album.id, title: album.title } }
+}
+const requestScopeField = '<div data-scope-version hidden><label>Источник объёмов<select name="scope"></select></label></div>'
+function fillRequestScopePicker(select, p, job, value) {
+  const choices = (p.issuedAlbums || []).filter(album => requestScopeFromAlbum(album, job))
+  select.replaceChildren(new Option('Текущие обмеры', ''), ...choices.map(album => new Option(album.title, album.id)))
+  select.value = choices.some(album => album.id === value) ? value : ''
+  select.closest('[data-scope-version]').hidden = !choices.length
+}
+function selectedRequestScope(p, job, id) {
+  return requestScopeFromAlbum((p.issuedAlbums || []).find(album => album.id === id), job)
+}
+const requestRevisionLabel = request => request.plan_revision ?
+  '<p class="muted">Источник объёмов · ' + esc(JSON.parse(request.plan_revision).title) + '</p>' : ''
+function requestQuantityList(rows) {
+  const known = rows.filter(row => row.qty != null)
+  return known.length ? '<details><summary>Опубликованные объёмы работ</summary><ul>' +
+    known.map(row => '<li>' + esc(row.label) + ' · ' + row.qty.toLocaleString('ru-RU') + ' ' + esc(row.unit) + '</li>').join('') +
+    '</ul></details>' : ''
 }
 function roomSchedule(rooms) {
   if (!rooms.length) return ''
@@ -92,9 +128,9 @@ function roomSchedule(rooms) {
     '</details>'
   )
 }
-function scopeReview(p, j) {
+function scopeReview(p, j, scope) {
   try {
-    const rooms = measuredScope(p, j)
+    const rooms = scope ? scope.measured : measuredScope(p, j)
     return (
       roomSchedule(rooms) +
       (rooms.length

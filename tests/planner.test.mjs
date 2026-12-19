@@ -43,9 +43,25 @@ let nodeSequence = 0
 const planner = runInNewContext(
   readFileSync(new URL('../dist/geometry.js', import.meta.url), 'utf8') + String.fromCharCode(10) +
   readFileSync(new URL('../dist/planner.js', import.meta.url), 'utf8') +
-    '\n;({ plannerDocument, plannerMoveNodes, plannerSharesWall, plannerWinding, plannerWallRooms, plannerCheckOpenings })',
+    '\n;({ plannerDocument, plannerMoveNodes, plannerSharesWall, plannerWinding, plannerWallRooms, plannerCheckOpenings, plannerDoorPath, plannerOpeningRoomSide })',
   { document: { addEventListener() {} }, structuredClone, uid: () => 'node-' + ++nodeSequence },
 )
+
+test('дверь рисуется с любого края проёма по обе стороны стены', () => {
+  const door = { w: 0.9, inside: 1, swing: 1 }
+  assert.equal(planner.plannerDoorPath(door), 'M0 0 V0.9 A0.9 0.9 0 0 0 0.9 0')
+  assert.equal(planner.plannerDoorPath({ ...door, swing: -1 }), 'M0 0 V-0.9 A0.9 0.9 0 0 1 0.9 0')
+  assert.equal(planner.plannerDoorPath({ ...door, hinge: 'to' }), 'M0.9 0 V0.9 A0.9 0.9 0 0 1 0 0')
+  assert.equal(planner.plannerDoorPath({ ...door, hinge: 'to', swing: -1 }), 'M0.9 0 V-0.9 A0.9 0.9 0 0 0 0 0')
+})
+
+test('со стороны каждой комнаты общая дверная створка открывается в своё помещение', () => {
+  const left = { points:points(rectangle(0, 3, 4)) }, right = { points:points(rectangle(3, 8, 4)) }
+  assert.equal(planner.plannerOpeningRoomSide(left, 1, 2), 1)
+  assert.equal(planner.plannerOpeningRoomSide(right, 0, 3), -1)
+  left.points.reverse()
+  assert.equal(planner.plannerOpeningRoomSide(left, 2, 1), 1)
+})
 
 test('старый план получает общие узлы, перегородка двигается у обеих комнат', () => {
   const saved = {

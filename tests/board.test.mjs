@@ -28,6 +28,34 @@ const terms = { error: 'Проверьте сумму и сроки.' }
 
 const offersOf = async (a, user) => (await board(a, user)).sent
 
+test('версия облачного прайса меняется только при изменении ставок', async () => {
+  const a = api({ DB: fakeD1() })
+  const save = rates => call(worker, { method: 'POST', path: '/api/board/rates', user: MASTER, env: a.env, body: { rates } })
+  assert.equal((await board(a, MASTER)).rateVersion, null)
+  await expect(await save({ '1:2': 12500, '0:0': 4500 }), 200, { ok: true, rateVersion: 1 })
+  await expect(await save({ '0:0': 4500, '1:2': 12500 }), 200, { ok: true, rateVersion: 1 })
+  await expect(await save({ '0:0': 4500 }), 200, { ok: true, rateVersion: 2 })
+  const edited = await board(a, MASTER)
+  assert.equal(edited.rateVersion, 2)
+  assert.deepEqual(edited.rates, { '0:0': 4500 })
+  assert.equal((await board(a, CUSTOMER)).rateVersion, null)
+})
+
+test('одновременные сохранения одной версии прайса не затирают первое', async () => {
+  const a = api({ DB: fakeD1() })
+  const save = (rates, expectedVersion) =>
+    call(worker, { method: 'POST', path: '/api/board/rates', user: MASTER, env: a.env, body: { rates, expectedVersion } })
+  await expect(await save({ '1:2': 12500 }, null), 200, { ok: true, rateVersion: 1 })
+  const cards = [{ '1:2': 13000 }, { '1:2': 14000 }]
+  const responses = await Promise.all(cards.map(rates => save(rates, 1)))
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409])
+  const [winner, loser] = responses[0].status === 200 ? [0, 1] : [1, 0]
+  assert.equal((await responses[loser].json()).code, 'rate_version_conflict')
+  assert.deepEqual((await board(a, MASTER)).rates, cards[winner])
+  await expect(await save(cards[winner], 1), 200, { ok: true, rateVersion: 2 })
+  assert.equal((await save(cards[loser], null)).status, 409)
+})
+
 test('вход обязателен и для чтения, и для записи', async () => {
   const a = api({ DB: fakeD1() })
   await expect(await call(worker, { user: null, env: a.env }), 401, {
@@ -121,6 +149,7 @@ test('мастер видит только открытые заявки сво�
     'duration',
     'id',
     'measured',
+    'plan_revision',
     'preferred',
     'quantities',
     'site_label',
@@ -130,6 +159,25 @@ test('мастер видит только открытые заявки сво�
   ])
   await a.close(CUSTOMER, { request: local })
   assert.deepEqual(await available(MASTER), [other])
+})
+
+test('КП использует объём из сохранённого источника заявки', async () => {
+  const a = api({ DB: fakeD1() })
+  await expect(await a.profile(MASTER, profileData()), 200)
+  const planRevision = { id: 'revision-7', title: 'Ревизия 7' }
+  const id = await publishJob(a, { propertyType: 'Квартира', rooms: ['Кухня'], confirmed: true, planRevision,
+    measured: [{ name: 'Кухня', mode: 'rectangle', width: 4, depth: 3, height: 2.7, openings: [] }],
+    volumeOverrides: { 2: 10 } })
+  const request = (await board(a, MASTER)).available.find(item => item.id === id)
+  assert.deepEqual(JSON.parse(request.plan_revision), planRevision)
+  const rows = JSON.parse(request.quantities)
+  assert.deepEqual(rows[2], { label: 'Уложить ламинат', unit: 'м²', qty: 10 })
+  const estimate = rows.map((row, i) => ({ ...row, rate: 12500, status: i === 2 ? 'included' : 'excluded' }))
+  const offer = offerData({ request: id, cents: 125000 })
+  await expect(await a.offer(MASTER, { ...offer, estimate: estimate.map((row, i) => i === 2 ? { ...row, qty: 18 } : row) }), 400)
+  await expect(await a.offer(MASTER, { ...offer, estimate }), 200)
+  const stored = JSON.parse((await board(a, CUSTOMER)).mine.find(item => item.id === id).offers[0].estimate)
+  assert.deepEqual([stored[2].qty, stored[2].sum], [10, 125000])
 })
 
 test('отклик: условия, проверки и повторный отклик', async () => {
@@ -172,6 +220,7 @@ test('отклик: условия, проверки и повторный от�
     'note',
     'offer_id',
     'offer_updated',
+    'plan_revision',
     'preferred',
     'quantities',
     'seen_at',

@@ -30,6 +30,56 @@ function polygonStats(points, scale) {
   if (area < 0.01) throw Error('Проверьте контур комнаты.')
   return { floor: area, perimeter: perimeter * scale }
 }
+// Compare open interiors. Shared edges and corners alone do not add floor area.
+function polygonsOverlap(first, second) {
+  const epsilon = 1e-8
+  const delta = (a,b) => ({x:b.x-a.x,y:b.y-a.y})
+  const cross = (a,b) => a.x*b.y-a.y*b.x
+  const dot = (a,b) => a.x*b.x+a.y*b.y
+  function inside(p, ring) {
+    let count = false
+    for (const [i,a] of ring.entries()) {
+      const b = ring[(i+1)%ring.length], edge = delta(a,b)
+      if (Math.abs(cross(edge,delta(a,p))) <= epsilon * length2d(a,b) &&
+          dot(delta(a,p),delta(b,p)) <= epsilon*epsilon) return false
+      if ((a.y > p.y) !== (b.y > p.y) && p.x < a.x+(b.x-a.x)*(p.y-a.y)/(b.y-a.y)) count = !count
+    }
+    return count
+  }
+  const winding = ring => Math.sign(ring.reduce((sum,p,i) => sum+cross(p,ring[(i+1)%ring.length]),0))
+  const sameWinding = winding(first) === winding(second)
+  if (first.some(p => inside(p,second)) || second.some(p => inside(p,first))) return true
+  function crossesInterior(source,target) {
+    for (const [i,a] of source.entries()) {
+      const b = source[(i+1)%source.length], ab = delta(a,b)
+      const length = length2d(a,b)
+      const cuts = [0,1]
+      for (const [j,c] of target.entries()) {
+        const d = target[(j+1)%target.length], cd = delta(c,d), ac = delta(a,c)
+        const divisor = cross(ab,cd)
+        if (Math.abs(divisor) <= epsilon * length * length2d(c,d)) {
+          if (Math.abs(cross(ab,ac)) > epsilon * length) continue
+          const u = dot(ac,ab)/(length*length), v = dot(delta(a,d),ab)/(length*length)
+          // Coincident edges facing the same interior side imply positive shared area.
+          if (sameWinding === (v > u) && Math.min(1,Math.max(u,v))-Math.max(0,Math.min(u,v)) > epsilon/length)
+            return true
+          for (const t of [u,v]) if (t > 0 && t < 1) cuts.push(t)
+        } else {
+          const t = cross(ac,cd)/divisor, u = cross(ac,ab)/divisor
+          if (t > 0 && t < 1 && u >= -epsilon && u <= 1+epsilon) cuts.push(t)
+        }
+      }
+      cuts.sort((u,v)=>u-v)
+      for (let j=1; j<cuts.length; j++) {
+        if ((cuts[j]-cuts[j-1])*length <= epsilon) continue
+        const t = (cuts[j]+cuts[j-1])/2
+        if (inside({x:a.x+ab.x*t,y:a.y+ab.y*t},target)) return true
+      }
+    }
+    return false
+  }
+  return crossesInterior(first,second) || crossesInterior(second,first)
+}
 function roomMetrics(floor, perimeter, height, openings) {
   const deduction = openings.reduce((n, o) => n + o.w * o.h * o.count, 0),
     doors = openings.reduce((n, o) => n + (o.kind === 'door' ? o.w * o.count : 0), 0)

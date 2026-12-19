@@ -3,9 +3,10 @@ import '../dist/operations.js'
 import { workspace } from './workspace.mjs'
 const reply = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
 class Problem extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 function requireValue(condition, message) {
@@ -27,7 +28,7 @@ function date(value) {
   return value
 }
 const publicRequest =
-  'r.id,r.city,r.trade,r.title,r.description,r.site_label,r.preferred,r.status,r.created,r.quantities,r.duration,r.district,r.measured'
+  'r.id,r.city,r.trade,r.title,r.description,r.site_label,r.preferred,r.status,r.created,r.quantities,r.duration,r.district,r.measured,r.plan_revision'
 // Writes per account per UTC day. A request counts after it succeeds, so a rejected form costs nothing.
 const dailyLimits = { profile: 100, publish: 10, offer: 40, rates: 60 }
 async function board(request, env) {
@@ -96,7 +97,7 @@ async function board(request, env) {
       user,
       user,
     )
-    const rates = await sql('SELECT rates FROM board_rates WHERE account=?', user).first()
+    const rates = await sql('SELECT rates,version FROM board_rates WHERE account=?', user).first()
     const discussed = await rows(
       'SELECT DISTINCT ' +
         publicRequest +
@@ -108,6 +109,7 @@ async function board(request, env) {
       discussed,
       events: events.map((e) => ({ ...e, extra: JSON.parse(e.extra) })),
       rates: rates ? JSON.parse(rates.rates) : {},
+      rateVersion: rates?.version ?? null,
       mine: mine.map((r) => ({ ...r, offers: responses.filter((o) => o.request_id === r.id) })),
       available,
       sent,
@@ -167,13 +169,26 @@ async function board(request, env) {
         ),
       'Некорректные расценки.',
     )
+    const guarded = Object.hasOwn(b, 'expectedVersion')
+    const expected = b.expectedVersion
+    requireValue(!guarded || expected === null || Number.isSafeInteger(expected) && expected > 0, 'Проверьте версию прайса.')
     await checkLimit('rates')
-    await sql(
-      'INSERT INTO board_rates(account,rates) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET rates=excluded.rates',
+    const rates = Object.fromEntries(Object.keys(b.rates).sort().map(key => [key, b.rates[key]]))
+    const saved = await sql(
+      'INSERT INTO board_rates(account,rates) SELECT ?,? WHERE ? OR ?=0 OR EXISTS(SELECT 1 FROM board_rates WHERE account=?)' +
+        ' ON CONFLICT(account) DO UPDATE SET rates=excluded.rates,version=board_rates.version+(board_rates.rates<>excluded.rates)' +
+        ' WHERE ? OR board_rates.version=? OR board_rates.rates=excluded.rates RETURNING version',
       user,
-      JSON.stringify(b.rates),
-    ).run()
+      JSON.stringify(rates),
+      guarded ? 0 : 1,
+      expected ?? 0,
+      user,
+      guarded ? 0 : 1,
+      expected ?? 0,
+    ).first()
+    if (!saved) throw new Problem(409, 'Прайс изменился на другом устройстве. Сверьте ставки перед сохранением.', 'rate_version_conflict')
     await spendLimit('rates')
+    return reply({ ok: true, rateVersion: saved.version })
   } else if (path === '/review') {
     // Отзыв заказчика о работе выбранного исполнителя — после приёмки завершённой работы.
     const done = await sql(
@@ -256,19 +271,23 @@ async function board(request, env) {
     ).run()
     await spendLimit('profile')
   } else if (path === '/publish' || path === '/invite') {
+    const privateMode = path === '/invite'
+    const existingId = privateMode ? str(b.existingRequest ?? '', 80, false) : ''
     const project = str(b.project, 80),
       job = str(b.job, 80),
       city = str(b.city, 70),
       title = str(b.title, 120),
       description = str(b.description, 1800)
     requireValue(Number.isInteger(b.trade) && b.trade >= 0 && b.trade < 107, 'Выберите вид работ.')
-    const { measured, quantities } = measureRequest(b)
+    const { measured, quantities } = existingId ? { measured: [], quantities: [] } : measureRequest(b)
+    const revision = b.planRevision
+    requireValue(revision == null || typeof revision === 'object' && !Array.isArray(revision), 'Проверьте ревизию плана.')
+    const planRevision = revision ? JSON.stringify({ id: str(revision.id, 80), title: str(revision.title, 250) }) : ''
     const duration = b.duration || null
     requireValue(
       duration === null || (Number.isInteger(duration) && duration >= 1 && duration <= 365),
       'Проверьте длительность.',
     )
-    const privateMode = path === '/invite'
     if (privateMode) {
       const master = await sql(
         'SELECT account FROM board_profiles WHERE public_id=? AND account<>? AND city=? AND ? IN (SELECT value FROM json_each(skills))',
@@ -282,10 +301,8 @@ async function board(request, env) {
       if (!sub) throw new Problem(402, 'Для прямого запроса необходим действующий тариф.')
     }
     await checkLimit('publish')
-    // A second direct invitation to the same job reuses the open request, so only a plain
-    // publication treats the conflict as an error.
-    const result = await sql(
-      'INSERT INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private,measured,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING',
+    const created = !existingId && (await sql(
+      'INSERT INTO board_requests(id,owner,project,job,city,trade,title,description,site_label,preferred,quantities,duration,district,private,measured,plan_revision,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING',
       crypto.randomUUID(),
       user,
       project,
@@ -301,28 +318,9 @@ async function board(request, env) {
       str(b.district || '', 100, false),
       privateMode ? 1 : 0,
       JSON.stringify(measured),
-    ).run()
-    // The same job with different measurements keeps its own request; a repeat with the same
-    // measurements is a duplicate.
-    if (measured.length) {
-      const active = await sql(
-        "SELECT measured,quantities FROM board_requests WHERE owner=? AND project=? AND job=? AND status='open'",
-        user,
-        project,
-        job,
-      ).first()
-      if (
-        active &&
-        result.meta.changes &&
-        (active.measured !== JSON.stringify(measured) || active.quantities !== JSON.stringify(quantities))
-      )
-        throw new Problem(
-          409,
-          'У открытой заявки другой обмер. Чтобы отправить обновлённые объёмы, закройте поиск и создайте заявку заново.',
-        )
-    }
-    if (!privateMode && !result.meta.changes) throw new Problem(409, 'Заявка на эту работу уже открыта.')
-    await spendLimit('publish')
+      planRevision,
+    ).run()).meta.changes
+    if (!privateMode && !created) throw new Problem(409, 'Заявка на эту работу уже открыта.')
     if (privateMode) {
       const r = await sql(
         "SELECT * FROM board_requests WHERE owner=? AND project=? AND job=? AND status='open'",
@@ -330,11 +328,17 @@ async function board(request, env) {
         project,
         job,
       ).first()
-      if (!r || r.trade !== b.trade || r.city !== city) throw new Problem(409, 'Текущая заявка недоступна.')
+      if (!r || r.trade !== b.trade || r.city !== city || existingId && r.id !== existingId)
+        throw new Problem(409, 'Текущая заявка недоступна. Откройте запрос заново.')
+      if (!existingId && !created &&
+        (r.measured !== JSON.stringify(measured) || r.quantities !== JSON.stringify(quantities) || r.plan_revision !== planRevision))
+        throw new Problem(409, 'Объёмы открытой заявки изменились. Откройте запрос заново и проверьте обмеры.')
       const result = await sql(
-        `INSERT OR IGNORE INTO invitations(request_id,maker) SELECT ?,p.account FROM board_profiles p JOIN subscriptions s ON s.owner=? AND s.until>CURRENT_TIMESTAMP WHERE p.public_id=? AND p.city=? AND ? IN (SELECT value FROM json_each(p.skills)) AND (EXISTS(SELECT 1 FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=? AND i.maker=p.account) OR (SELECT count(DISTINCT i.maker) FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=?) < CASE s.tier WHEN 0 THEN 1 WHEN 1 THEN 3 WHEN 2 THEN 5 ELSE 0 END)`,
-        r.id,
+        `INSERT OR IGNORE INTO invitations(request_id,maker) SELECT q.id,p.account FROM board_profiles p JOIN subscriptions s ON s.owner=? AND s.until>CURRENT_TIMESTAMP
+        JOIN board_requests q ON q.id=? AND q.status='open' WHERE p.public_id=? AND p.city=? AND ? IN (SELECT value FROM json_each(p.skills))
+        AND (EXISTS(SELECT 1 FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=? AND i.maker=p.account) OR (SELECT count(DISTINCT i.maker) FROM invitations i JOIN board_requests q ON q.id=i.request_id WHERE q.owner=? AND q.project=? AND q.job=?) < CASE s.tier WHEN 0 THEN 1 WHEN 1 THEN 3 WHEN 2 THEN 5 ELSE 0 END)`,
         user,
+        r.id,
         b.target,
         city,
         b.trade,
@@ -362,6 +366,7 @@ async function board(request, env) {
         job,
       ).run()
     }
+    await spendLimit('publish')
   } else if (path === '/offer') {
     const rid = str(b.request, 80),
       start = date(b.start),
@@ -432,7 +437,8 @@ export default {
         return await board(request, env)
       } catch (e) {
         if (!e.status) console.error('board operation failed', e.message)
-        return reply({ error: e.status ? e.message : 'Сервис заявок временно недоступен.' }, e.status || 503)
+        const code = e instanceof Problem ? e.code : undefined
+        return reply({ error: e.status ? e.message : 'Сервис заявок временно недоступен.', code }, e.status || 503)
       }
     }
     const file =
@@ -632,6 +638,16 @@ async function threadAction(path, b, user, sql) {
     // Мастер сообщает о завершении; решение — за заказчиком.
     requireValue(selected && r.status === 'accepted', 'Завершить можно только принятую работу.')
   } else throw new Problem(400, 'Неизвестный тип сообщения.')
+  const pinOperation = kind === 'pin' && b.map === 'actual' && b.operation != null
+  let eventId
+  // A retry can arrive after this very pin was stored or the plan was replaced.
+  if (pinOperation) {
+    requireValue(typeof b.operation === 'string' && /^[a-f0-9]{32}$/.test(b.operation), 'Откройте форму замечания заново.')
+    const key = JSON.stringify(['plan-pin', r.id, profile.account, user, b.operation])
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+    eventId = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
+    if (await sql('SELECT id FROM board_events WHERE id=?', eventId).first()) return reply({ ok: true, replayed: true })
+  } else eventId = crypto.randomUUID()
   if (kind === 'visit') {
     extra.date = date(b.date)
     requireValue(Number.isSafeInteger(b.fee) && b.fee >= 0, 'Укажите стоимость замера.')
@@ -677,9 +693,14 @@ async function threadAction(path, b, user, sql) {
   if (kind === 'pin') {
     extra.map = b.map === 'actual' ? 'actual' : 'typical'
     if (extra.map === 'actual') {
-      const issued = await sql('SELECT blob FROM request_plans WHERE request_id=?', r.id).first()
+      const issued = await sql(`SELECT blob, shared_offer, (SELECT COUNT(*) FROM request_plan_history WHERE request_id=?) AS previousCount
+        FROM request_plans WHERE request_id=?`, r.id,r.id).first()
       requireValue(issued, 'Для заявки ещё не передан план.')
+      if (issued.shared_offer !== r.chosen) throw new Problem(403, 'Доступ к плану закрыт.')
       extra.revisionKey = issued.blob.split('/').pop()
+      extra.planNumber = issued.previousCount + 1
+      if (b.revisionKey !== extra.revisionKey && (issued.previousCount || b.revisionKey))
+        throw new Problem(pinOperation ? 409 : 400, 'План изменился. Выберите точку на новом плане.', 'plan_revision_changed')
     }
   }
   const files = b.files || []
@@ -687,7 +708,6 @@ async function threadAction(path, b, user, sql) {
     Array.isArray(files) && files.length <= 6 && new Set(files).size === files.length,
     'Можно приложить до шести файлов.',
   )
-  const eventId = crypto.randomUUID()
   if (files.length) {
     const checked = (
       await sql(
@@ -712,8 +732,12 @@ async function threadAction(path, b, user, sql) {
       'Загрузите фотографию меньшего размера.',
     )
   }
-  await sql(
-    'INSERT INTO board_events(id,request_id,peer,from_owner,kind,note,extra,photo) VALUES(?,?,?,?,?,?,?,?)',
+  const onPlan = kind === 'pin' && extra.map === 'actual'
+  const inserted = await sql(
+    'INSERT INTO board_events(id,request_id,peer,from_owner,kind,note,extra,photo) SELECT ?,?,?,?,?,?,?,?' +
+      (onPlan ? ` WHERE EXISTS (SELECT 1 FROM request_plans p JOIN board_requests r ON r.id=p.request_id
+        WHERE p.request_id=? AND p.blob=? AND p.shared_offer=r.chosen AND r.chosen=?)` : '') +
+      (pinOperation ? ' ON CONFLICT(id) DO NOTHING' : ''),
     eventId,
     r.id,
     profile.account,
@@ -722,6 +746,12 @@ async function threadAction(path, b, user, sql) {
     note,
     JSON.stringify(extra),
     photo,
+    ...(onPlan ? [r.id,'plans/'+extra.revisionKey,r.chosen] : []),
   ).run()
+  if (onPlan && !inserted.meta.changes) {
+    if (pinOperation && await sql('SELECT id FROM board_events WHERE id=?', eventId).first())
+      return reply({ ok: true, replayed: true })
+    throw new Problem(409, 'План или доступ изменились. Откройте план заново.', 'plan_revision_changed')
+  }
   return reply({ ok: true })
 }

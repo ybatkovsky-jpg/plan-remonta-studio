@@ -36,7 +36,7 @@ async function requestJson(url, init) {
             ? 'Сервис временно недоступен. Попробуйте позже.'
             : 'Запрос не выполнен. Попробуйте ещё раз.'),
       ),
-      { status: response.status },
+      { status: response.status, code: data.code },
     )
   return data
 }
@@ -155,12 +155,23 @@ async function syncCloud(initialIndex) {
       conflict = false,
       mergedProfile = false,
       retry = false
+    const oversizedProjects = []
     // Память о синхронизированном: версия и отпечаток, а для профиля — само состояние на момент
     // синхронизации (база): по нему видно, что правили здесь, когда другое устройство тоже меняло запись.
     // База хранится в том же виде, в котором запись уходит на сервер, — сравнение идёт по JSON.
     const remember = (id, version, hash, data) =>
       (cloud.meta[id] =
         id === 'profile' ? { version, hash, base: JSON.parse(JSON.stringify(data)) } : { version, hash })
+    async function uploadRecord(id, version, data, hash) {
+      try {
+        const saved = await cloudRequest('record', { id, version, data })
+        remember(id, saved.version, hash, data)
+        if ((await fingerprint(currentRecord(id))) !== hash) retry = true
+      } catch (error) {
+        if (error.status !== 413 || id === 'profile' || !data) throw error
+        oversizedProjects.push(data.name || 'Проект без названия')
+      }
+    }
     for (const id of ids) {
       const seen = cloud.meta[id],
         rev = seen?.version || 0,
@@ -222,18 +233,21 @@ async function syncCloud(initialIndex) {
       } else if (seen && !server) {
         // Устройство помнит запись, а на сервере её нет (базу пересоздали) — отправляем заново,
         // иначе подпись «синхронизировано» скрывает, что данных на сервере нет.
-        if (local) remember(id, (await cloudRequest('record', { id, version: 0, data: local })).version, hash, local)
+        if (local) await uploadRecord(id, 0, local, hash)
         else delete cloud.meta[id]
       } else if (!seen || hash !== seen.hash) {
         if (!local && !seen) continue
-        const saved = await cloudRequest('record', { id, version: rev, data: local })
-        remember(id, saved.version, hash, local)
-        if ((await fingerprint(currentRecord(id))) !== hash) retry = true
+        await uploadRecord(id, rev, local, hash)
       }
     }
     await persistCloud()
     if (updated && !dialog.open) render()
-    syncLabel(conflict ? 'Есть параллельные правки · локальная копия сохранена' : 'Объекты и профиль синхронизированы')
+    if (oversizedProjects.length === 1)
+      syncLabel('«' + oversizedProjects[0] + '» сохранён на устройстве · слишком большой для синхронизации')
+    else if (oversizedProjects.length > 1)
+      syncLabel('Крупные проекты сохранены на устройстве · не удалось синхронизировать: ' + oversizedProjects.length)
+    else
+      syncLabel(conflict ? 'Есть параллельные правки · локальная копия сохранена' : 'Объекты и профиль синхронизированы')
     if (conflict) toast('Правки с другого устройства получены. Локальная версия сохранена отдельно.')
     else if (mergedProfile) toast('Профиль изменён на двух устройствах — правки объединены.')
     if (retry) {
@@ -363,8 +377,11 @@ window.addEventListener('focus', () => {
     loadDirectory().catch(() => {})
   }
 })
-window.addEventListener('online', () => {
-  if (cloud.owner) syncCloud()
+window.addEventListener('online', async () => {
+  if (!cloud.owner) return
+  // The request started before the connection recovered can still fail.
+  await cloud.running
+  return syncCloud()
 })
 document.addEventListener('visibilitychange', () => {
   if (cloud.owner && !document.hidden) syncCloud()

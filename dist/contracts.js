@@ -78,6 +78,7 @@ async function quoteForm(p) {
     try {
       const data = await boardApi()
       market.rates = data.rates || {}
+      market.rateVersion = data.rateVersion
     } catch {}
   }
   const parties = projectParties(p).filter((m) => state.user.role === 'Заказчик' || m.id === state.user.id)

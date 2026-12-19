@@ -42,7 +42,7 @@ function downloadSheetWorkbook(tables,title){
   link.download=title+'.xlsx'; link.href=URL.createObjectURL(workbookBytes(tables))
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
-function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevations=null){
+function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevations=null,comparison=[],rateVersion){
   const drawings=new Map()
   for(const id of list){
     if(id==='quantities'||id==='elevation')continue
@@ -67,18 +67,52 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
   const doc=tab.document
   doc.documentElement.lang='ru';doc.title=name+' — '+rev
   const add=(parent,tag,text)=>{const el=doc.createElement(tag);el.textContent=text;parent.append(el);return el}
-  add(doc.head,'style','@page{size:A4 landscape;margin:12mm;@bottom-right{content:"Стр. " counter(page) " / " counter(pages);font:9pt Arial;color:#526357}}body{font:14px Arial,sans-serif;color:#233f36;margin:1rem}section{break-before:page}section:first-of-type{break-before:auto}h1{font-size:30px}svg{display:block;width:100%;height:140mm}table{border-collapse:collapse;font-size:12px;width:100%;margin-bottom:1em}td,th{border:1px solid #aaa;padding:4px}tr,figure{break-inside:avoid}figure svg{height:65mm}figure{margin:8px}button{padding:.75em}@media print{body{margin:0}button{display:none}}')
+  add(doc.head,'style',`
+    @page{size:A4 landscape;margin:12mm;@bottom-right{content:"Стр. " counter(page) " / " counter(pages);font:9pt Arial;color:#526357}}
+    body{font:14px Arial,sans-serif;color:#233f36;margin:1rem}
+    section{break-before:page}section:first-of-type{break-before:auto}
+    h1{font-size:30px}h2,h3{break-after:avoid}
+    svg{display:block;width:100%;height:140mm}
+    table{border-collapse:collapse;font-size:12px;width:100%;margin-bottom:1em}
+    td,th{border:1px solid #aaa;padding:4px}thead,tr,figure{break-inside:avoid}
+    figure svg{height:65mm}figure{margin:8px}button{padding:.75em}
+    @media print{body{margin:0}button{display:none}section:has(>svg) p{margin:1.5mm 0;font-size:10pt}section:has(>svg) h2{margin:2mm 0}}
+  `)
   const print=add(doc.body,'button','Печать / Сохранить PDF');print.onclick=()=>tab.print()
   const cover=add(doc.body,'section','')
   add(cover,'h1',name);add(cover,'p',rev+' · '+new Date(date).toLocaleDateString('ru-RU'))
   add(cover,'h2','Состав альбома')
   list.forEach((id,i)=>add(cover,'p','Лист '+(i+1)+' · '+sheetNames[id]))
+  const fieldChecks=[]
+  const hasQuantities=list.includes('quantities')
+  if(list.includes('survey')){
+    const sameGeometry=base===plan || ['rooms','openings','wallWidths','wallSides'].every(key=>
+      JSON.stringify(base[key])===JSON.stringify(plan[key]))
+    if(!hasQuantities || !sameGeometry)fieldChecks.push(['survey',surveyCheckTable(base)])
+  }
+  if(list.includes('layout') && !hasQuantities)fieldChecks.push(['layout',surveyCheckTable(plan)])
+  const supplements=fieldChecks.filter(([,table])=>table.rows.length)
+  const checkHeading=(id,table)=>sheetNames[id]+' · '+table.name
+  for(const [id,table] of supplements)add(cover,'p','Дополнение · '+checkHeading(id,table))
+  const currentScale=plannerScaleText(plannerSourceScale(plan))
+  const originalScale=list.includes('survey')?plannerScaleText(plannerSourceScale(base)):''
+  if(originalScale && originalScale!==currentScale)add(cover,'p','Масштаб подложки исходного плана. '+originalScale)
+  if(currentScale)add(cover,'p','Масштаб подложки этой ревизии. '+currentScale)
+  const issues=sheetPlacementIssues(plan)
+  if(issues.length){
+    add(cover,'p','В этой ревизии есть позиции без привязки — '+issues.length+'. См. раздел «Проверка привязок».')
+    const review=add(doc.body,'section','')
+    add(review,'h2','Проверка привязок')
+    add(review,'p','Перед монтажом уточните положение этих позиций. Лист указан для поиска в редакторе.')
+    review.append(sheetTable(['Лист','Помещение','Позиция','Что проверить'],
+      issues.map(entry=>[sheetNames[entry.sheet],entry.roomName,entry.label,entry.issue])))
+  }
   list.forEach((id,i)=>{
     const page=add(doc.body,'section','')
     add(page,'p',name+' · '+rev+' · Лист '+(i+1)+' из '+list.length)
     add(page,'h2',sheetNames[id])
     if(id==='quantities'){
-      for(const t of workDataTables(plan,workRows)){add(page,'h3',t.name);page.append(sheetTable(t.headers,t.rows))}
+      for(const t of [...comparison,...workDataTables(plan,workRows,rateVersion)]){add(page,'h3',t.name);page.append(sheetTable(t.headers,t.rows))}
     }else if(id==='elevation'){
       for(const r of plan.rooms.filter(r=>r.closed)){
         if(!elevations || elevations.has(r.id))drawElevations(page,plan,r,elevations?.get(r.id))
@@ -91,11 +125,18 @@ function printSheetAlbum(name,rev,date,plan,base,workRows,list,scale=0,elevation
       if(!drawing.hasAttribute('viewBox'))add(page,'p','На этом листе пока нет замкнутых помещений.')
       else if(scale)add(page,'p','Масштаб 1:'+scale+' · Печать на A4 в альбомной ориентации при 100 %. Контроль: 1 м на плане = '+(1000/scale)+' мм на бумаге.')
       else add(page,'p','Подгонка под лист · Размеры указаны в метрах.')
-      if(['survey','removal','build','layout'].includes(id))add(page,'p','С — номер стены, П — номер проёма. Длины указаны по осям стен. Чистовые площади и периметры приведены в ведомости.')
+      if(id==='survey'||id==='layout')add(page,'p',drawingLegend(drawing,id==='survey'?base:plan))
+      if(['removal','build'].includes(id))add(page,'p','С — номер стены. Длины указаны по линиям обводки. Внутренние размеры смотрите на исходном и итоговом планах.')
       if(id==='removal')add(page,'p','Красный пунктир — демонтируемые и изменяемые стены.')
       if(id==='build')add(page,'p','Зелёный цвет — новые и изменённые стены.')
-      const rows=(plan.fixtures||[]).flatMap((f,n)=>f.sheet===id?[[n+1,f.name,plan.rooms.find(r=>r.id===f.room)?.name||'—',f.height,f.group,sheetPosition(plan,f)?'На плане':'Требуется привязка']]:[])
-      if(rows.length)page.append(sheetTable(['№','Предмет','Помещение','Высота, м','Группа','Положение'],rows))
+      if(id==='power'||id==='water')add(page,'p','Обозначения: '+fixtureLegendText(id))
+      const rows=sheetFixtureRows(plan,id)
+      if(rows.length)page.append(sheetTable(['Обозначение','Предмет','Помещение','Высота, м','Группа','Положение'],rows))
     }
   })
+  for(const [id,table] of supplements){
+    const review=add(doc.body,'section','')
+    add(review,'h2',checkHeading(id,table))
+    review.append(sheetTable(table.headers,table.rows))
+  }
 }

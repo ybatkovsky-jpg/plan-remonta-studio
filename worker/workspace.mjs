@@ -3,10 +3,11 @@ function demand(test, status, error) {
   if (!test) throw Object.assign(new Error(error), { status })
 }
 const moneyByTier = ['500.00', '1490.00', '2900.00']
-async function accountTag(user) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(user))
+async function hashBytes(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
   return [...new Uint8Array(digest)].map((n) => n.toString(16).padStart(2, '0')).join('')
 }
+const accountTag = user => hashBytes(new TextEncoder().encode(user))
 async function webshop(env, method, path, order, body) {
   const headers = {
     Authorization: 'Basic ' + btoa(env.YOOKASSA_SHOP_ID + ':' + env.YOOKASSA_SECRET_KEY),
@@ -20,6 +21,37 @@ async function webshop(env, method, path, order, body) {
   })
   demand(response.ok, 502, 'Платёжный сервис не подтвердил операцию. Попробуйте позже.')
   return response.json()
+}
+// The token is a capability: never store the raw token. A recipient is bound on the first explicit read.
+const procurementUnits = new Set(['кг','г','л','м³','м²','м','шт.','компл.'])
+function procurementPayload(value) {
+  demand(Array.isArray(value) && value.length>0 && value.length<=100,400,'Запрос должен содержать от 1 до 100 позиций.')
+  const seen=new Set()
+  return value.map(row=>{
+    demand(row && typeof row==='object' && !Array.isArray(row) &&
+      typeof row.name==='string' && row.name.trim().length>0 && row.name.trim().length<=80 &&
+      procurementUnits.has(row.unit) && Number.isFinite(row.pack) && row.pack>0 && row.pack<=1e8 &&
+      Number.isSafeInteger(row.packs) && row.packs>0 && row.packs<=1e8 &&
+      row.pack*row.packs<=1e12,400,'Проверьте материал, единицу и количество.')
+    const {unit,pack,packs}=row,name=row.name.trim(),key=JSON.stringify([name,unit,pack])
+    demand(!seen.has(key),400,'Объедините одинаковые позиции.')
+    seen.add(key)
+    return {name,unit,pack,packs}
+  })
+}
+async function procurementToken(token) {
+  demand(typeof token==='string' && /^[a-f0-9]{64}$/.test(token),400,'Некорректная ссылка.')
+  return accountTag(token)
+}
+function procurementLabel(value,max) {
+  // Older clients and existing links may not have display names.
+  if(value==null)return null
+  demand(typeof value==='string' && value.trim().length>0 && value.trim().length<=max && !/[\x00-\x1f\x7f]/.test(value),400,'Проверьте название объекта или ревизии.')
+  return value.trim()
+}
+function procurementReference(value) {
+  demand(typeof value==='string' && /^[a-zA-Z0-9_-]{1,120}$/.test(value),400,'Некорректная ревизия.')
+  return value
 }
 export async function workspace(request, env) {
   try {
@@ -69,6 +101,9 @@ export async function workspace(request, env) {
       return { r, peer }
     }
     if (request.method === 'GET') {
+      if (path === 'procurement-list') {
+        return send({owner,shares:await list('SELECT id,project,revision,project_name,revision_title,created,expires,recipient IS NOT NULL AS claimed FROM procurement_shares WHERE owner=? AND revoked=0 AND expires>CURRENT_TIMESTAMP ORDER BY created DESC,id',user)})
+      }
       if (path === 'index')
         return send({
           owner,
@@ -133,7 +168,15 @@ export async function workspace(request, env) {
       if (path === 'plan' || path === 'plan-album') {
         const { r } = await access(rid)
         demand(r.owner === user || r.selected === user, 403, 'План доступен назначенному мастеру.')
-        const rec = await get('SELECT blob FROM request_plans WHERE request_id=?', rid)
+        const versions = await list(`SELECT blob,revision_title,1 AS current,0 AS id,shared_offer,access_version FROM request_plans WHERE request_id=?
+          UNION ALL SELECT blob,revision_title,0 AS current,id,NULL,NULL FROM request_plan_history WHERE request_id=?
+          ORDER BY current DESC,id DESC`,rid,rid)
+        const current = versions[0]
+        const shared = Boolean(current && r.chosen && current.shared_offer === r.chosen)
+        demand(!current || r.owner === user || shared,403,'Заказчик закрыл доступ к плану и альбомам.')
+        const revision = url.searchParams.get('revision')
+        const rec = revision ? versions.find(row => row.blob === 'plans/' + revision) : versions[0]
+        if (revision && !rec) return send({error:'Версия плана не найдена.'},404)
         if (!rec) return path === 'plan' ? send({ available: false }) : send({error:'Альбом отсутствует.'},404)
         if(path==='plan-album'){
           const pdf=await env.BUCKET.get(rec.blob+'.pdf')
@@ -147,7 +190,12 @@ export async function workspace(request, env) {
         demand(file, 404, 'Файл отсутствует.')
         const content = new TextDecoder().decode(await file.arrayBuffer())
         const sheet = content.startsWith('{') ? JSON.parse(content) : { data: content }
-        return send({ available: true, ...sheet, revisionKey: rec.blob.split('/').pop() })
+        const history = versions.map((row,i) => ({
+          key:row.blob.split('/').pop(), title:row.revision_title, number:versions.length-i,
+        }))
+        return send({ available: true, ...sheet, revisionKey: rec.blob.split('/').pop(), history,
+          planAccess: r.owner === user ? {shared, version:current.access_version} : undefined,
+          canUpdate: r.owner === user && shared && r.status === 'accepted' && Boolean(rec.current) })
       }
       if (path === 'attachment') {
         const f = await get(
@@ -175,6 +223,8 @@ export async function workspace(request, env) {
       return send({ error: 'Аккаунт изменился. Обновите страницу.' }, 403)
     if (path === 'upload') {
       const { peer } = await access(rid, url.searchParams.get('peer'))
+      const uploadKey = url.searchParams.get('uploadKey')
+      demand(uploadKey === null || /^[a-f0-9]{32}-[0-5]$/.test(uploadKey), 400, 'Откройте форму замечания заново.')
       const name = (url.searchParams.get('name') || 'Файл').slice(0, 160)
       const bytes = new Uint8Array(await request.arrayBuffer())
       demand(bytes.length > 0 && bytes.length <= 5 * 1024 * 1024, 400, 'Один файл может занимать до 5 МБ.')
@@ -187,11 +237,14 @@ export async function workspace(request, env) {
               ? 'application/pdf'
               : null
       demand(mime, 400, 'Прикрепите PDF, PNG или JPEG.')
-      const key = crypto.randomUUID()
-      await env.BUCKET.put('attachments/' + key, bytes)
+      const key = uploadKey ? await accountTag(JSON.stringify(['attachment', user, rid, peer, uploadKey, name, await hashBytes(bytes)]))
+        : crypto.randomUUID()
+      const blobPath = 'attachments/' + key
+      if (!uploadKey) await env.BUCKET.put(blobPath, bytes)
       try {
-        await sql(
-          'INSERT INTO message_files(id,owner,request_id,peer,name,mime) VALUES(?,?,?,?,?,?)',
+        const saved = await sql(
+          'INSERT INTO message_files(id,owner,request_id,peer,name,mime) VALUES(?,?,?,?,?,?)' +
+            (uploadKey ? ' ON CONFLICT(id) DO NOTHING' : ''),
           key,
           user,
           rid,
@@ -199,8 +252,10 @@ export async function workspace(request, env) {
           name,
           mime,
         ).run()
+        // A retry can recover a reserved file if storage failed after the database write.
+        if (uploadKey && (saved.meta.changes || !await env.BUCKET.get(blobPath))) await env.BUCKET.put(blobPath, bytes)
       } catch (error) {
-        await env.BUCKET.delete('attachments/' + key)
+        if (!uploadKey) await env.BUCKET.delete(blobPath)
         if (error.message.includes('discussion-file-limit')) return send({ error: 'До 120 файлов в сутки.' }, 429)
         throw error
       }
@@ -211,7 +266,7 @@ export async function workspace(request, env) {
     if(path==='plan' && type.startsWith('multipart/form-data')){
       demand(Number(request.headers.get('Content-Length')||0)<=38e6,413,'Слишком большой комплект.')
       const form=await request.formData()
-      b={request:form.get('request'),data:form.get('data'),revisionTitle:form.get('revisionTitle')}
+      b={request:form.get('request'),previousRevision:form.get('previousRevision'),data:form.get('data'),revisionTitle:form.get('revisionTitle'),fixtureLegend:form.get('fixtureLegend')}
       album=form.get('album')
       demand(album && typeof album.arrayBuffer==='function' && album.size>5 && album.size<=32*1024*1024,400,'Выберите PDF-альбом до 32 МиБ.')
     }else{
@@ -221,6 +276,41 @@ export async function workspace(request, env) {
       try { b=JSON.parse(raw) } catch {}
     }
     demand(b && typeof b === 'object', 400, 'Проверьте данные.')
+    if (path === 'procurement-create') {
+      demand(request.headers.get('X-Workspace')===owner,403,'Проверьте аккаунт.')
+      const id=await procurementToken(b.token), project=procurementReference(b.project), revision=procurementReference(b.revision)
+      const spec=JSON.stringify(procurementPayload(b.rows))
+      const projectName=procurementLabel(b.projectName,95), revisionTitle=procurementLabel(b.revisionTitle,250)
+      // At most 20 new links per UTC day. The quota and unique token insert are a single SQL statement.
+      const inserted=await sql(`INSERT INTO procurement_shares(id,owner,project,revision,spec,project_name,revision_title,expires)
+        SELECT ?,?,?,?,?,?,?,datetime('now','+7 days') WHERE
+        (SELECT count(*) FROM procurement_shares WHERE owner=? AND created>=date('now'))<20
+        ON CONFLICT(id) DO NOTHING RETURNING id`,id,user,project,revision,spec,projectName,revisionTitle,user).first()
+      if(!inserted){
+        const previous=await get('SELECT owner,project,revision,spec,project_name,revision_title,revoked,expires>CURRENT_TIMESTAMP AS active FROM procurement_shares WHERE id=?',id)
+        if(!previous)throw Object.assign(new Error('До 20 новых ссылок в сутки.'),{status:429})
+        demand(previous.owner===user && previous.project===project && previous.revision===revision &&
+          previous.spec===spec && previous.project_name===projectName && previous.revision_title===revisionTitle && !previous.revoked && previous.active,409,'Создайте новую ссылку.')
+      }
+      return send({id})
+    }
+    if (path === 'procurement-read') {
+      const id=await procurementToken(b.token)
+      // An owner preview must not consume the recipient slot.
+      const own=await get('SELECT spec,expires FROM procurement_shares WHERE id=? AND owner=? AND revoked=0 AND expires>CURRENT_TIMESTAMP',id,user)
+      const item=own||await sql(`UPDATE procurement_shares SET recipient=?
+        WHERE id=? AND revoked=0 AND expires>CURRENT_TIMESTAMP AND (recipient IS NULL OR recipient=?)
+        RETURNING spec,expires`,user,id,user).first()
+      demand(item,404,'Ссылка недоступна, истекла или уже закреплена за другим аккаунтом.')
+      return send({rows:JSON.parse(item.spec),expires:item.expires})
+    }
+    if (path === 'procurement-revoke') {
+      demand(request.headers.get('X-Workspace')===owner,403,'Проверьте аккаунт.')
+      demand(typeof b.id==='string' && /^[a-f0-9]{64}$/.test(b.id),400,'Некорректная ссылка.')
+      const result=await sql('UPDATE procurement_shares SET revoked=1 WHERE id=? AND owner=? RETURNING id',b.id,user).first()
+      demand(result,404,'Ссылка отсутствует.')
+      return send({ok:true})
+    }
     if (path === 'card') {
       const profile = await get('SELECT public_id,skills FROM board_profiles WHERE account=?', user)
       demand(profile, 403, 'Сначала сохраните специализации.')
@@ -309,9 +399,21 @@ export async function workspace(request, env) {
       if (last?.blob) await env.BUCKET.delete(last.blob)
       return send({ version: b.version + 1 })
     }
+    if (path === 'plan-access') {
+      const { r } = await access(b.request)
+      demand(r.owner === user && r.chosen,403,'Доступ к плану меняет заказчик.')
+      demand(typeof b.shared === 'boolean' && Number.isSafeInteger(b.version) && typeof b.revisionKey === 'string',
+        400,'Откройте план и повторите действие.')
+      const result = await sql(`UPDATE request_plans SET shared_offer=?,access_version=access_version+1
+        WHERE request_id=? AND access_version=? AND blob=? AND
+          EXISTS (SELECT 1 FROM board_requests WHERE id=? AND owner=? AND chosen=?)`,
+        b.shared ? r.chosen : null,r.id,b.version,'plans/'+b.revisionKey,r.id,user,r.chosen).run()
+      demand(result.meta.changes,409,'План или доступ изменились. Откройте план заново.')
+      return send({ok:true})
+    }
     if (path === 'plan') {
       const { r } = await access(b.request)
-      demand(r.owner === user && r.selected, 403, 'План передаёт заказчик после назначения.')
+      demand(r.owner === user && r.selected && r.status === 'accepted', 403, 'План передаёт заказчик во время выполнения работы.')
       demand(
         typeof b.data === 'string' && b.data.length<=4e6 && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(b.data),
         400,
@@ -319,15 +421,23 @@ export async function workspace(request, env) {
       )
       const key = 'plans/' + crypto.randomUUID()
       const title = typeof b.revisionTitle === 'string' ? b.revisionTitle.trim().slice(0, 250) : ''
+      const fixtureLegend=b.fixtureLegend??''
+      demand(typeof fixtureLegend==='string' && fixtureLegend.length<=2500000,400,'Проверьте список обозначений.')
       if(album){
         demand(await album.slice(0,5).text()==='%PDF-',400,'Выберите документ PDF.')
         await env.BUCKET.put(key+'.pdf',await album.arrayBuffer())
       }
       try{
         const albumName=album ? String(album.name || 'Альбом.pdf').slice(0,160) : ''
-        await env.BUCKET.put(key, title||album ? JSON.stringify({ data:b.data, revisionTitle:title, hasAlbum:Boolean(album), albumName }) : b.data)
-        const res=await sql('INSERT OR IGNORE INTO request_plans(request_id,blob) VALUES(?,?)',r.id,key).run()
-        demand(res.meta.changes,409,'Для этой заявки уже передан план. Откройте его для замечаний.')
+        await env.BUCKET.put(key, title||album||fixtureLegend ? JSON.stringify({ data:b.data, revisionTitle:title, fixtureLegend, hasAlbum:Boolean(album), albumName }) : b.data)
+        // The trigger archives the previous pointer in the same statement as the conditional update.
+        const res = b.previousRevision
+          ? await sql(`UPDATE request_plans SET blob=?,revision_title=? WHERE request_id=? AND blob=? AND shared_offer=?
+              AND EXISTS (SELECT 1 FROM board_requests WHERE id=? AND status='accepted' AND chosen=?)`,
+              key,title,r.id,'plans/'+b.previousRevision,r.chosen,r.id,r.chosen).run()
+          : await sql(`INSERT OR IGNORE INTO request_plans(request_id,blob,revision_title,shared_offer)
+              SELECT id,?,?,chosen FROM board_requests WHERE id=? AND status='accepted' AND chosen=?`,key,title,r.id,r.chosen).run()
+        demand(res.meta.changes,409,'План или заявка изменились. Откройте текущую версию перед повторной передачей.')
       }catch(error){
         await env.BUCKET.delete(key)
         if(album)await env.BUCKET.delete(key+'.pdf')
